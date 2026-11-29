@@ -434,6 +434,7 @@ def build_context(state, data_dir, purpose='advance', start_notes=None):
     # stays verbatim until a later summary folds it in.
     reports = combat_reports(state, after=combat_after)
     context['combatCorrections'] = [e['body'] for e in reports if e['kind'] == 'combat_correction']
+    context['characterRenames'] = rename_notes(state)
     handoff = state.get('combat')
     if handoff and handoff['phase'] in ('resuming', 'failed'):
         context['combatResume'] = {key: handoff[key] for key in ('id', 'outcome', 'skipped')}
@@ -606,6 +607,7 @@ def chat_messages(context):
         system += '\n\nRecorded combat outcomes:\n' + '\n'.join('- ' + item['body'] for item in outcomes)
     if context.get('combatCorrections'):
         system += '\n\nCombat outcome corrections (apply these over earlier reports; do not replay aftermath):\n' + '\n'.join(context['combatCorrections'])
+    system += rename_text(context)
     resume = context.get('combatResume')
     if resume:
         system += '\n\nCombat has ended. Narrate its aftermath without running combat turns.'
@@ -670,7 +672,8 @@ def public_question_messages(context):
         'Keep the answer concise and public. No private Pilot exchanges or cartridge contents are available.'
     )
     background = {k: context.get(k) for k in (
-        'title', 'beat', 'character', 'messages', 'publicRulings', 'publicNotes', 'publicOutcomes')}
+        'title', 'beat', 'character', 'messages', 'publicRulings', 'publicNotes', 'publicOutcomes',
+        'characterRenames')}
     content = context['question']
     # Questions saved before multi-image support stored a single questionImage.
     images = context.get('questionImages') or ([context['questionImage']] if context.get('questionImage') else [])
@@ -688,6 +691,7 @@ def ask_chat_messages(context):
     system += facts.narration_text(context.get('facts'))
     if context.get('combatCorrections'):
         system += '\n\nRecorded combat corrections:\n' + '\n'.join(context['combatCorrections'])
+    system += rename_text(context)
     table = context.get('messages') or []
     if table:
         system += '\n\nRecent table transcript (background only):\n' + '\n'.join(
@@ -701,6 +705,19 @@ def ask_chat_messages(context):
     if not any(item['role'] == 'user' for item in messages):
         messages.append({'role': 'user', 'content': 'The Pilot is waiting for an operational answer.'})
     return messages
+
+
+def rename_notes(state):
+    """Shared rename lines; sent messages keep the name they were spoken under."""
+    return [e['body'] for e in state.get('events', []) if e['kind'] == 'character_rename']
+
+
+def rename_text(context):
+    renames = context.get('characterRenames') or []
+    if not renames:
+        return ''
+    return ('\n\nCharacter renames (same character; transcript lines keep the name used when sent, '
+            'so use the newest name from now on):\n' + '\n'.join(renames))
 
 
 def optional_resource_text(context):

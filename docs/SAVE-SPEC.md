@@ -271,6 +271,8 @@ Character portraits may originate from the cartridge but may be overridden by th
 
 The override belongs in save/profile data, not the cartridge.
 
+A player may rename their own character during play. The save updates the player's current character name and appends a `character_rename` session event ("Old is now known as New."). Existing messages keep the name stored when they were sent, preserving append-only history. Rename events are included in AI-DM narration, Pilot ask, and public-question context and in chat exports.
+
 ---
 
 ## 10. Shared Transcript

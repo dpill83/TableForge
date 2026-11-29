@@ -1282,6 +1282,36 @@ Flyman block.
             urllib.request.urlopen(self.base + path)
         self.assertEqual(caught.exception.code, 404)
 
+    def test_player_renames_own_character_with_shared_line(self):
+        save_id = self.ready_save()
+        before = self.api(f'/api/saves/{save_id}')
+        first, second = [p['id'] for p in before['players']]
+        path = f'/api/saves/{save_id}/players/{first}/character'
+        self.assertIn('own', self.api_error(path, {'playerId': second, 'character': 'Aldric'})['error'])
+        self.assertIn('1 to 80', self.api_error(path, {'playerId': first, 'character': '   '})['error'])
+        self.assertIn('1 to 80', self.api_error(path, {'playerId': first, 'character': 'x' * 81})['error'])
+        renamed = self.api(path, {'playerId': first, 'character': '  Aldric   the Bold '})
+        self.assertEqual(renamed['players'][0]['character'], 'Aldric the Bold')
+        self.assertEqual(renamed['players'][1]['character'], 'Ethereal')
+        # Sent history keeps the name it was spoken under; play state is untouched.
+        self.assertEqual(renamed['messages'], before['messages'])
+        self.assertEqual(renamed['save']['beat'], before['save']['beat'])
+        self.assertEqual([p['ready'] for p in renamed['players']], [p['ready'] for p in before['players']])
+        lines = [e for e in renamed['events'] if e['kind'] == 'character_rename']
+        self.assertEqual([(e['player_id'], e['body']) for e in lines],
+                         [(first, 'George is now known as Aldric the Bold.')])
+        # Saving the same name again adds no second line.
+        again = self.api(path, {'playerId': first, 'character': 'Aldric the Bold'})
+        self.assertEqual(len([e for e in again['events'] if e['kind'] == 'character_rename']), 1)
+        server.initialize()
+        self.assertEqual(self.api(f'/api/saves/{save_id}')['players'][0]['character'], 'Aldric the Bold')
+        fake = FakeProvider()
+        with patch.object(ai, 'current_provider', return_value=fake):
+            self.api(f'/api/saves/{save_id}/advance', {'beat': renamed['save']['beat']})
+        self.assertEqual(fake.context['characterRenames'], ['George is now known as Aldric the Bold.'])
+        system = ai.chat_messages(fake.context)[0]['content']
+        self.assertIn('George is now known as Aldric the Bold.', system)
+
     def test_ask_uses_provider_context(self):
         fake = FakeProvider('Shenka would likely flee north.')
         save_id = self.ready_save('# Test adventure')

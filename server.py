@@ -65,6 +65,7 @@ MAX_REQUEST = 32 * 1024 * 1024
 MAX_CARTRIDGE_BYTES = 90 * 1024 * 1024
 MAX_UNPACKED_CARTRIDGE_BYTES = 512 * 1024 * 1024
 MAX_PORTRAIT_BYTES = 5 * 1024 * 1024
+MAX_CHARACTER_NAME = 80
 MAX_CHAT_IMAGE_BYTES = 20 * 1024 * 1024
 MAX_CHAT_IMAGES = 4
 # Keeps a full message (base64 JSON) under the request limit.
@@ -1763,6 +1764,28 @@ class Handler(BaseHTTPRequestHandler):
                                         mime=excluded.mime,image=excluded.image,updated_at=excluded.updated_at''',
                                      (player_id, save_id, mime, image, utc()))
                     conn.execute('UPDATE saves SET updated_at=? WHERE id=?', (utc(), save_id))
+                    return self.respond(snapshot(conn, save_id))
+                if len(parts) == 6 and parts[:2] == ['api', 'saves'] and parts[3] == 'players' and parts[5] == 'character':
+                    save_id, player_id = parts[2], parts[4]
+                    player = require_player(snapshot(conn, save_id), player_id)
+                    # Players rename only their own character, like portraits.
+                    if payload.get('playerId') != player_id:
+                        raise ValueError('You can rename only your own character')
+                    name = ' '.join(str(payload.get('character') or '').split())
+                    if not name or len(name) > MAX_CHARACTER_NAME:
+                        raise ValueError(f'Enter a character name of 1 to {MAX_CHARACTER_NAME} characters')
+                    if name != player['character']:
+                        session = active_session(conn, save_id)
+                        if not session:
+                            raise ValueError('Start a session before renaming a character')
+                        stamp = utc()
+                        conn.execute('UPDATE players SET character=? WHERE id=?', (name, player_id))
+                        # Sent messages keep the name they were spoken under; this
+                        # shared line records the reveal for the table and the AI-DM.
+                        conn.execute('INSERT INTO session_events (save_id,session_id,player_id,kind,body,created_at) VALUES (?,?,?,?,?,?)',
+                                     (save_id, session['id'], player_id, 'character_rename',
+                                      f"{player['character']} is now known as {name}.", stamp))
+                        conn.execute('UPDATE saves SET updated_at=? WHERE id=?', (stamp, save_id))
                     return self.respond(snapshot(conn, save_id))
                 if path == '/api/cartridges':
                     files, raw = unpack_payload(payload)
