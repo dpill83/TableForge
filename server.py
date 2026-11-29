@@ -1522,6 +1522,17 @@ class Handler(BaseHTTPRequestHandler):
         text = read_aloud.spoken_text(narration_choices.prose_for_read_aloud(message['body'], choices))
         if len(text) > read_aloud.MAX_TEXT or not any(c.isalnum() for c in text):
             return self.respond({'error': 'This narration cannot be read aloud.'}, 422)
+        return self.stream_read_aloud_text(port, text, voice)
+
+    def preview_read_aloud(self, voice):
+        port = read_aloud.port()
+        if port is None:
+            return self.respond({'error': 'Read Aloud is disabled.'}, 404)
+        if voice is not None and voice not in read_aloud.VOICES:
+            return self.respond({'error': 'Choose an available Read Aloud voice.'}, 400)
+        return self.stream_read_aloud_text(port, read_aloud.PREVIEW_TEXT, voice)
+
+    def stream_read_aloud_text(self, port, text, voice):
         try:
             upstream, audio = read_aloud.connect(port, text, voice)
         except (OSError, http.client.HTTPException):
@@ -1545,6 +1556,8 @@ class Handler(BaseHTTPRequestHandler):
         path = url.path
         try:
             parts = path.strip('/').split('/')
+            if path == '/api/read-aloud/preview':
+                return self.preview_read_aloud(parse_qs(url.query).get('voice', [None])[0])
             if len(parts) == 4 and parts[:2] == ['api', 'saves'] and parts[3] == 'narration':
                 return self.stream_narration(parts[2])
             if len(parts) == 5 and parts[:2] == ['api', 'saves'] and parts[3] == 'read-aloud':

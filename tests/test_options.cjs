@@ -2,6 +2,7 @@ const assert=require('node:assert/strict');
 const {test}=require('node:test');
 const fs=require('node:fs');
 const vm=require('node:vm');
+const TableForgeReadAloud=require('../web/js/read-aloud.js');
 const source=fs.readFileSync(require.resolve('../web/js/app.js'),'utf8');
 const section=(start,end)=>source.slice(source.indexOf(start),source.indexOf(end,source.indexOf(start)));
 
@@ -70,4 +71,45 @@ test('Options without a save omits session-specific controls',async()=>{
   const c=client(true);c.state.save=null;await c.open();
   assert.ok(c.nodes.aiMessageNotifications);
   assert.doesNotMatch(c.html(),/Download Chat|End Session|AI Request Log|<h4>Session/);
+});
+
+test('voice preview plays the current selection, can stop while loading, and retries after a failure',()=>{
+  const devices=[];
+  const select={value:''},button={},status={textContent:''};
+  const container={
+    id:'titleReadAloudVoice',classList:{toggle(){}},
+    querySelector(selector){return {'select':select,'button':button,'[role="status"]':status}[selector];},
+  };
+  const audio=()=>({
+    play:()=>Promise.resolve(),pause(){},load(){},
+    removeAttribute(name){delete this[name];},
+  });
+  const nodes={titleReadAloudVoice:container,feedInner:{querySelectorAll:()=>[]}};
+  const context=vm.createContext({
+    TableForgeReadAloud,localStorage:{getItem:()=>null,setItem(){},removeItem(){}},
+    $:id=>nodes[id],esc:String,Audio:function(){const device=audio();devices.push(device);return device;},
+  });
+  vm.runInContext(section('  const voicePreference=','  window.addEventListener(\'pagehide\',readAloud.stop);')+
+    "renderReadAloudVoice($('titleReadAloudVoice'),[{id:'george',label:'George'}]);",context);
+
+  button.onclick();
+  assert.equal(devices[0].src,'/api/read-aloud/preview');
+  assert.equal(button.textContent,'Stop preview');
+  button.onclick();
+  assert.equal(devices[0].src,undefined);
+  assert.equal(button.textContent,'Preview voice');
+
+  select.value='george';
+  select.onchange();
+  button.onclick();
+  assert.equal(devices[1].src,'/api/read-aloud/preview?voice=george');
+  devices[1].onerror();
+  assert.match(status.textContent,/Try again/);
+  button.onclick();
+  devices[2].onplaying();
+  assert.equal(status.textContent,'');
+  select.value='';
+  select.onchange();
+  assert.equal(devices[2].src,undefined);
+  assert.equal(button.textContent,'Preview voice');
 });

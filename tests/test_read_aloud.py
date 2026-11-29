@@ -10,7 +10,7 @@ from unittest.mock import patch
 import ai
 from kokoro_service import SpeechServer
 from narration_choices import prose_for_read_aloud, public_body
-from read_aloud import spoken_text
+from read_aloud import PREVIEW_TEXT, spoken_text
 import test_flow
 
 
@@ -112,6 +112,27 @@ class ReadAloudTest(unittest.TestCase):
         self.assertEqual(prose_for_read_aloud(saved, None), saved)
         changed = saved + '\n\nA final ray of light falls across the door.'
         self.assertEqual(prose_for_read_aloud(changed, choices), changed)
+
+    def test_voice_preview_uses_selected_or_default_voice_without_an_adventure(self):
+        url = '/api/read-aloud/preview'
+        calls = []
+
+        class Engine:
+            speaker = 25
+
+            def encode(self, text, speaker):
+                calls.append((speaker, text))
+                return text.encode()
+
+        with patch.dict(os.environ, {'TABLEFORGE_KOKORO_PORT': ''}):
+            self.assertIn('disabled', self.api_error(url)['error'])
+        with self.speech(Engine()):
+            self.assertIn('available Read Aloud voice', self.api_error(url+'?voice=unknown')['error'])
+            for suffix in ['', '?voice=george&text=ignored', '?voice=george']:
+                with urllib.request.urlopen(self.base+url+suffix, timeout=5) as audio:
+                    self.assertEqual(audio.headers.get_content_type(), 'audio/mpeg')
+                    self.assertEqual(audio.read(), PREVIEW_TEXT.encode())
+        self.assertEqual(calls, [(25, PREVIEW_TEXT), (26, PREVIEW_TEXT)])
 
     def test_selected_voices_are_discoverable_and_cached_independently(self):
         save_id = self.ready_save()
