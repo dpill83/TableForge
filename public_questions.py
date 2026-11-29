@@ -43,7 +43,8 @@ def context(state, question, images=None, *, character):
               'publicRulings': recent_rulings(state['messages']),
               'publicNotes': [{'title': n['title'], 'body': n['body']} for n in state.get('notes', [])],
               'publicOutcomes': [e['body'] for e in state.get('events', [])
-                                 if e['kind'] in ('combat_outcome', 'combat_correction')]}
+                                 if e['kind'] in ('combat_outcome', 'combat_correction')],
+              'characterRenames': [e['body'] for e in state.get('events', []) if e['kind'] == 'character_rename']}
     if images:
         result['questionImages'] = [{'mime': image['mime'], 'data': image['data']} for image in images]
     return result

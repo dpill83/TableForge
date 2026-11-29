@@ -776,11 +776,11 @@
     renderNarration();
     restoreTableMap();syncTableMap();
     $('play').querySelector('.top-title strong').textContent=s.cartridge.title;
-    $('partyList').innerHTML=s.players.map(p=>`<div class="party-card" style="${p.id===state.identity?'border-color:var(--accent2)':''}"><div class="party-top">${p.id===state.identity?`<button class="portrait-button" type="button" title="Edit ${esc(p.character)} portrait" aria-label="Edit ${esc(p.character)} portrait">${avatar(p,'party-avatar')}</button>`:avatar(p,'party-avatar')}<div class="party-name"><strong>${esc(p.character)}</strong><span>${esc(p.name)}</span></div><span class="ready-badge ${p.ready?'ready':''}">${combatPending()?'Combat':(p.ready?'Ready':'Not Ready')}</span></div></div>`).join('');
+    $('partyList').innerHTML=s.players.map(p=>`<div class="party-card" style="${p.id===state.identity?'border-color:var(--accent2)':''}"><div class="party-top">${p.id===state.identity?`<button class="portrait-button" type="button" title="Edit ${esc(p.character)} name and portrait" aria-label="Edit ${esc(p.character)} name and portrait">${avatar(p,'party-avatar')}</button>`:avatar(p,'party-avatar')}<div class="party-name"><strong>${esc(p.character)}</strong><span>${esc(p.name)}</span></div><span class="ready-badge ${p.ready?'ready':''}">${combatPending()?'Combat':(p.ready?'Ready':'Not Ready')}</span></div></div>`).join('');
     $('partyList').querySelector('.portrait-button')?.addEventListener('click',openPortraitEditor);
     $('illustrateScene').disabled=!state.identity||!s.messages.some(m=>m.kind==='ai');
     // Rebuild the feed only when its content changes, so Ready/typing updates keep the reading position.
-    const feed=$('feed'),feedKey=JSON.stringify([s.save.id,state.identity,canRead,s.messages.map(m=>[m.id,m.body.length,m.ooc,m.choices,m.image_id,!!s.images?.some(i=>i.id===m.image_id),s.attachments?.filter(a=>a.messageId===m.id).map(a=>a.id).join()]),s.players.map(p=>[p.id,p.character,p.portraitUrl]),s.events.filter(e=>['adventure_start','combat_outcome','combat_skipped','combat_override','combat_correction'].includes(e.kind))]);
+    const feed=$('feed'),feedKey=JSON.stringify([s.save.id,state.identity,canRead,s.messages.map(m=>[m.id,m.body.length,m.ooc,m.choices,m.image_id,!!s.images?.some(i=>i.id===m.image_id),s.attachments?.filter(a=>a.messageId===m.id).map(a=>a.id).join()]),s.players.map(p=>[p.id,p.character,p.portraitUrl]),s.events.filter(e=>['adventure_start','combat_outcome','combat_skipped','combat_override','combat_correction','character_rename'].includes(e.kind))]);
     const feedChanged=feedKey!==state.feedKey,sameSave=state.feedSaveId===s.save.id,previousIds=new Set(state.feedKey?[...$('feedInner').children].map(el=>el.id):[]);
     const followLatest=state.followLatest!==false;
     if(feedChanged){
@@ -793,10 +793,15 @@
       try{const detail=JSON.parse(e.body);overrides.set(detail.messageId,{...detail,playerId:e.player_id});}catch(error){console.error(error);}
     }
     const character=id=>s.players.find(p=>p.id===id)?.character||'A player';
-    const combatEvents=(s.events||[]).filter(e=>['adventure_start','combat_outcome','combat_skipped','combat_override','combat_correction'].includes(e.kind));
+    const combatEvents=(s.events||[]).filter(e=>['adventure_start','combat_outcome','combat_skipped','combat_override','combat_correction','character_rename'].includes(e.kind));
     let combatEventIndex=0;
     const appendCombatEvent=e=>{
       const row=document.createElement('div');row.className='message combat-event';row.id='event-'+e.id;
+      if(e.kind==='character_rename'){
+        row.innerHTML=`<div class="avatar">✎</div><div><div class="message-head"><strong>${esc(e.body)}</strong>${chatTime(e.created_at)}</div></div>`;
+        row.dataset.searchText=e.body.toLowerCase();
+        $('feedInner').append(row);return;
+      }
       const label=e.kind==='adventure_start'?(e.body?'started the adventure with these notes':'started the adventure'):e.kind==='combat_correction'?'corrected the combat outcome':e.kind==='combat_outcome'?'reported the combat outcome':e.kind==='combat_skipped'?'skipped the combat outcome':'used Combat Finished Override';
       row.innerHTML=`<div class="avatar">${e.kind==='adventure_start'?'▶':'✓'}</div><div><div class="message-head"><strong>${esc(character(e.player_id))} ${label}</strong>${chatTime(e.created_at)}</div><div class="message-body markdown-body"></div></div>`;
       if(['adventure_start','combat_outcome','combat_correction'].includes(e.kind))row.querySelector('.message-body').innerHTML=TableForgeMarkdown.render(e.body);
@@ -1474,7 +1479,7 @@
     const player=state.save?.players.find(p=>p.id===state.identity);
     if(!player)return;
     const supported=Object.hasOwn(player,'portraitUrl');
-    modal(`<h3>${esc(player.character)} portrait</h3><p>Click the square to choose an image. Drag to position it, then use Zoom to select your crop.</p>${supported?'':'<p class="binding-issue">Restart the TableForge server, then refresh this page to enable portrait uploads.</p>'}<canvas id="portraitCrop" class="portrait-crop empty" width="320" height="320" tabindex="0" role="button" aria-label="Choose portrait image"></canvas><div id="portraitCropTools" class="hidden"><label class="portrait-zoom">Zoom<input id="portraitZoom" type="range" min="1" max="4" step="0.01" value="1"></label></div><input id="portraitInput" class="hidden" type="file" accept="image/png,image/jpeg,image/webp"><div class="actions"><button class="btn" data-close>Cancel</button>${player.portraitUrl?'<button class="btn warn" id="removePortrait">Remove portrait</button>':''}<button class="btn primary" id="savePortrait" disabled>Save portrait</button></div>`);
+    modal(`<h3>${esc(player.character)}</h3><div class="character-name-row"><label for="characterNameInput">Character name</label><div class="character-name-edit"><input id="characterNameInput" maxlength="80" autocomplete="off" value="${esc(player.character)}"><button class="btn" id="saveCharacterName" disabled>Rename</button></div><p class="hint">Everyone sees the new name in chat. Earlier messages keep the old name.</p></div><h4>Portrait</h4><p>Click the square to choose an image. Drag to position it, then use Zoom to select your crop.</p>${supported?'':'<p class="binding-issue">Restart the TableForge server, then refresh this page to enable portrait uploads.</p>'}<canvas id="portraitCrop" class="portrait-crop empty" width="320" height="320" tabindex="0" role="button" aria-label="Choose portrait image"></canvas><div id="portraitCropTools" class="hidden"><label class="portrait-zoom">Zoom<input id="portraitZoom" type="range" min="1" max="4" step="0.01" value="1"></label></div><input id="portraitInput" class="hidden" type="file" accept="image/png,image/jpeg,image/webp"><div class="actions"><button class="btn" data-close>Cancel</button>${player.portraitUrl?'<button class="btn warn" id="removePortrait">Remove portrait</button>':''}<button class="btn primary" id="savePortrait" disabled>Save portrait</button></div>`);
     const root=$('modalRoot'),canvas=$('portraitCrop'),context=canvas.getContext('2d');
     const zoomInput=$('portraitZoom'),saveButton=$('savePortrait'),playerId=player.id;
     let image=null,centerX=0,centerY=0,zoom=1,pointer=null,dragged=false,loadVersion=0,saving=false;
@@ -1571,6 +1576,18 @@
         }
       }catch(error){notify(error);}
       saving=false;saveButton.disabled=false;
+    };
+    const nameInput=$('characterNameInput'),renameButton=$('saveCharacterName');
+    const newName=()=>nameInput.value.trim().replace(/\s+/g,' ');
+    nameInput.oninput=()=>{renameButton.disabled=saving||!newName()||newName()===player.character;};
+    nameInput.onkeydown=event=>{if(event.key==='Enter'&&!renameButton.disabled){event.preventDefault();renameButton.click();}};
+    renameButton.onclick=async()=>{
+      if(saving||!newName()||newName()===player.character)return;
+      saving=true;renameButton.disabled=true;
+      if(await update('players/'+playerId+'/character',{playerId,character:newName()})){
+        saving=false;close();return;
+      }
+      saving=false;nameInput.oninput();
     };
     if($('removePortrait'))$('removePortrait').onclick=async()=>{
       if(saving)return;

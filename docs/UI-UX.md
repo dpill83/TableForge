@@ -649,6 +649,8 @@ Profile editing should initially use a lightweight:
 
 Do not create a dedicated major screen unless needed later.
 
+The portrait editor also holds a character-name field. Each player may rename only their own character (for example, when a mystery character's identity is revealed). A rename posts a shared feed line such as "Mysterious Stranger is now known as Aldric." Sent messages keep the name they were spoken under; the Party list and later messages use the new name.
+
 ---
 
 # 17. Pilot Mode
