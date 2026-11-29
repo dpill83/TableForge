@@ -1,4 +1,4 @@
-"""Read saved public narration through a loopback speech service."""
+"""Read narration and voice previews through a loopback speech service."""
 import http.client
 import json
 import os
@@ -11,6 +11,7 @@ MAX_AUDIO = 12 * 1024 * 1024
 CHUNK_SIZE = 8192
 VOICES = {'heart': (3, 'Heart'), 'daniel': (24, 'Daniel'),
           'george': (26, 'George'), 'fable': (25, 'Fable')}
+PREVIEW_TEXT = 'Your lantern flickers as you hear water running beyond the archway.'
 
 
 def port():

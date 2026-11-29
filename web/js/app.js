@@ -710,19 +710,46 @@
   };
   const voicePreference=TableForgeReadAloud.voicePreference(localStorage);
   const readAloudUrl=controls=>voicePreference.url(controls.dataset.readAloud);
+  const voicePreviewUrl=voice=>'/api/read-aloud/preview'+(voice?'?voice='+encodeURIComponent(voice):'');
+  const updateVoicePreview=(container)=>{
+    const button=container?.querySelector('button');
+    if(!button)return;
+    const mode=readAloud.status(voicePreviewUrl(container.querySelector('select').value));
+    button.textContent=mode==='loading'||mode==='playing'?'Stop preview':'Preview voice';
+    const status=container.querySelector('[role="status"]');
+    const text=mode==='loading'?'Preparing preview…':mode==='error'?'Voice preview couldn’t play. Try again.':'';
+    if(status.textContent!==text)status.textContent=text;
+  };
+  const stopTableVoicePreview=()=>{
+    const select=$('tableReadAloudVoice')?.querySelector('select');
+    if(select&&readAloud.status(voicePreviewUrl(select.value))!=='idle')readAloud.stop();
+  };
   const renderReadAloudVoice=(container,voices=[])=>{
     container.classList.toggle('hidden',!voices.length);
     if(!voices.length){container.replaceChildren();return;}
-    container.innerHTML='<label>Read Aloud Voice <select><option value="">Table default</option>'+
-      voices.map(voice=>`<option value="${esc(voice.id)}">${esc(voice.label)}</option>`).join('')+'</select></label>';
+    const selectId=container.id+'Select';
+    container.innerHTML=`<div class="voice-setting-row"><label for="${selectId}">Read Aloud Voice</label>
+      <div class="voice-setting-controls"><select id="${selectId}"><option value="">Table default</option>
+      ${voices.map(voice=>`<option value="${esc(voice.id)}">${esc(voice.label)}</option>`).join('')}</select>
+      <button class="btn" type="button">Preview voice</button></div></div>
+      <div class="voice-preview-status muted" role="status"></div>`;
     const select=container.querySelector('select');
     select.value=voices.some(voice=>voice.id===voicePreference.get())?voicePreference.get():'';
     select.onchange=()=>{
       readAloud.stop();
       voicePreference.set(select.value);
     };
+    container.querySelector('button').onclick=()=>{
+      const url=voicePreviewUrl(select.value);
+      const mode=readAloud.status(url);
+      if(mode==='loading'||mode==='playing')readAloud.stop();
+      else readAloud.toggle(url);
+    };
+    updateVoicePreview(container);
   };
   const updateReadAloud=()=>{
+    updateVoicePreview($('titleReadAloudVoice'));
+    updateVoicePreview($('tableReadAloudVoice'));
     for(const controls of $('feedInner').querySelectorAll('[data-read-aloud]')){
       const mode=readAloud.status(readAloudUrl(controls));
       const button=controls.querySelector('button');
@@ -1428,7 +1455,14 @@
     if($('attachmentBtn').disabled)return;
     attachImages(files.map((file,index)=>({file,name:pastedImageName(file.type,new Date(),files.length>1?index+1:0)})));
   });
-  const modal=(html,size='')=>{const root=$('modalRoot');root.innerHTML=`<div class="overlay"><div class="modal ${size}">${html}</div></div>`;root.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>root.replaceChildren());root.querySelector('.overlay').onclick=e=>{if(e.target.classList.contains('overlay'))root.replaceChildren();};};
+  const modal=(html,size='')=>{
+    const root=$('modalRoot');
+    stopTableVoicePreview();
+    const close=()=>{stopTableVoicePreview();root.replaceChildren();};
+    root.innerHTML=`<div class="overlay"><div class="modal ${size}">${html}</div></div>`;
+    root.querySelectorAll('[data-close]').forEach(b=>b.onclick=close);
+    root.querySelector('.overlay').onclick=e=>{if(e.target.classList.contains('overlay'))close();};
+  };
   const openSceneSource=messageId=>{
     const source=state.save?.messages.find(message=>message.id===messageId&&message.kind==='ai');
     modal('<h3>Source narration</h3><div id="sceneSourceNarration" class="markdown-body"></div><div class="actions"><button class="btn" data-close>Close</button></div>','wide');
@@ -1606,7 +1640,10 @@
   });
   $('pilotToggle').onclick=()=>{
     state.pilot=!state.pilot;
-    if($('optionsDialog')||$('submitEndSession'))$('modalRoot').replaceChildren();
+    if($('optionsDialog')||$('submitEndSession')){
+      stopTableVoicePreview();
+      $('modalRoot').replaceChildren();
+    }
     $('pilotToggle').textContent='Pilot Mode: '+(state.pilot?'On':'Off');
     $('pilotPanel').classList.toggle('hidden',!state.pilot);
     for(const tool of toolFrames) $(tool.button).classList.toggle('hidden',!state.pilot);
