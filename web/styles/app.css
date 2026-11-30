@@ -724,10 +724,10 @@ body.sidebar-dragging iframe{pointer-events:none}
   height:48px;
   padding:0 12px;
   white-space:nowrap;
-  border:2px solid #3ad99e;
+  border:2px solid #e47272;
   border-radius:10px;
-  background:#101916;
-  color:#72e9bb;
+  background:#482527;
+  color:#ffe0e0;
   display:flex;
   align-items:center;
   justify-content:center;
@@ -771,13 +771,16 @@ body.sidebar-dragging iframe{pointer-events:none}
   font-weight:500;
 }
 .ready-btn-large:hover,.ready-btn-large:focus-visible{
-  background:#14241e;
+  background:#5c2d30;
   outline:none;
 }
 .ready-btn-large.ready{
   background:#1d4a39;
   border-color:#70e5b7;
   color:#dcfff2;
+}
+.ready-btn-large.ready:hover,.ready-btn-large.ready:focus-visible{
+  background:#255d47;
 }
 .ready-btn-large .auto-ready-indicator{display:none;font-size:9px;letter-spacing:.06em;padding:2px 4px;border-radius:4px;background:#263a66;color:#dce4ff}
 .ready-btn-large.auto-ready .auto-ready-indicator{display:inline-block}
