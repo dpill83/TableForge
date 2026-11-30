@@ -202,17 +202,21 @@
           <button class="nav-item active" id="showTable" type="button"><span class="nav-symbol">#</span>table</button>
           <div id="partyList" class="party-list" aria-label="Party"></div>
 
-          <div class="section-title">Reference</div>
-          <button class="nav-item" id="showJournal" type="button"><span class="nav-symbol">✎</span>Journal</button>
-          <button class="nav-item ref-open" data-ref="npcs"><span class="nav-symbol">◉</span>NPCs</button>
-          <button class="nav-item ref-open" data-ref="locations"><span class="nav-symbol">⌖</span>Locations</button>
-          <button class="nav-item ref-open" data-ref="notes"><span class="nav-symbol">≡</span>Notes</button>
+          <details class="sidebar-section" open>
+            <summary class="section-title">Reference</summary>
+            <button class="nav-item" id="showJournal" type="button"><span class="nav-symbol">✎</span>Journal</button>
+            <button class="nav-item ref-open" data-ref="npcs"><span class="nav-symbol">◉</span>NPCs</button>
+            <button class="nav-item ref-open" data-ref="locations"><span class="nav-symbol">⌖</span>Locations</button>
+            <button class="nav-item ref-open" data-ref="notes"><span class="nav-symbol">≡</span>Notes</button>
+          </details>
 
-          <div class="section-title">Tools</div>
-          <button class="nav-item hidden" id="showCastViewer" type="button"><span class="nav-symbol">♙</span>Cast Viewer</button>
-          <button class="nav-item hidden" id="showModuleViewer" type="button"><span class="nav-symbol">▤</span>Module Viewer</button>
-          <button class="nav-item hidden" id="showSceneViewer" type="button"><span class="nav-symbol">▣</span>Scene Viewer</button>
-          <button class="nav-item ref-open" data-ref="map"><span class="nav-symbol">◇</span>Map</button>
+          <details class="sidebar-section" open>
+            <summary class="section-title">Tools</summary>
+            <button class="nav-item hidden" id="showCastViewer" type="button"><span class="nav-symbol">♙</span>Cast Viewer</button>
+            <button class="nav-item hidden" id="showModuleViewer" type="button"><span class="nav-symbol">▤</span>Module Viewer</button>
+            <button class="nav-item hidden" id="showSceneViewer" type="button"><span class="nav-symbol">▣</span>Scene Viewer</button>
+            <button class="nav-item ref-open" data-ref="map"><span class="nav-symbol">◇</span>Map</button>
+          </details>
 
           <button class="nav-item" style="margin-top:12px;color:var(--muted)"><span class="nav-symbol">＋</span>Add</button>
 
