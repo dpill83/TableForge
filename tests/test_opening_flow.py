@@ -155,11 +155,12 @@ class OpeningFlowTest(unittest.TestCase):
     cartridge_zip = test_flow.FlowTest.cartridge_zip
     override = test_flow.FlowTest.override
 
-    def new_save(self):
+    def new_save(self, cast=None):
         cartridge = self.cartridge_zip({
             'manifest.json': json.dumps({'format': 'tableforge-adventure', 'formatVersion': 1,
                                          'title': 'The Second Cause', 'resources': {}}),
             'module.md': MODULE, 'run-data.json': json.dumps(RUN_DATA),
+            **({'cast.json': json.dumps(cast)} if cast else {}),
             'continuity.json': json.dumps({'completedAdventures': ['The Second Cause'],
                                            'openThreads': ['FUTURE THREAD']}),
         })
@@ -188,6 +189,27 @@ class OpeningFlowTest(unittest.TestCase):
         self.assertNotIn('FUTURE THREAD', system)
         self.assertNotIn('continuity.json (authored reference', system)
         self.assertIn('continuity.json', context['report']['opening']['withheldCompanionFiles'])
+
+    def test_opening_and_regular_narration_get_canonical_cast_pronouns(self):
+        cast = {'schemaVersion': 3, 'cast': [
+            {'name': 'Alicia', 'gender': 'nonbinary', 'pronouns': 'xe/xem', 'visualPresentation': 'masculine'},
+            {'name': 'Hidden Lantern', 'gender': 'genderless', 'pronouns': 'it/its',
+             'visualPresentation': 'nonhuman', 'role': 'SECRET LANTERN ROLE'},
+        ]}
+        state = self.new_save(cast)
+        save_id, player = state['save']['id'], state['players'][0]['id']
+        context_path = f'/api/saves/{save_id}/context'
+        establishing = self.api(context_path)['messages'][0]['content']
+        self.assertNotIn('Canonical cast identity', establishing)
+        self.advance(save_id, 'Where do we find your characters?\n[Opening: hook]')
+        hook = self.api(context_path)['messages'][0]['content']
+        self.assertIn('Canonical cast identity (private reference)', hook)
+        self.assertIn('"pronouns": "xe/xem"', hook)
+        self.assertNotIn('Hidden Lantern', hook)
+        self.assertNotIn('cast.json (authored reference', hook)
+        self.api(f'/api/saves/{save_id}/location', {'playerId': player, 'pilot': True, 'location': 1})
+        regular = self.api(context_path)['messages'][0]['content']
+        self.assertIn('"pronouns": "it/its"', regular.split('Canonical cast identity (private reference)')[1])
 
     def test_hook_can_continue_with_npc_reaction_before_any_job_offer(self):
         state = self.new_save()

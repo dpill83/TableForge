@@ -420,6 +420,11 @@ def build_context(state, data_dir, purpose='advance', start_notes=None):
         # They are authored references, not the record of the new playthrough.
         'cartridgeResources': {} if opening_stage else adventure.optional_resources,
     }
+    if purpose == 'advance':
+        identity_focus = module + '\n' + '\n'.join(query for _, query in queries) if opening_stage else None
+        identity = cast_identity(adventure.optional_resources.get('cast.json'), identity_focus)
+        if identity:
+            context['castIdentity'] = identity
     report = {
         'module': {**module_report(module), **focus, 'fullChars': len(adventure.module_text),
                    'roomsInRunData': len(adventure.rooms), 'staleLocation': stale_location},
@@ -623,6 +628,14 @@ def chat_messages(context):
     if context.get('openingStage'):
         system += opening_flow.instructions(context['openingStage'], first=context.get('opening', False),
                                             has_player_input=context.get('openingHasPlayerInput', False))
+    if context.get('castIdentity'):
+        system += (
+            '\n\nCanonical cast identity (private reference): use established pronouns consistently in narration, '
+            'dialogue and aftermath, even when earlier prose differs. Follow collective grammar. For unspecified '
+            'or inapplicable pronouns, use the name, role or neutral phrasing. Appearance and species do not '
+            'establish pronouns. Use these details only when relevant to the current scene and preserve '
+            'spoiler boundaries.\n' + json.dumps(context['castIdentity'], ensure_ascii=False)
+        )
     # This applies after the authored module, run-data, and opening instructions:
     # NPC briefings are facts to draw from, never dialogue the model must dump.
     system += narration_pacing.SOCIAL_SCENE_INSTRUCTIONS
@@ -726,6 +739,27 @@ def rename_text(context):
         return ''
     return ('\n\nCharacter renames (same character; transcript lines keep the name used when sent, '
             'so use the newest name from now on):\n' + '\n'.join(renames))
+
+
+def cast_identity(cast, focus=None):
+    """Extract identity without plot details. During opening, limit it to named subjects in focus."""
+    if not isinstance(cast, dict):
+        return []
+    members = next((cast[key] for key in ('cast', 'characters', 'npcs') if isinstance(cast.get(key), list)), [])
+    identity = []
+    for member in members:
+        if not isinstance(member, dict):
+            continue
+        name = member.get('name') or member.get('characterName')
+        if not isinstance(name, str) or not name.strip():
+            continue
+        if focus is not None and not module_context.mentions(focus, module_context.phrase(name)):
+            continue
+        fields = {key: member[key].strip() for key in ('gender', 'pronouns', 'visualPresentation')
+                  if isinstance(member.get(key), str) and member[key].strip()}
+        if fields:
+            identity.append({'name': name.strip(), **fields})
+    return identity
 
 
 def optional_resource_text(context):
