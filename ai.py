@@ -504,6 +504,7 @@ def build_summary_context(state, with_facts=False):
         'previousSummary': summary['body'] if summary else '',
         'messages': summary_messages(selected),
         'combatReports': report_inputs(state, selected[-1]['id']),
+        'characterRenames': rename_notes(state, selected[-1]['id']),
         'fromMessageId': selected[0]['id'],
         'throughMessageId': selected[-1]['id'],
         **(ledger(state) if with_facts else {}),
@@ -542,6 +543,7 @@ def build_recap_context(state, chapter):
         'previousSummary': previous,
         'messages': summary_messages(selected),
         'combatReports': report_inputs(state, chapter['ended_through']),
+        'characterRenames': rename_notes(state, chapter['ended_through']),
         'throughMessageId': chapter['ended_through'],
         **ledger(state),
     }
@@ -707,9 +709,15 @@ def ask_chat_messages(context):
     return messages
 
 
-def rename_notes(state):
-    """Shared rename lines; sent messages keep the name they were spoken under."""
-    return [e['body'] for e in state.get('events', []) if e['kind'] == 'character_rename']
+def rename_notes(state, through_message_id=None):
+    """Shared rename lines; sent messages keep the name they were spoken under.
+
+    Summaries and recaps pass the end of their stretch: renames before it link names in
+    the transcript, earlier summary, and facts; later renames are not known there yet.
+    """
+    through = message_time(state, through_message_id)
+    return [e['body'] for e in state.get('events', []) if e['kind'] == 'character_rename'
+            and (through is None or e['created_at'] <= through)]
 
 
 def rename_text(context):
@@ -757,6 +765,8 @@ def summary_chat_messages(context):
         user += ('\n\nRecorded combat reports in this stretch (the table\'s own account of how each fight '
                  'ended; treat them as what happened, and apply corrections over earlier reports):\n'
                  + '\n'.join('- ' + item['body'] for item in context['combatReports']))
+    # Reconcile old and new names so the summary and facts ledger keep one character.
+    user += rename_text(context)
     return [
         {'role': 'system', 'content': system + f"\n\nAdventure: {context['title']}"},
         {'role': 'user', 'content': user + '\n\nNew transcript to fold in:\n' + transcript},

@@ -144,6 +144,30 @@ class CombatReportTest(unittest.TestCase):
                                        chapter(1, 0, 10))
         self.assertEqual([r['body'] for r in recap['combatReports']], ['Goblins routed.', 'Ogre chief fled.'])
 
+    def test_summaries_and_recaps_receive_renames_up_to_their_stretch_end(self):
+        state = self.state()
+        state['events'] += [
+            {'kind': 'character_rename', 'body': 'Mysterious Stranger is now known as Aldric.', 'created_at': 't05'},
+            {'kind': 'character_rename', 'body': 'Aldric is now known as Aldric Vane.', 'created_at': 't14'},
+        ]
+        # Renames up to the end of a stretch, including ones before it, but none after it.
+        self.assertEqual(ai.rename_notes(state, 4), [])
+        self.assertEqual(ai.rename_notes(state, 10), ['Mysterious Stranger is now known as Aldric.'])
+        self.assertEqual(len(ai.rename_notes(state, 16)), 2)
+        summary = ai.build_summary_context(state)
+        self.assertEqual(summary['characterRenames'], ai.rename_notes(state, summary['throughMessageId']))
+        recap = ai.build_recap_context(state, chapter(1, 0, 10))
+        self.assertEqual(recap['characterRenames'], ['Mysterious Stranger is now known as Aldric.'])
+        prompt = ai.summary_chat_messages(recap)[1]['content']
+        self.assertIn('Character renames (same character', prompt)
+        self.assertIn('Mysterious Stranger is now known as Aldric.', prompt)
+        self.assertNotIn('Aldric Vane', prompt)
+        later = ai.summary_chat_messages({'title': 'T', 'previousSummary': '', 'messages': [],
+                                          'characterRenames': ai.rename_notes(state, 16)})[1]['content']
+        self.assertIn('Aldric is now known as Aldric Vane.', later)
+        self.assertNotIn('Character renames', ai.summary_chat_messages(
+            {'title': 'T', 'previousSummary': '', 'messages': []})[1]['content'])
+
     def test_recapped_chapters_cover_their_fights(self):
         state = self.state(listed=[chapter(1, 0, 10, 'Recap.'), chapter(2, 10, None)])
         self.assertEqual([e['body'] for e in ai.combat_reports(state, ai.covered_time(state))],
