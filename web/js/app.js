@@ -949,6 +949,7 @@
     $('readyBtn').setAttribute('aria-label',`${readyLabel}${autoReadyEnabled()?', auto-ready on':''}`);
     $('combatToggle').classList.toggle('hidden',s.save.mode==='combat');
     $('correctCombat').classList.toggle('hidden',s.combat?.phase!=='complete');
+    $('clearTravelPlan')?.classList.toggle('hidden',!travelPlanActive(s));
     $('correctCombat').disabled=busy||locked;
     $('combatToggle').disabled=busy||locked;
     renderChapterControls(s,busy||locked||unstarted);
@@ -1460,6 +1461,14 @@
     if($('attachmentBtn').disabled)return;
     attachImages(files.map((file,index)=>({file,name:pastedImageName(file.type,new Date(),files.length>1?index+1:0)})));
   });
+  const travelPlanActive=s=>{
+    let active=false;
+    for(const event of s?.events||[]){
+      if(event.kind==='travel_plan')active=true;
+      else if(event.kind==='travel_plan_clear')active=false;
+    }
+    return active;
+  };
   const modal=(html,size='')=>{
     const root=$('modalRoot');
     stopTableVoicePreview();
@@ -2236,6 +2245,32 @@
     if(frame.dataset.ready==='true')send();
   };
   document.querySelectorAll('.ref-open').forEach(b=>b.onclick=()=>noteCategories[b.dataset.ref]?openNotes(b.dataset.ref):b.dataset.ref==='map'?setMapOpen(!mapOpen()):b.dataset.ref==='module'?openModuleViewer():modal(`<h3>${esc(b.textContent)}</h3><p>Player-safe reference entries will appear here after discovery tracking is built.</p><div class="actions"><button class="btn" data-close>Close</button></div>`));
+  // The embedded Travel tool can send its rolled log here. The itinerary becomes shared AI-DM
+  // context (Pilot only), so only the Travel frame's own origin and window are trusted.
+  const TRAVEL_ORIGIN='https://adventure-forge.pages.dev';
+  window.addEventListener('message',event=>{
+    const frame=$('travelViewer');
+    const data=event.data;
+    if(!frame||event.origin!==TRAVEL_ORIGIN||event.source!==frame.contentWindow)return;
+    if(!data||data.type!=='adventureforge:travel-log'||typeof data.text!=='string'||!data.text.trim())return;
+    if(!state.pilot||!state.save||!state.identity){
+      modal('<h3>Send to table</h3><p>Enable Pilot Mode and choose a player to send a travel itinerary to the AI-DM.</p><div class="actions"><button class="btn" data-close>Close</button></div>');
+      return;
+    }
+    const text=data.text.trim();
+    const replacing=travelPlanActive(state.save);
+    modal(`<div id="travelSendDialog"><h3>Send travel itinerary to the AI-DM?</h3><p>${replacing?'This replaces the current travel itinerary. ':''}The AI-DM will play the road night by night, ask the table to roll any checks, and arrive with the consequences. Players will not see the itinerary.</p><pre class="travel-preview">${esc(text)}</pre><p id="travelSendStatus" role="status"></p><div class="actions"><button class="btn" data-close>Cancel</button><button class="btn good" id="travelSendConfirm">Send to AI-DM</button></div></div>`);
+    $('travelSendConfirm').onclick=async()=>{
+      $('travelSendConfirm').disabled=true;
+      $('travelSendStatus').textContent='Sending…';
+      try{
+        state.save=await request(`saves/${state.save.save.id}/travel-plan`,{playerId:state.identity,pilot:true,text});
+        $('modalRoot').replaceChildren();
+        render();
+        showTool(null);
+      }catch(error){$('travelSendConfirm').disabled=false;$('travelSendStatus').textContent=error.message;}
+    };
+  });
   const toolFrames=[
     {id:'castViewer',url:()=>{
       const params=new URLSearchParams({saveId:state.save?.save.id||'',playerId:state.identity||''});
@@ -2268,6 +2303,11 @@
     }
   };
   $('showTable').onclick=()=>showTool(null);
+  $('clearTravelPlan').onclick=async()=>{
+    if(!state.pilot||!state.save||!state.identity)return;
+    try{state.save=await request(`saves/${state.save.save.id}/travel-plan`,{playerId:state.identity,pilot:true,clear:true});render();}
+    catch(error){notify(error);}
+  };
   for(const tool of toolFrames.filter(tool=>tool.button!=='showModuleViewer')) $(tool.button).onclick=()=>showTool(tool.button);
   $('showModuleViewer').onclick=openModuleViewer;
   const applySearch=()=>{const q=$('messageSearch').value.trim().toLowerCase();let hits=0;document.querySelectorAll('#feedInner .message').forEach(el=>{const found=!!q&&el.dataset.searchText.includes(q);hits+=Number(found);el.classList.toggle('search-dim',!!q&&!found);el.classList.toggle('search-match',found);});$('searchCount').textContent=q?hits:'';};

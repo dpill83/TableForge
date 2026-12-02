@@ -27,6 +27,7 @@ body{
 button,input,select,textarea{font:inherit}
 button{color:inherit}
 .hidden{display:none!important}
+.travel-preview{max-height:40vh;overflow:auto;white-space:pre-wrap;font-size:12px;padding:8px;border:1px solid var(--line,#444);border-radius:6px}
 .app{height:100%;overflow:hidden}
 .screen{display:none;height:100%}
 .screen.active{display:flex}

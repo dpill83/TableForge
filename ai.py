@@ -73,6 +73,13 @@ SUMMARY_WINDOW = 20_000
 SUMMARY_INPUT_CAP = 120_000
 # Combat outcomes and corrections stay verbatim until a summary or chapter recap covers them.
 COMBAT_KINDS = ('combat_outcome', 'combat_correction')
+TRAVEL_LABEL = (
+    'Travel itinerary from the Pilot (road events rolled in advance for a journey). Play the road instead of '
+    'skipping it: narrate the nights in order across the coming beats, one night or short stretch at a time. '
+    'Cover quiet nights in a line or two and play each event as a short scene. When an event has a check, ask '
+    'the table to roll it with physical dice and wait for the reported result before narrating the outcome; if '
+    'the itinerary already records a result, use it. Gold changes are story facts only; do not track totals. '
+    'When the journey is complete, arrive with its consequences and stop following this itinerary.\n\n')
 OPENAI_URL = 'https://api.openai.com/v1/chat/completions'
 OPENAI_TIMEOUT = 60
 NARRATION_STREAM_SECONDS = 180
@@ -283,6 +290,17 @@ def message_time(state, message_id):
     return next((m.get('created_at') for m in state['messages'] if m['id'] == message_id), None) if message_id else None
 
 
+def travel_plan(state):
+    """The Pilot's current travel itinerary, until a later one replaces it or it is cleared."""
+    plan = None
+    for event in state.get('events', []):
+        if event['kind'] == 'travel_plan':
+            plan = event['body']
+        elif event['kind'] == 'travel_plan_clear':
+            plan = None
+    return plan
+
+
 def combat_reports(state, after=None, through=None):
     """Recorded combat outcomes and corrections after `after` and up to `through` (timestamps)."""
     return [e for e in state.get('events', []) if e['kind'] in COMBAT_KINDS
@@ -439,6 +457,7 @@ def build_context(state, data_dir, purpose='advance', start_notes=None):
     # stays verbatim until a later summary folds it in.
     reports = combat_reports(state, after=combat_after)
     context['combatCorrections'] = [e['body'] for e in reports if e['kind'] == 'combat_correction']
+    context['travelPlan'] = travel_plan(state)
     context['characterRenames'] = rename_notes(state)
     handoff = state.get('combat')
     if handoff and handoff['phase'] in ('resuming', 'failed'):
@@ -614,6 +633,8 @@ def chat_messages(context):
         system += '\n\nRecorded combat outcomes:\n' + '\n'.join('- ' + item['body'] for item in outcomes)
     if context.get('combatCorrections'):
         system += '\n\nCombat outcome corrections (apply these over earlier reports; do not replay aftermath):\n' + '\n'.join(context['combatCorrections'])
+    if context.get('travelPlan'):
+        system += '\n\nCurrent travel itinerary:\n' + context['travelPlan']
     system += rename_text(context)
     resume = context.get('combatResume')
     if resume:
@@ -706,6 +727,8 @@ def ask_chat_messages(context):
     system += facts.narration_text(context.get('facts'))
     if context.get('combatCorrections'):
         system += '\n\nRecorded combat corrections:\n' + '\n'.join(context['combatCorrections'])
+    if context.get('travelPlan'):
+        system += '\n\nCurrent travel itinerary:\n' + context['travelPlan']
     system += rename_text(context)
     table = context.get('messages') or []
     if table:

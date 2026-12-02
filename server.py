@@ -939,6 +939,31 @@ def begin_ask(conn, save_id, payload):
     return context
 
 
+def record_travel_plan(conn, save_id, payload):
+    """Save, or clear, the Pilot's travel itinerary as shared context for the AI-DM."""
+    state = snapshot(conn, save_id)
+    player = require_player(state, payload.get('playerId'))
+    if payload.get('pilot') is not True:
+        raise ValueError('Enable Pilot Mode to send a travel itinerary')
+    session = active_session(conn, save_id)
+    if not session:
+        raise ValueError('Start a session before sending a travel itinerary')
+    if payload.get('clear') is True:
+        if not ai.travel_plan(state):
+            raise ValueError('There is no travel itinerary to clear')
+        kind, body = 'travel_plan_clear', 'Travel itinerary cleared.'
+    else:
+        text = str(payload.get('text') or '').strip()
+        if not text or len(text) > 12000:
+            raise ValueError('Travel itinerary must contain 1 to 12,000 characters')
+        kind, body = 'travel_plan', ai.TRAVEL_LABEL + text
+    stamp = utc()
+    conn.execute('INSERT INTO session_events (save_id,session_id,player_id,kind,body,created_at) VALUES (?,?,?,?,?,?)',
+                 (save_id, session['id'], player['id'], kind, body, stamp))
+    conn.execute('UPDATE saves SET updated_at=? WHERE id=?', (stamp, save_id))
+    return snapshot(conn, save_id)
+
+
 def context_preview(conn, save_id):
     """The exact provider payload the next advance would send, with everything left out."""
     state = snapshot(conn, save_id)
@@ -1728,6 +1753,9 @@ class Handler(BaseHTTPRequestHandler):
                     return self.respond(snapshot(conn, parts[2]))
             if len(parts) == 4 and parts[:2] == ['api', 'saves'] and parts[3] == 'combat-correction':
                 return self.handle_combat_correction(parts[2], payload)
+            if len(parts) == 4 and parts[:2] == ['api', 'saves'] and parts[3] == 'travel-plan':
+                with LOCK, db() as conn:
+                    return self.respond(record_travel_plan(conn, parts[2], payload))
             if len(parts) == 4 and parts[:2] == ['api', 'saves'] and parts[3] == 'ask':
                 return self.handle_ask(parts[2], payload)
             if len(parts) == 4 and parts[:2] == ['api', 'saves'] and parts[3] == 'public-question':
