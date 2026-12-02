@@ -832,11 +832,13 @@ class FlowTest(unittest.TestCase):
 
         fake = FakeProvider('Summary text.')
         with patch.object(ai, 'current_provider', return_value=fake):
-            self.api(f'/api/saves/{save_id}/summary-draft', {'playerId': first})
+            draft = self.api(f'/api/saves/{save_id}/summary-draft', {'playerId': first})
         # The summary request carries the fights in its stretch so it can fold them in.
         self.assertIn('FIGHT-0 ended.', ai.chat_messages(fake.context)[1]['content'])
-        self.api(f'/api/saves/{save_id}/summaries', {'playerId': first, 'text': 'The first three fights went well.',
-                                                     'basedOn': None, 'throughMessageId': early['id']})
+        self.api(f'/api/saves/{save_id}/summaries', {
+            'playerId': first, 'text': 'The first three fights went well.', 'basedOn': draft['basedOn'],
+            'throughMessageId': draft['throughMessageId'], 'draftRequestId': draft['draftRequestId'],
+        })
         after = self.api(f'/api/saves/{save_id}/context')
         self.assertEqual(after['report']['combatOutcomes'], {'total': 7, 'sent': 4, 'summarized': 3, 'omitted': 0})
         system = after['messages'][0]['content']
@@ -852,6 +854,54 @@ class FlowTest(unittest.TestCase):
         # A correction to an already-summarized fight still reaches the AI-DM.
         corrected = self.api(f'/api/saves/{save_id}/context')['messages'][0]['content']
         self.assertIn('Correction: FIGHT-0 left the boss alive.', corrected)
+
+    def test_legacy_summary_drops_no_reports_until_the_new_request_receives_them(self):
+        save_id = self.ready_save()
+        first = self.api(f'/api/saves/{save_id}')['players'][0]['id']
+        self.play_long_history(save_id, first, beats=5, size=12000)
+        state = self.api(f'/api/saves/{save_id}')
+        early, cutoff, later, *_ = [m for m in state['messages'] if m['kind'] == 'ai']
+        outcome = 'LEGACY FIGHT: the party drove off the ogre.'
+        correction = 'LEGACY CORRECTION: the ogre took the key.'
+        added_later = 'LATE CORRECTION: the key was a decoy.'
+        with closing(sqlite3.connect(self.path / 'tableforge.sqlite3')) as conn:
+            session = conn.execute('SELECT id FROM sessions WHERE save_id=?', (save_id,)).fetchone()[0]
+            for kind, body, stamp in [('combat_outcome', outcome, early['created_at']),
+                                      ('combat_correction', correction, later['created_at'])]:
+                conn.execute('''INSERT INTO session_events (save_id,session_id,player_id,kind,body,created_at)
+                                VALUES (?,?,?,?,?,?)''', (save_id, session, first, kind, body, stamp))
+            conn.execute('''INSERT INTO summaries (save_id,through_message_id,body,created_at)
+                            VALUES (?,?,?,?)''', (save_id, cutoff['id'], 'Legacy summary.', cutoff['created_at']))
+            conn.commit()
+
+        before = self.api(f'/api/saves/{save_id}/context')['messages'][0]['content']
+        self.assertIn(outcome, before)
+        self.assertIn(correction, before)
+        fake = FakeProvider('The ogre escaped with the key.')
+        with patch.object(ai, 'current_provider', return_value=fake):
+            draft = self.api(f'/api/saves/{save_id}/summary-draft', {'playerId': first})
+        prompt = ai.chat_messages(fake.context)[1]['content']
+        self.assertIn(outcome, prompt)
+        self.assertIn(correction, prompt)
+
+        with closing(sqlite3.connect(self.path / 'tableforge.sqlite3')) as conn:
+            # Same timestamp as the correction sent to the provider. The ID must still differ.
+            conn.execute('''INSERT INTO session_events (save_id,session_id,player_id,kind,body,created_at)
+                            VALUES (?,?,?,'combat_correction',?,?)''',
+                         (save_id, session, first, added_later, later['created_at']))
+            conn.commit()
+        self.api(f'/api/saves/{save_id}/summaries', {
+            'playerId': first, 'text': draft['draft'], 'basedOn': draft['basedOn'],
+            'throughMessageId': draft['throughMessageId'], 'draftRequestId': draft['draftRequestId'],
+        })
+        after = self.api(f'/api/saves/{save_id}/context')['messages'][0]['content']
+        self.assertNotIn(outcome, after)
+        self.assertNotIn(correction, after)
+        self.assertIn(added_later, after)
+        with closing(sqlite3.connect(self.path / 'tableforge.sqlite3')) as conn:
+            reports = conn.execute("SELECT body FROM session_events WHERE kind IN ('combat_outcome','combat_correction') "
+                                   "AND save_id=? ORDER BY id", (save_id,)).fetchall()
+        self.assertEqual(reports, [(outcome,), (correction,), (added_later,)])
 
     FOCUSED_MODULE = """# Well Job
 Always-known premise.

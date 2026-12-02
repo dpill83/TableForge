@@ -1935,7 +1935,7 @@
     $('discardSummary').onclick=openContextReview;
     $('saveSummary').onclick=async()=>{
       const text=$('summaryText').value.trim();if(!text)return notify(Error('The summary cannot be empty.'));
-      try{state.save=await request('saves/'+state.save.save.id+'/summaries',{playerId:state.identity,text,basedOn:draft.basedOn,throughMessageId:draft.throughMessageId});render();await openContextReview();}
+      try{state.save=await request('saves/'+state.save.save.id+'/summaries',{playerId:state.identity,text,basedOn:draft.basedOn,throughMessageId:draft.throughMessageId,draftRequestId:draft.draftRequestId});render();await openContextReview();}
       catch(error){notify(error);}
     };
   };

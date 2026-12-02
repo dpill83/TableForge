@@ -112,32 +112,37 @@ class CombatReportTest(unittest.TestCase):
     def state(self, summary=None, listed=None):
         listed_messages = [{**m, 'created_at': f't{m["id"]:02d}'} for m in messages(20)]
         events = [
-            {'kind': 'combat_outcome', 'body': 'Goblins routed.', 'created_at': 't03'},
-            {'kind': 'combat_outcome', 'body': 'Ogre chief fled.', 'created_at': 't09'},
-            {'kind': 'combat_correction', 'body': 'Correction: the goblin boss escaped.', 'created_at': 't15'},
+            {'id': 1, 'kind': 'combat_outcome', 'body': 'Goblins routed.', 'created_at': 't03'},
+            {'id': 2, 'kind': 'combat_outcome', 'body': 'Ogre chief fled.', 'created_at': 't09'},
+            {'id': 3, 'kind': 'combat_correction', 'body': 'Correction: the goblin boss escaped.', 'created_at': 't15'},
             {'kind': 'session_start', 'body': '', 'created_at': 't01'},
         ]
         return {'messages': listed_messages, 'events': events, 'summary': summary, 'chapters': listed or [],
                 'cartridge': {'title': 'T'}, 'save': {'beat': 9}, 'facts': []}
 
     def test_every_report_is_sent_until_a_summary_covers_it(self):
-        self.assertEqual(len(ai.combat_reports(self.state(), ai.covered_time(self.state()))), 3)
-        summarized = self.state({'id': 1, 'body': 'Early play.', 'through_message_id': 6})
-        sent = ai.combat_reports(summarized, ai.covered_time(summarized))
+        legacy = {'id': 1, 'body': 'Early play.', 'through_message_id': 6}
+        self.assertEqual(len(ai.uncovered_combat_reports(self.state(legacy), legacy)), 3)
+        summary = {**legacy, 'combat_report_ids': [1]}
+        sent = ai.uncovered_combat_reports(self.state(summary), summary)
         self.assertEqual([e['body'] for e in sent], ['Ogre chief fled.', 'Correction: the goblin boss escaped.'])
 
     def test_a_correction_to_a_summarized_fight_stays_until_a_later_summary_folds_it_in(self):
-        covered = self.state({'id': 1, 'body': 'Both fights.', 'through_message_id': 12})
-        sent = ai.combat_reports(covered, ai.covered_time(covered))
+        summary = {'id': 1, 'body': 'Both fights.', 'through_message_id': 12, 'combat_report_ids': [1, 2]}
+        state = self.state(summary)
+        sent = ai.uncovered_combat_reports(state, summary)
         self.assertEqual([e['kind'] for e in sent], ['combat_correction'])
-        self.assertEqual(ai.combat_reports(self.state({'id': 2, 'body': 'All.', 'through_message_id': 16}),
-                                           't16'), [])
+        updated = ai.combat_memory_input(state, summary, 16)
+        self.assertEqual(updated['combatReportIds'], [1, 2, 3])
+        self.assertEqual([e['kind'] for e in updated['combatReports']], ['combat_correction'])
 
     def test_summaries_and_recaps_receive_the_reports_in_their_stretch(self):
-        state = self.state({'id': 1, 'body': 'Early play.', 'through_message_id': 4})
-        self.assertEqual([r['body'] for r in ai.report_inputs(state, 10)], ['Ogre chief fled.'])
+        summary = {'id': 1, 'body': 'Early play.', 'through_message_id': 4}
+        state = self.state(summary)
+        memory = ai.combat_memory_input(state, summary, 10)
+        self.assertEqual([r['body'] for r in memory['combatReports']], ['Goblins routed.', 'Ogre chief fled.'])
         prompt = ai.summary_chat_messages({'title': 'T', 'previousSummary': '', 'messages': [],
-                                           'combatReports': ai.report_inputs(state, 16)})
+                                           **ai.combat_memory_input(state, summary, 16)})
         self.assertIn("table's own account of how each fight ended", prompt[1]['content'])
         self.assertIn('- Correction: the goblin boss escaped.', prompt[1]['content'])
         recap = ai.build_recap_context(self.state(listed=[chapter(1, 0, 10), chapter(2, 10, None)]),
@@ -169,9 +174,20 @@ class CombatReportTest(unittest.TestCase):
             {'title': 'T', 'previousSummary': '', 'messages': []})[1]['content'])
 
     def test_recapped_chapters_cover_their_fights(self):
-        state = self.state(listed=[chapter(1, 0, 10, 'Recap.'), chapter(2, 10, None)])
-        self.assertEqual([e['body'] for e in ai.combat_reports(state, ai.covered_time(state))],
+        legacy = chapter(1, 0, 10, 'Recap.')
+        state = self.state(listed=[legacy, chapter(2, 10, None)])
+        self.assertEqual(len(ai.uncovered_combat_reports(state, ai.effective_summary(state))), 3)
+        state['chapters'][0]['combat_report_ids'] = [1, 2]
+        self.assertEqual([e['body'] for e in ai.uncovered_combat_reports(state, ai.effective_summary(state))],
                          ['Correction: the goblin boss escaped.'])
+
+    def test_recap_carries_coverage_from_a_summary_it_replaces(self):
+        summary = {'id': 1, 'body': 'Early play.', 'through_message_id': 6, 'combat_report_ids': [1]}
+        finished = chapter(1, 0, 10)
+        state = self.state(summary, [finished, chapter(2, 10, None)])
+        recap = ai.build_recap_context(state, finished)
+        self.assertEqual(recap['combatReportIds'], [1, 2])
+        self.assertEqual([r['body'] for r in recap['combatReports']], ['Ogre chief fled.'])
 
 
 if __name__ == '__main__':

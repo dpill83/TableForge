@@ -302,6 +302,11 @@ def initialize():
         columns = {row['name'] for row in conn.execute('PRAGMA table_info(ai_requests)')}
         if 'player_id' not in columns:
             conn.execute('ALTER TABLE ai_requests ADD COLUMN player_id TEXT REFERENCES players(id)')
+        if 'summary_draft_receipt' not in columns:
+            conn.execute('ALTER TABLE ai_requests ADD COLUMN summary_draft_receipt TEXT')
+        columns = {row['name'] for row in conn.execute('PRAGMA table_info(summaries)')}
+        if 'combat_report_ids' not in columns:
+            conn.execute("ALTER TABLE summaries ADD COLUMN combat_report_ids TEXT NOT NULL DEFAULT '[]'")
         columns = {row['name'] for row in conn.execute('PRAGMA table_info(ai_usage)')}
         if 'request_id' not in columns:
             conn.execute('ALTER TABLE ai_usage ADD COLUMN request_id TEXT REFERENCES ai_requests(id)')
@@ -699,7 +704,7 @@ def snapshot(conn, save_id, pilot_player_id=None):
         'sessions': sessions,
         'events': [dict(row) for row in conn.execute('SELECT * FROM session_events WHERE save_id=? ORDER BY id', (save_id,))],
         'checkpoint': checkpoint,
-        'summary': dict(summary) if summary else None,
+        'summary': {**summary, 'combat_report_ids': json.loads(summary['combat_report_ids'])} if summary else None,
         'facts': facts.visible(conn, save_id),
         'chapters': chapters.visible(conn, dict(save)),
         'chapterSuggestion': json.loads(save['chapter_suggestion']) if save['chapter_suggestion'] else None,
@@ -1024,7 +1029,7 @@ def begin_summary(conn, save_id, payload):
     return context
 
 
-def store_summary(conn, state, body, based_on, through, player_id):
+def store_summary(conn, state, body, based_on, through, player_id, *, combat_report_ids=()):
     """Save a summary unless a newer one won the race. player_id None means automatic."""
     body = str(body or '').strip()
     if not body or len(body) > 20000:
@@ -1043,8 +1048,10 @@ def store_summary(conn, state, body, based_on, through, player_id):
         # A chapter closed meanwhile; its recap covers this stretch instead.
         raise ValueError('A chapter ended inside this history. Draft a new summary.')
     save_id = state['save']['id']
-    summary_id = conn.execute('INSERT INTO summaries (save_id,through_message_id,based_on,body,player_id,created_at) VALUES (?,?,?,?,?,?)',
-                              (save_id, through, current['id'] if current else None, body, player_id, utc())).lastrowid
+    summary_id = conn.execute('''INSERT INTO summaries
+        (save_id,through_message_id,based_on,body,player_id,created_at,combat_report_ids)
+        VALUES (?,?,?,?,?,?,?)''',
+        (save_id, through, based_on, body, player_id, utc(), json.dumps(combat_report_ids))).lastrowid
     conn.execute('UPDATE saves SET updated_at=? WHERE id=?', (utc(), save_id))
     return summary_id
 
@@ -1052,8 +1059,18 @@ def store_summary(conn, state, body, based_on, through, player_id):
 def save_summary(conn, save_id, payload):
     state = snapshot(conn, save_id)
     player = require_player(state, payload.get('playerId'))
-    store_summary(conn, state, payload.get('text'), payload.get('basedOn'),
-                  int(payload.get('throughMessageId')), player['id'])
+    based_on = payload.get('basedOn')
+    through = int(payload.get('throughMessageId'))
+    receipt = conn.execute('''SELECT summary_draft_receipt FROM ai_requests
+        WHERE id=? AND save_id=? AND purpose='summary' AND status='complete' ''',
+        (payload.get('draftRequestId'), save_id)).fetchone()
+    combat_report_ids = ()
+    if receipt and receipt['summary_draft_receipt']:
+        draft = json.loads(receipt['summary_draft_receipt'])
+        if (draft['playerId'], draft['basedOn'], draft['throughMessageId']) == (player['id'], based_on, through):
+            combat_report_ids = draft['combatReportIds']
+    store_summary(conn, state, payload.get('text'), based_on, through, player['id'],
+                  combat_report_ids=combat_report_ids)
 
 
 def auto_summary_context(conn, save_id, threshold):
@@ -1122,12 +1139,14 @@ def summarize_now(save_id, threshold):
         with LOCK, db() as conn:
             try:
                 if context.get('recap'):
-                    chapters.store_recap(conn, context['chapterId'], text, None, utc())
+                    chapters.store_recap(conn, context['chapterId'], text, None, utc(),
+                                         combat_report_ids=context['combatReportIds'])
                     conn.execute('UPDATE saves SET updated_at=? WHERE id=?', (utc(), save_id))
                     summary_id = None
                 else:
                     summary_id = store_summary(conn, snapshot(conn, save_id), text, context['basedOn'],
-                                               context['throughMessageId'], None)
+                                               context['throughMessageId'], None,
+                                               combat_report_ids=context['combatReportIds'])
             except ValueError:
                 return False  # A Pilot edit or newer summary won; never overwrite it.
             # Applied only alongside the summary that proposed them, under the same lock.
@@ -2425,6 +2444,8 @@ class Handler(BaseHTTPRequestHandler):
                                 session['id'] != request_entry['sessionId']):
                             raise ValueError('This narration is no longer for the current beat.')
                         result = publish(conn, save_id, text, streamed=True)
+                    elif context.get('purpose') == 'summary':
+                        result = publish(conn, save_id, text, request_id=attempt)
                     else:
                         result = publish(conn, save_id, text)
                 if streaming:
@@ -2657,9 +2678,14 @@ class Handler(BaseHTTPRequestHandler):
             drafted.update(begin_summary(conn, save_id, payload))
             return drafted
 
-        def publish(conn, save_id, text):
+        def publish(conn, save_id, text, *, request_id):
+            receipt = {key: drafted[key] for key in ('basedOn', 'throughMessageId', 'combatReportIds')}
+            receipt['playerId'] = payload['playerId']
+            conn.execute('UPDATE ai_requests SET summary_draft_receipt=? WHERE id=?',
+                         (json.dumps(receipt), request_id))
             return {'draft': text, 'basedOn': drafted['basedOn'], 'messageCount': len(drafted['messages']),
-                    'fromMessageId': drafted['fromMessageId'], 'throughMessageId': drafted['throughMessageId']}
+                    'fromMessageId': drafted['fromMessageId'], 'throughMessageId': drafted['throughMessageId'],
+                    'draftRequestId': request_id}
 
         return self.run_generation(save_id, begin, publish, payload)
 
