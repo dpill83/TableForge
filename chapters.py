@@ -8,6 +8,7 @@ until then nothing from that chapter is dropped.
 Only closed chapters and the current open chapter after the first are stored.
 With no rows, the save is in an implicit Chapter 1.
 """
+import json
 import re
 
 import opening_flow
@@ -45,6 +46,9 @@ def initialize(conn):
             UNIQUE(save_id, number)
         );
     ''')
+    columns = {row['name'] for row in conn.execute('PRAGMA table_info(chapters)')}
+    if 'combat_report_ids' not in columns:
+        conn.execute("ALTER TABLE chapters ADD COLUMN combat_report_ids TEXT NOT NULL DEFAULT '[]'")
     columns = {row['name'] for row in conn.execute('PRAGMA table_info(saves)')}
     if 'chapter_suggestion' not in columns:
         conn.execute('ALTER TABLE saves ADD COLUMN chapter_suggestion TEXT')
@@ -62,7 +66,8 @@ def label(number, title):
 
 
 def rows(conn, save_id):
-    return [dict(r) for r in conn.execute('SELECT * FROM chapters WHERE save_id=? ORDER BY number', (save_id,))]
+    return [{**row, 'combat_report_ids': json.loads(row['combat_report_ids'])}
+            for row in conn.execute('SELECT * FROM chapters WHERE save_id=? ORDER BY number', (save_id,))]
 
 
 def visible(conn, save):
@@ -129,7 +134,7 @@ def take_marker(text):
     return clean, (clean_title(found[-1])[:TITLE_LIMIT] or None) if found else None
 
 
-def store_recap(conn, chapter_id, body, player_id, stamp, revision=None):
+def store_recap(conn, chapter_id, body, player_id, stamp, revision=None, *, combat_report_ids=()):
     """Save a recap. Automatic recaps (revision None) only fill an empty recap."""
     body = str(body or '').strip()
     if not body or len(body) > RECAP_LIMIT:
@@ -141,5 +146,5 @@ def store_recap(conn, chapter_id, body, player_id, stamp, revision=None):
         raise ValueError('This chapter already has a recap')
     if revision is not None and revision != found['revision']:
         raise ValueError('This recap changed since you opened it. Review the latest version.')
-    conn.execute('UPDATE chapters SET recap=?,recap_by=?,recap_at=?,revision=revision+1 WHERE id=?',
-                 (body, player_id, stamp, chapter_id))
+    conn.execute('UPDATE chapters SET recap=?,recap_by=?,recap_at=?,combat_report_ids=?,revision=revision+1 WHERE id=?',
+                 (body, player_id, stamp, json.dumps(combat_report_ids), chapter_id))

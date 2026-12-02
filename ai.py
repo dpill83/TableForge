@@ -301,26 +301,35 @@ def travel_plan(state):
     return plan
 
 
-def combat_reports(state, after=None, through=None):
-    """Recorded combat outcomes and corrections after `after` and up to `through` (timestamps)."""
-    return [e for e in state.get('events', []) if e['kind'] in COMBAT_KINDS
-            and (after is None or e['created_at'] > after)
-            and (through is None or e['created_at'] <= through)]
+def active_recaps(state, summary):
+    through = (summary or {}).get('through_message_id', 0)
+    return [c for c in state.get('chapters', []) if c['recap']
+            and c['ended_through'] is not None and c['ended_through'] <= through]
 
 
-def covered_time(state):
-    """Combat reports recorded up to this time are folded into a summary or chapter recap."""
-    summary = effective_summary(state)
-    return message_time(state, summary['through_message_id']) if summary else None
+def uncovered_combat_reports(state, summary):
+    """Only memory actually supplied to narration can replace a raw combat report."""
+    covered = set((summary or {}).get('combat_report_ids', []))
+    for recap in active_recaps(state, summary):
+        covered.update(recap.get('combat_report_ids', []))
+    return [e for e in state.get('events', []) if e['kind'] in COMBAT_KINDS and e['id'] not in covered]
 
 
-def report_inputs(state, through_message_id):
-    """Combat reports a summary through `through_message_id` must fold in."""
+def combat_memory_input(state, summary, through_message_id):
+    """Include overlooked reports and carry forward coverage from the supplied summary."""
     through = message_time(state, through_message_id)
     if through is None:
-        return []  # Without a time to bound the stretch, fold in nothing rather than later fights.
-    return [{'kind': e['kind'], 'body': e['body']}
-            for e in combat_reports(state, covered_time(state), through)]
+        return {'combatReports': [], 'combatReportIds': []}
+    reports = [event for event in uncovered_combat_reports(state, summary)
+               if event['created_at'] <= through]
+    inherited = set((summary or {}).get('combat_report_ids', []))
+    ids = {event['id'] for event in state.get('events', [])
+           if event['kind'] in COMBAT_KINDS and event['id'] in inherited and event['created_at'] <= through}
+    ids.update(event['id'] for event in reports)
+    return {
+        'combatReports': [{'kind': event['kind'], 'body': event['body']} for event in reports],
+        'combatReportIds': sorted(ids),
+    }
 
 
 def memory_due(state, threshold=TRANSCRIPT_SOFT):
@@ -385,8 +394,6 @@ def build_context(state, data_dir, purpose='advance', start_notes=None):
     # Public questions can establish rulings but never declare player actions. Keep
     # them outside beat detection, retrieval, opening progression, and choices.
     rulings = public_questions.recent_rulings(state['messages'])
-    # Measured before OOC messages are set aside: a summary may end on one.
-    combat_after = covered_time(state)
     state = {**state, 'messages': [m for m in state['messages'] if m['kind'] != 'ooc']}
     cartridge = state['cartridge']
     summary = effective_summary(state)
@@ -428,8 +435,7 @@ def build_context(state, data_dir, purpose='advance', start_notes=None):
         'summary': ({'body': summary['body'], 'throughMessageId': summary['through_message_id']}
                     if summary and summary['body'] else None),
         'chapterRecaps': [{'number': c['number'], 'title': c['title'], 'recap': c['recap']}
-                          for c in listed if c['ended_through'] is not None and c['recap']
-                          and c['ended_through'] <= (summary or {}).get('through_message_id', 0)],
+                          for c in active_recaps(state, summary)],
         'chapter': ({'number': listed[-1]['number'], 'title': listed[-1]['title']} if listed else None),
         'facts': [{'category': f['category'], 'body': f['body'], 'status': f['status']}
                   for f in facts.open_facts(state.get('facts'))],
@@ -453,9 +459,7 @@ def build_context(state, data_dir, purpose='advance', start_notes=None):
                      'pendingRecap': bool(chapters.pending_recap(listed))},
         'facts': {'open': len(facts.open_facts(state.get('facts')))},
     }
-    # A correction to a fight that was already summarized is newer than the summary, so it
-    # stays verbatim until a later summary folds it in.
-    reports = combat_reports(state, after=combat_after)
+    reports = uncovered_combat_reports(state, summary)
     context['combatCorrections'] = [e['body'] for e in reports if e['kind'] == 'combat_correction']
     context['travelPlan'] = travel_plan(state)
     context['characterRenames'] = rename_notes(state)
@@ -527,7 +531,7 @@ def build_summary_context(state, with_facts=False):
         'beat': state['save']['beat'],
         'previousSummary': summary['body'] if summary else '',
         'messages': summary_messages(selected),
-        'combatReports': report_inputs(state, selected[-1]['id']),
+        **combat_memory_input(state, summary, selected[-1]['id']),
         'characterRenames': rename_notes(state, selected[-1]['id']),
         'fromMessageId': selected[0]['id'],
         'throughMessageId': selected[-1]['id'],
@@ -566,7 +570,7 @@ def build_recap_context(state, chapter):
         'chapter': {'number': chapter['number'], 'title': chapter['title']},
         'previousSummary': previous,
         'messages': summary_messages(selected),
-        'combatReports': report_inputs(state, chapter['ended_through']),
+        **combat_memory_input(state, summary, chapter['ended_through']),
         'characterRenames': rename_notes(state, chapter['ended_through']),
         'throughMessageId': chapter['ended_through'],
         **ledger(state),
@@ -819,7 +823,7 @@ def summary_chat_messages(context):
         user += '\n\nCurrent facts ledger:\n' + facts.summary_input(context['facts'])
     if context.get('combatReports'):
         # Humans run combat; their reports are the record of how each fight ended.
-        user += ('\n\nRecorded combat reports in this stretch (the table\'s own account of how each fight '
+        user += ('\n\nRecorded combat reports to carry into memory (the table\'s own account of how each fight '
                  'ended; treat them as what happened, and apply corrections over earlier reports):\n'
                  + '\n'.join('- ' + item['body'] for item in context['combatReports']))
     # Reconcile old and new names so the summary and facts ledger keep one character.
