@@ -1,14 +1,26 @@
 (() => {
   const $ = id => document.getElementById(id);
   const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  // Chat timestamp: time only for today, date + time otherwise; full date/time on hover.
+  const chatTime = value => {
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return '';
+    const now = new Date(), sameDay = date.toDateString() === now.toDateString();
+    const label = sameDay
+      ? date.toLocaleTimeString([], {hour:'numeric', minute:'2-digit'})
+      : date.toLocaleString([], {month:'short', day:'numeric', ...(date.getFullYear() !== now.getFullYear() ? {year:'numeric'} : {}), hour:'numeric', minute:'2-digit'});
+    return `<time class="time" datetime="${esc(value)}" title="${esc(date.toLocaleString([], {dateStyle:'full', timeStyle:'short'}))}">${esc(label)}</time>`;
+  };
   const avatar = (player, className, fallback) => `<div class="${className}">${esc(fallback ?? player?.character?.[0] ?? '?')}${player?.portraitUrl?`<img src="${esc(player.portraitUrl)}" alt="">`:''}</div>`;
   const screens = [...document.querySelectorAll('.screen')];
-  const state = {cartridge:null, save:null, identity:sessionStorage.getItem('tableforge-player'), pilot:false, left:false, right:false, draft:null, pendingImage:null, locations:[], generating:false, asking:false, updating:false, bindingRequest:0};
+  const state = {cartridge:null, save:null, identity:sessionStorage.getItem('tableforge-player'), pilot:false, draft:null, pendingImages:[], locations:[], generating:false, asking:false, updating:false, bindingRequest:0,composerMode:'ic',publicSending:false};
   const combatPending=()=>state.save?.save.mode==='combat'||!!(state.save?.combat&&state.save.combat.phase!=='complete');
-  const combatEligible=()=>state.save?.save.mode==='combat'&&!!state.save.players.length&&state.save.players.every(p=>p.ready);
-  const outcomeDraftKey=()=>state.save&&state.identity&&state.save.combat?`tableforge-combat:${state.save.save.id}:${state.save.combat.id}:${state.identity}`:null;
+  const combatTokenKey=()=>`tableforge-combat-editor:${state.save?.save.id}:${state.save?.combat?.id}`;
+  const combatToken=()=>sessionStorage.getItem(combatTokenKey());
+  const ownsCombat=()=>state.save?.combat?.phase==='reporting'&&state.save.combat.reporter_id===state.identity&&state.save.combat.editor_token===combatToken();
   const autoReadyKey=()=>state.save&&state.identity?`tableforge-auto-ready:v2:${state.save.save.id}:${state.identity}`:null;
-  const autoReadyEnabled=()=>{const key=autoReadyKey();try{return !combatPending()&&!!key&&localStorage.getItem(key)==='true';}catch{return false;}};
+  const autoReadyPreference=()=>{const key=autoReadyKey();try{return !!key&&localStorage.getItem(key)==='true';}catch{return false;}};
+  const autoReadyEnabled=()=>!combatPending()&&autoReadyPreference();
   const setAutoReady=enabled=>{const key=autoReadyKey();if(!key)return;try{if(enabled)localStorage.setItem(key,'true');else localStorage.removeItem(key);}catch(error){console.error(error);}};
   const aiNotificationKey='tableforge-ai-dm-notifications';
   const aiNotificationsEnabled=()=>{try{return localStorage.getItem(aiNotificationKey)==='true';}catch{return false;}};
@@ -83,17 +95,19 @@
   window.addEventListener('focus', checkBuild);
   const request = async (path, body) => {
     const controller=new AbortController();
-    const generating=body!==undefined&&/\/(images|advance|ask|summary-draft|combat-outcome|combat-retry)$/.test(path);
-    const bulky=!!body?.image;
-    const timer=setTimeout(()=>controller.abort(),generating?210000:bulky?120000:15000);
+    const zip=typeof Blob!=='undefined'&&body instanceof Blob;
+    const generating=body!==undefined&&/\/(images|advance|start|ask|summary-draft|combat-outcome|combat-retry|combat-correction)$/.test(path);
+    const bulky=!!body?.image||!!body?.images?.length;
+    const timer=setTimeout(()=>controller.abort(),zip?300000:generating?210000:bulky?120000:15000);
     try{
-      const response = await fetch('/api/' + path, {method:body === undefined ? 'GET':'POST', signal:controller.signal, headers:{'Content-Type':'application/json'}, body: body === undefined ? undefined : JSON.stringify(body)});
+      const response = await fetch('/api/' + path, {method:body === undefined ? 'GET':'POST', signal:controller.signal, headers:{'Content-Type':zip?'application/zip':'application/json'}, body: zip?body:body === undefined ? undefined : JSON.stringify(body)});
+      if(zip&&response.status===413) throw Error('The upload is too large for the server. Choose a smaller ZIP cartridge.');
       if(response.status===404&&path.endsWith('/portrait')) throw Error('Portraits need the updated TableForge server. Restart the server and refresh this page.');
       const result = await response.json();
       if(!response.ok) throw Object.assign(Error(result.error || `Request failed (${response.status})`), {code:result.code});
       return result;
     }catch(error){
-      if(error.name==='AbortError')throw Error(body===undefined?'The server is taking too long to respond.':'The request timed out. The server may still be working; check its status before retrying.');
+      if(error.name==='AbortError')throw Error(zip?'The ZIP upload timed out. Check your connection, then select the ZIP again.':body===undefined?'The server is taking too long to respond.':'The request timed out. The server may still be working; check its status before retrying.');
       throw error;
     }finally{clearTimeout(timer);}
   };
@@ -135,6 +149,7 @@
     const info = await request('runtime');
     $('runtimeProvider').textContent = info.provider === 'openai' ? 'OpenAI' : 'Mock AI';
     $('runtimeModel').textContent = info.model;
+    if($('options').classList.contains('active'))renderReadAloudVoice($('titleReadAloudVoice'),info.readAloudVoices);
     return info;
   };
   const showUsage = async () => {
@@ -184,7 +199,9 @@
     finally{button.disabled=false;}
   };
   const show = async id => {
+    if(id !== 'play') readAloud.stop();
     screens.forEach(el => el.classList.toggle('active', el.id === id));
+    syncNarrationView();
     if(id === 'load') await refreshSaves();
     if(id === 'options') {renderAINotificationOption();await showRuntime();await showUsage();await showBackups();}
     if(id === 'play') scrollFeedToLatest();
@@ -198,16 +215,23 @@
     for(let i=0;i<bytes.length;i+=8192) out += String.fromCharCode(...bytes.subarray(i,i+8192));
     return btoa(out);
   };
-  const cartridgePayload = async items => items.length === 1 && /\.zip$/i.test(items[0].name)
-    ? {kind:'zip', data:await bytes64(items[0])}
-    : {kind:'files', files:await Promise.all(items.map(async file => ({name:file.webkitRelativePath || file.name,data:await bytes64(file)})))};
+  const cartridgePayload = async items => {
+    if(items.length === 1 && /\.zip$/i.test(items[0].name)) {
+      if(items[0].size > 90*1024*1024) throw Error('Choose a ZIP cartridge up to 90 MB.');
+      return items[0];
+    }
+    return {kind:'files', files:await Promise.all(items.map(async file => ({name:file.webkitRelativePath || file.name,data:await bytes64(file)})))};
+  };
   const selectedFiles = async files => {
+    if($('browseFiles').disabled) return;
     const items = [...files];
     if(!items.length) return;
     if(items.length!==1 || !/\.zip$/i.test(items[0].name)) return notify(Error('Choose one ZIP cartridge containing all adventure files.'));
     const upload=++state.bindingRequest;
     state.cartridge=null;
     renderCartridge();
+    $('cartridgeUploadStatus').textContent=`Uploading and checking ${items[0].name}… This may take a few minutes.`;
+    $('browseFiles').disabled=true;
     try {
       const cartridge = await request('cartridges', await cartridgePayload(items));
       if(upload!==state.bindingRequest) return;
@@ -215,7 +239,9 @@
       $('setupSaveName').value=state.cartridge.title;
       setSetupPlayers(cartridge.setupPlayers);
       renderCartridge();
-    } catch(error) { if(upload===state.bindingRequest) notify(error); }
+      $('cartridgeUploadStatus').textContent='';
+    } catch(error) { if(upload===state.bindingRequest) $('cartridgeUploadStatus').textContent=error.message || String(error); }
+    finally { if(upload===state.bindingRequest) $('browseFiles').disabled=false; }
   };
   $('browseFiles').onclick = () => $('filesInput').click();
   $('filesInput').onchange = event => {selectedFiles(event.target.files);event.target.value='';};
@@ -309,7 +335,7 @@
     catch(error){notify(error);}
   };
   const leaveUnavailableSave=async()=>{
-    state.save=null;state.identity=null;state.draft=null;state.pendingImage=null;
+    state.save=null;state.identity=null;state.draft=null;state.pendingImages=[];
     sessionStorage.removeItem('tableforge-player');
     askDialog=null;sceneDialog=null;
     $('modalRoot').replaceChildren();showTool(null);
@@ -456,11 +482,14 @@
     }
   };
   const addChoiceToDraft=(messageId,playerId,letter)=>{
+    if(state.publicSending)return;
     const message=state.save?.messages.find(item=>item.id===messageId);
     if(!TableForgeMessageActions.canChoose(state,message,draftStale()))return;
     const group=TableForgeMessageActions.groupsFor(message.choices,state.identity).find(item=>item.playerId===playerId);
     const option=group?.options.find(item=>item.letter===letter);
     if(!option)return;
+    if(state.composerMode==='ooc')switchComposerMode('ic');
+    if(draftStale())return;
     const composer=$('composer'),text=TableForgeMessageActions.appendText(composer.value,option.text);
     if(text.length>20000){notify(Error('This choice would exceed the 20,000-character message limit.'));return;}
     composer.value=text;
@@ -474,29 +503,284 @@
     refreshChoiceButtons();
     const s=state.save,el=$('typingIndicator');if(!s||!el)return;
     const names=s.players.filter(p=>p.id!==state.identity&&s.activity?.typing?.includes(p.id)).map(p=>p.character);
-    const who=aiDmBusy('advance')?'AI-DM':names.length>2?'Several players':names.join(' and ');
-    const text=who?`${who} ${names.length>1&&who!=='AI-DM'?'are':'is'} typing`:'';
+    const live=currentNarration();
+    // An Advance past the normal context cap waits for an automatic summary first.
+    const summarizing=s.activity?.aiDm==='summary-advance';
+    const narrating=!summarizing&&(aiDmBusy('advance')||live?.status==='waiting'||live?.status==='streaming')&&live?.status!=='failed';
+    const who=summarizing||narrating&&!live?.text?'AI-DM':names.length>2?'Several players':names.join(' and ');
+    const text=summarizing?'Summarizing the adventure':who?`${who} ${names.length>1&&who!=='AI-DM'?'are':'is'} typing`:'';
     if(el.dataset.text!==text){
       el.dataset.text=text;
       el.classList.toggle('ai',who==='AI-DM');
-      el.innerHTML=text?`<strong>${esc(who)}</strong>${esc(text.slice(who.length))} ${dots()}`:'';
+      el.innerHTML=!text?'':summarizing?`<strong>${esc(text)}</strong> ${dots()}`:`<strong>${esc(who)}</strong>${esc(text.slice(who.length))} ${dots()}`;
     }
-    $('tableStatus').textContent=aiDmBusy('advance')?'The AI-DM is typing':`Session ${s.sessions.at(-1)?.number || 1} · ${s.save.mode==='combat'?'Combat Mode · ':''}${s.players.filter(p=>p.ready).length} of ${s.players.length} ${s.save.mode==='combat'?'finished':'Ready'}`;
+    $('tableStatus').textContent=summarizing?'Summarizing the adventure…':narrating?(live?.text?'The AI-DM is narrating':'The AI-DM is typing'):`Session ${s.sessions.at(-1)?.number || 1} · ${combatPending()?'Combat paused':`${s.players.filter(p=>p.ready).length} of ${s.players.length} Ready`}`;
     const status=$('pilotAskStatus');
     if(status) status.innerHTML=aiDmBusy('ask')?'The AI-DM is typing '+dots():'';
   };
   const feedAtBottom=()=>{const feed=$('feed');return feed.scrollHeight-feed.scrollTop-feed.clientHeight<48;};
-  const scrollFeedToLatest=()=>{$('feed').scrollTop=$('feed').scrollHeight;state.followLatest=true;$('jumpLatest').classList.add('hidden');};
+  // Shown whenever the reader is scrolled meaningfully above the latest message,
+  // not only when something new arrives; the label notes unseen messages.
+  const syncJumpLatest=()=>{
+    const feed=$('feed'),button=$('jumpLatest');
+    if(state.followLatest!==false)state.feedHasNew=false;
+    const away=feed.scrollHeight-feed.scrollTop-feed.clientHeight>Math.max(160,feed.clientHeight/3);
+    button.classList.toggle('hidden',state.followLatest!==false||!(away||state.feedHasNew));
+    button.textContent=state.feedHasNew?'New messages · Jump to latest ↓':'Back to latest ↓';
+  };
+  const scrollFeedToLatest=()=>{$('feed').scrollTop=$('feed').scrollHeight;state.followLatest=true;syncJumpLatest();};
+
+  // The live row sits outside saved history. Save polling stays authoritative.
+  let narrationView=null;
+  const currentNarration=()=>{
+    const event=narrationView?.event;
+    const save=state.save,session=save?.sessions.at(-1);
+    if(!event||narrationView.saveId!==save?.save.id||event.beat!==save.save.beat||
+      event.sessionId!==session?.id||session.ended_at)return null;
+    return event;
+  };
+  const renderNarration=()=>{
+    const event=currentNarration(),row=$('narrationPreview'),body=$('narrationPreviewBody');
+    const text=event?.text||'';
+    const changed=body.narrationText!==text;
+    if(changed){
+      body.narrationText=text;
+      body.innerHTML=text?TableForgeMarkdown.render(text,{preview:true}):'';
+    }
+    row.classList.toggle('hidden',!text);
+    const status=$('narrationFailure');
+    const failure=event?.status==='failed'?'The AI-DM narration was discarded.':'';
+    if(status.textContent!==failure)status.textContent=failure;
+    if(changed&&text){
+      if(state.followLatest!==false)scrollFeedToLatest();
+      else{state.feedHasNew=true;syncJumpLatest();}
+    }
+  };
+  const syncNarrationView=()=>{
+    const save=state.save;
+    const watch=save?.activity?.narrationStream && $('play').classList.contains('active') &&
+      !document.hidden && typeof EventSource==='function';
+    const saveId=watch?save.save.id:null;
+    if((narrationView?.saveId??null)===saveId)return;
+    if(narrationView)narrationView.source.close();
+    narrationView=null;
+    renderNarration();
+    if(!saveId)return;
+
+    const source=new EventSource('/api/saves/'+encodeURIComponent(saveId)+'/narration');
+    const view={saveId,source,event:null};
+    narrationView=view;
+    source.onmessage=message=>{
+      if(narrationView!==view || state.save?.save.id!==saveId)return;
+      const next=JSON.parse(message.data),previous=view.event;
+      if(next && previous?.attempt===next.attempt && previous.revision>=next.revision)return;
+      if(next?.status==='committed' && previous?.attempt===next.attempt)next.text=previous.text;
+      view.event=next;
+      renderNarration();
+      renderActivity();
+      if(next && next.status!=='streaming')refreshTable(true);
+    };
+    source.onerror=()=>{
+      if(narrationView!==view || state.save?.save.id!==saveId)return;
+      view.event=null;
+      renderNarration();
+      renderActivity();
+      refreshTable(true);
+    };
+  };
+  document.addEventListener('visibilitychange',syncNarrationView);
+
+  // Single left sidebar. Every width change TableForge makes first captures the
+  // paragraph being read; a resize observer restores it after the text reflows.
+  const feedAnchor=new TableForgeLayout.FeedAnchor({feed:$('feed'),isFollowing:()=>state.followLatest!==false});
+  const mapTakesChatSpace=()=>{const map=$('mapPanel');return !map.classList.contains('hidden')&&getComputedStyle(map).position!=='absolute'?map.getBoundingClientRect().width:0;};
+  let storage=null;try{storage=localStorage;}catch{/* Sidebar preferences are not remembered. */}
+  const sidebar=TableForgeLayout.createSidebar({workarea:$('workarea'),sidebar:$('leftSidebar'),toggle:$('sidebarToggle'),divider:$('sidebarResize'),storage,beforeWidthChange:()=>feedAnchor.prepare(),mapWidth:mapTakesChatSpace});
+  // Shared table map: a panel beside chat. Pan and zoom stay on this screen;
+  // the chosen map and the party token are shared through the save.
+  const mapUi={assets:[],assetsFor:null,triedFor:null,loading:null,loadError:'',queued:null,sending:false,pending:false,timer:null,status:'',error:false,selectKey:'',restoredFor:null,revealsFor:null};
+  const mapAssetName=asset=>asset.path.split('/').at(-1);
+  const mapOpen=()=>!$('mapPanel').classList.contains('hidden');
+  const setMapOpen=open=>{
+    if(open!==mapOpen())feedAnchor.prepare();
+    $('mapPanel').classList.toggle('hidden',!open);$('workarea').classList.toggle('map-open',open);sidebar.refresh();
+    document.querySelector('.ref-open[data-ref="map"]')?.classList.toggle('active',open);
+    if(state.save)try{const key=`tableforge-map-open:${state.save.save.id}`;if(open)localStorage.setItem(key,'true');else localStorage.removeItem(key);}catch{/* Per-viewer convenience only. */}
+    if(open){mapView.fit();syncTableMap(true);}
+  };
+  const restoreTableMap=()=>{
+    const saveId=state.save?.save.id;if(!saveId||mapUi.restoredFor===saveId)return;
+    mapUi.restoredFor=saveId;mapUi.assets=[];mapUi.assetsFor=null;mapUi.triedFor=null;mapUi.revealsFor=null;mapUi.status='';mapView.setImage(null);
+    let open=false;try{open=localStorage.getItem(`tableforge-map-open:${saveId}`)==='true';}catch{/* Starts closed. */}
+    setMapOpen(open);
+  };
+  const sendTokenMove=async()=>{
+    if(mapUi.sending)return;
+    const job=mapUi.queued;mapUi.queued=null;if(!job){mapUi.pending=false;$('mapToken').classList.remove('pending');return;}
+    mapUi.sending=true;
+    try{
+      const next=await request(`saves/${job.saveId}/table-map`,{playerId:job.playerId,op:'move',assetId:job.assetId,x:job.point.x,y:job.point.y});
+      mapUi.status='';mapUi.error=false;
+      if(state.save?.save.id===job.saveId)state.save=next;
+    }catch(error){
+      // Fall back to the last position the server confirmed.
+      mapUi.status=`Couldn’t move the party token: ${error.message}`;mapUi.error=true;mapUi.queued=null;
+    }finally{mapUi.sending=false;}
+    if(mapUi.queued)return sendTokenMove();
+    mapUi.pending=false;$('mapToken').classList.remove('pending');render();
+  };
+  const moveToken=point=>{
+    const saveId=state.save?.save.id,assetId=state.save?.tableMap?.assetId;
+    if(!saveId||!assetId||!state.identity)return;
+    // Arrow-key presses are batched briefly; the last position wins.
+    mapUi.queued={saveId,assetId,point,playerId:state.identity};mapUi.pending=true;$('mapToken').classList.add('pending');
+    clearTimeout(mapUi.timer);mapUi.timer=setTimeout(sendTokenMove,150);
+  };
+  const mapView=new TableForgeMap.TableMapView({stage:$('mapStage'),layer:$('mapLayer'),image:$('mapImage'),token:$('mapToken'),onMove:point=>moveToken(point)});
+  const renderTableMap=()=>{
+    const s=state.save;if(!s)return;
+    const shared=s.tableMap||{assetId:null,tokens:{}},key=`${s.save.id}|${state.identity}`;
+    const assets=mapUi.assetsFor===key?mapUi.assets:[],current=assets.find(asset=>asset.id===shared.assetId)||null;
+    const selectKey=JSON.stringify([assets.map(asset=>asset.id),current?.id]);
+    if(selectKey!==mapUi.selectKey){
+      mapUi.selectKey=selectKey;
+      $('mapSelect').innerHTML=(current?'':`<option value="">${assets.length?'Choose a map for the table…':'No maps revealed yet'}</option>`)+
+        assets.map(asset=>`<option value="${esc(asset.id)}"${asset.id===current?.id?' selected':''}>${esc(mapAssetName(asset))}</option>`).join('');
+    }
+    $('mapSelect').disabled=!assets.length;
+    mapView.setImage(current?.url||null);
+    const token=current?shared.tokens?.[current.id]||null:null;
+    if(!mapUi.pending)mapView.setPosition(token);
+    $('mapPlace').classList.toggle('hidden',!current);
+    $('mapPlace').textContent=token||mapUi.pending?'Find party':'Place party token';
+    $('mapFit').disabled=!current;
+    $('mapEmpty').classList.toggle('hidden',!!current);
+    if(!current)$('mapEmpty').innerHTML=mapUi.loadError?`<p class="binding-issue">${esc(mapUi.loadError)}</p>`:
+      assets.length?'<p>Choose a map above to share it with the table.</p>':
+      `<p>No maps have been revealed to the party yet.</p><p>${state.pilot?'Reveal one from <strong>GM Map</strong> in Pilot Controls.':'A player in Pilot Mode can reveal one.'}</p>`;
+    const mover=token?.movedBy&&s.players.find(p=>p.id===token.movedBy)?.character;
+    $('mapStatus').textContent=mapUi.status||(current?(token?(mover?`Party token last moved by ${mover}.`:'Party token placed.'):'Place the party token where the party is.'):'');
+    $('mapStatus').classList.toggle('error',mapUi.error&&!!mapUi.status);
+  };
+  const syncTableMap=async(refresh=false)=>{
+    const s=state.save;if(!s||!state.identity||!mapOpen())return;
+    const shared=s.tableMap||{assetId:null},key=`${s.save.id}|${state.identity}`;
+    const missing=!!shared.assetId&&!(mapUi.assetsFor===key&&mapUi.assets.some(asset=>asset.id===shared.assetId))&&mapUi.triedFor!==shared.assetId;
+    // A Pilot revealing another map adds a session event; refresh the list then.
+    const reveals=(s.events||[]).filter(event=>event.kind==='asset_revealed').map(event=>event.id).join(',');
+    if(refresh||mapUi.assetsFor!==key||missing||mapUi.revealsFor!==reveals){
+      if(missing)mapUi.triedFor=shared.assetId;
+      mapUi.loading??=request(`saves/${s.save.id}/assets?playerId=${encodeURIComponent(state.identity)}`)
+        .then(result=>{mapUi.assets=result.assets;mapUi.assetsFor=key;mapUi.revealsFor=reveals;mapUi.loadError='';})
+        .catch(error=>{mapUi.loadError=`Couldn’t load maps: ${error.message}`;})
+        .finally(()=>{mapUi.loading=null;});
+      await mapUi.loading;
+      if(state.save?.save.id!==s.save.id)return;
+    }
+    renderTableMap();
+  };
+  const showOnTableMap=async assetId=>{
+    if(!state.save||!state.identity)return;
+    try{state.save=await request(`saves/${state.save.save.id}/table-map`,{playerId:state.identity,op:'select',assetId});}
+    catch(error){notify(error);}
+    if(!mapOpen())setMapOpen(true);
+    render();
+  };
+  $('mapSelect').onchange=()=>{if($('mapSelect').value)showOnTableMap($('mapSelect').value);};
+  $('mapFit').onclick=()=>mapView.fit();
+  $('mapClose').onclick=()=>setMapOpen(false);
+  $('mapPlace').onclick=()=>{
+    if(mapView.position)return mapView.focusToken();
+    const point=mapView.center();if(!point)return;
+    mapView.setPosition(point);moveToken(point);renderTableMap();
+  };
+  try{const width=Number(localStorage.getItem('tableforge-map-width'));if(width>0)$('workarea').style.setProperty('--map-size',`${width}px`);}catch{/* Default width. */}
+  $('mapResize').onpointerdown=event=>{
+    const handle=$('mapResize');try{handle.setPointerCapture(event.pointerId);}catch{/* Resizes while over the handle. */}handle.classList.add('active');
+    const resize=move=>{
+      const box=$('workarea').getBoundingClientRect(),limit=Math.min(box.width*0.7,box.width-sidebar.width()-sidebar.config.chatMin);
+      const width=Math.round(Math.min(Math.max(box.right-move.clientX,280),Math.max(280,limit)));
+      feedAnchor.prepare();$('workarea').style.setProperty('--map-size',`${width}px`);return width;
+    };
+    handle.onpointermove=resize;
+    handle.onpointerup=handle.onpointercancel=up=>{
+      const width=resize(up);handle.onpointermove=handle.onpointerup=handle.onpointercancel=null;handle.classList.remove('active');
+      try{localStorage.setItem('tableforge-map-width',String(width));}catch{/* Not remembered. */}
+    };
+  };
+  const voicePreference=TableForgeReadAloud.voicePreference(localStorage);
+  const readAloudUrl=controls=>voicePreference.url(controls.dataset.readAloud);
+  const voicePreviewUrl=voice=>'/api/read-aloud/preview'+(voice?'?voice='+encodeURIComponent(voice):'');
+  const updateVoicePreview=(container)=>{
+    const button=container?.querySelector('button');
+    if(!button)return;
+    const mode=readAloud.status(voicePreviewUrl(container.querySelector('select').value));
+    button.textContent=mode==='loading'||mode==='playing'?'Stop preview':'Preview voice';
+    const status=container.querySelector('[role="status"]');
+    const text=mode==='loading'?'Preparing preview…':mode==='error'?'Voice preview couldn’t play. Try again.':'';
+    if(status.textContent!==text)status.textContent=text;
+  };
+  const stopTableVoicePreview=()=>{
+    const select=$('tableReadAloudVoice')?.querySelector('select');
+    if(select&&readAloud.status(voicePreviewUrl(select.value))!=='idle')readAloud.stop();
+  };
+  const renderReadAloudVoice=(container,voices=[])=>{
+    container.classList.toggle('hidden',!voices.length);
+    if(!voices.length){container.replaceChildren();return;}
+    const selectId=container.id+'Select';
+    container.innerHTML=`<div class="voice-setting-row"><label for="${selectId}">Read Aloud Voice</label>
+      <div class="voice-setting-controls"><select id="${selectId}"><option value="">Table default</option>
+      ${voices.map(voice=>`<option value="${esc(voice.id)}">${esc(voice.label)}</option>`).join('')}</select>
+      <button class="btn" type="button">Preview voice</button></div></div>
+      <div class="voice-preview-status muted" role="status"></div>`;
+    const select=container.querySelector('select');
+    select.value=voices.some(voice=>voice.id===voicePreference.get())?voicePreference.get():'';
+    select.onchange=()=>{
+      readAloud.stop();
+      voicePreference.set(select.value);
+    };
+    container.querySelector('button').onclick=()=>{
+      const url=voicePreviewUrl(select.value);
+      const mode=readAloud.status(url);
+      if(mode==='loading'||mode==='playing')readAloud.stop();
+      else readAloud.toggle(url);
+    };
+    updateVoicePreview(container);
+  };
+  const updateReadAloud=()=>{
+    updateVoicePreview($('titleReadAloudVoice'));
+    updateVoicePreview($('tableReadAloudVoice'));
+    for(const controls of $('feedInner').querySelectorAll('[data-read-aloud]')){
+      const mode=readAloud.status(readAloudUrl(controls));
+      const button=controls.querySelector('button');
+      const label=mode==='loading'?'Preparing audio':mode==='playing'?'Pause Read Aloud':mode==='paused'?'Resume Read Aloud':'Read Aloud';
+      button.innerHTML=TableForgeReadAloud.icons[mode==='playing'?'pause':mode==='paused'?'play':'speaker'];
+      button.title=label;
+      button.setAttribute('aria-label',label);
+      button.disabled=mode==='loading';
+      controls.querySelector('.read-aloud-stop').classList.toggle('hidden',!['loading','playing','paused'].includes(mode));
+      const status=controls.querySelector('[role="status"]');
+      const text=mode==='loading'?'Preparing audio…':mode==='error'?'Read Aloud couldn’t play. Try again.':'';
+      if(status.textContent!==text)status.textContent=text;
+    }
+  };
+  const readAloud=TableForgeReadAloud.create(()=>new Audio(),updateReadAloud);
+  window.addEventListener('pagehide',readAloud.stop);
+  let readAloudScope=null;
   const render=()=>{
     const s=state.save;if(!s)return;
+    const canRead=!!s.activity?.readAloud&&s.players.some(p=>p.id===state.identity);
+    const scope=canRead?s.save.id+'/'+state.identity:null;
+    if(scope!==readAloudScope){readAloudScope=scope;readAloud.stop();}
+    syncNarrationView();
+    renderNarration();
+    restoreTableMap();syncTableMap();
     $('play').querySelector('.top-title strong').textContent=s.cartridge.title;
-    $('partyList').innerHTML=s.players.map(p=>`<div class="party-card" style="${p.id===state.identity?'border-color:var(--accent2)':''}"><div class="party-top">${p.id===state.identity?`<button class="portrait-button" type="button" title="Edit ${esc(p.character)} portrait" aria-label="Edit ${esc(p.character)} portrait">${avatar(p,'party-avatar')}</button>`:avatar(p,'party-avatar')}<div class="party-name"><strong>${esc(p.character)}</strong><span>${esc(p.name)}</span></div><span class="ready-badge ${p.ready?'ready':''}">${s.save.mode==='combat'?(p.ready?'Finished':'Not Finished'):(p.ready?'Ready':'Not Ready')}</span></div></div>`).join('');
+    $('partyList').innerHTML=s.players.map(p=>`<div class="party-card" style="${p.id===state.identity?'border-color:var(--accent2)':''}"><div class="party-top">${p.id===state.identity?`<button class="portrait-button" type="button" title="Edit ${esc(p.character)} name and portrait" aria-label="Edit ${esc(p.character)} name and portrait">${avatar(p,'party-avatar')}</button>`:avatar(p,'party-avatar')}<div class="party-name"><strong>${esc(p.character)}</strong><span>${esc(p.name)}</span></div><span class="ready-badge ${p.ready?'ready':''}">${combatPending()?'Combat':(p.ready?'Ready':'Not Ready')}</span></div></div>`).join('');
     $('partyList').querySelector('.portrait-button')?.addEventListener('click',openPortraitEditor);
-    $('usageSummary').innerHTML=s.usage?`<strong>AI usage</strong><div>This session: ${esc(usageLine(s.usage.session))}</div><div>Playthrough: ${esc(usageLine(s.usage.save))}</div><div>${tokenLabel(s.usage.save.inputTokens)} input · ${tokenLabel(s.usage.save.outputTokens)} output</div><div>Estimated USD · <a href="${esc(s.usage.pricingUrl)}" target="_blank" rel="noopener">rates ${esc(s.usage.pricingAsOf)}</a></div>`:'<strong>AI usage</strong><div>Restart the TableForge server to enable tracking.</div>';
-    if(s.imageUsage) $('usageSummary').insertAdjacentHTML('beforeend',`<div class="image-usage"><strong>Scene images (separate)</strong><div>Session: ${esc(imageUsageLine(s.imageUsage.session))}</div><div>Playthrough: ${esc(imageUsageLine(s.imageUsage.save))}</div></div>`);
     $('illustrateScene').disabled=!state.identity||!s.messages.some(m=>m.kind==='ai');
     // Rebuild the feed only when its content changes, so Ready/typing updates keep the reading position.
-    const feed=$('feed'),feedKey=JSON.stringify([s.save.id,state.identity,s.messages.map(m=>[m.id,m.body.length,m.choices,m.image_id,!!s.images?.some(i=>i.id===m.image_id),s.attachments?.find(a=>a.messageId===m.id)?.id]),s.players.map(p=>[p.id,p.character,p.portraitUrl]),s.events.filter(e=>['combat_outcome','combat_skipped','combat_override'].includes(e.kind))]);
+    const feed=$('feed'),feedKey=JSON.stringify([s.save.id,state.identity,canRead,s.messages.map(m=>[m.id,m.body.length,m.ooc,m.choices,m.image_id,!!s.images?.some(i=>i.id===m.image_id),s.attachments?.filter(a=>a.messageId===m.id).map(a=>a.id).join()]),s.players.map(p=>[p.id,p.character,p.portraitUrl]),s.events.filter(e=>['adventure_start','combat_outcome','combat_skipped','combat_override','combat_correction','character_rename'].includes(e.kind))]);
     const feedChanged=feedKey!==state.feedKey,sameSave=state.feedSaveId===s.save.id,previousIds=new Set(state.feedKey?[...$('feedInner').children].map(el=>el.id):[]);
     const followLatest=state.followLatest!==false;
     if(feedChanged){
@@ -509,22 +793,44 @@
       try{const detail=JSON.parse(e.body);overrides.set(detail.messageId,{...detail,playerId:e.player_id});}catch(error){console.error(error);}
     }
     const character=id=>s.players.find(p=>p.id===id)?.character||'A player';
-    const combatEvents=(s.events||[]).filter(e=>['combat_outcome','combat_skipped','combat_override'].includes(e.kind));
+    const combatEvents=(s.events||[]).filter(e=>['adventure_start','combat_outcome','combat_skipped','combat_override','combat_correction','character_rename'].includes(e.kind));
     let combatEventIndex=0;
     const appendCombatEvent=e=>{
       const row=document.createElement('div');row.className='message combat-event';row.id='event-'+e.id;
-      const label=e.kind==='combat_outcome'?'reported the combat outcome':e.kind==='combat_skipped'?'skipped the combat outcome':'used Combat Finished Override';
-      row.innerHTML=`<div class="avatar">✓</div><div><div class="message-head"><strong>${esc(character(e.player_id))} ${label}</strong><span class="time">${new Date(e.created_at).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})}</span></div><div class="message-body markdown-body"></div></div>`;
-      if(e.kind==='combat_outcome')row.querySelector('.message-body').innerHTML=TableForgeMarkdown.render(e.body);
-      row.dataset.searchText=(character(e.player_id)+' '+label+' '+(e.kind==='combat_outcome'?e.body:'')).toLowerCase();
+      if(e.kind==='character_rename'){
+        row.innerHTML=`<div class="avatar">✎</div><div><div class="message-head"><strong>${esc(e.body)}</strong>${chatTime(e.created_at)}</div></div>`;
+        row.dataset.searchText=e.body.toLowerCase();
+        $('feedInner').append(row);return;
+      }
+      const label=e.kind==='adventure_start'?(e.body?'started the adventure with these notes':'started the adventure'):e.kind==='combat_correction'?'corrected the combat outcome':e.kind==='combat_outcome'?'reported the combat outcome':e.kind==='combat_skipped'?'skipped the combat outcome':'used Combat Finished Override';
+      row.innerHTML=`<div class="avatar">${e.kind==='adventure_start'?'▶':'✓'}</div><div><div class="message-head"><strong>${esc(character(e.player_id))} ${label}</strong>${chatTime(e.created_at)}</div><div class="message-body markdown-body"></div></div>`;
+      if(['adventure_start','combat_outcome','combat_correction'].includes(e.kind))row.querySelector('.message-body').innerHTML=TableForgeMarkdown.render(e.body);
+      row.dataset.searchText=(character(e.player_id)+' '+label+' '+(['adventure_start','combat_outcome'].includes(e.kind)?e.body:'')).toLowerCase();
       $('feedInner').append(row);
     };
     for(const m of s.messages){
       while(combatEventIndex<combatEvents.length&&combatEvents[combatEventIndex].created_at<=m.created_at)appendCombatEvent(combatEvents[combatEventIndex++]);
       const row=document.createElement('div');row.className='message '+(m.kind==='ai'?'ai':'player');
-      row.innerHTML=`${avatar(s.players.find(p=>p.id===m.player_id),'avatar',m.kind==='ai'?'AI':m.name[0])}<div><div class="message-head"><strong>${esc(m.name)}</strong><span class="time">${new Date(m.created_at).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})}</span></div><div class="message-body"></div><div class="message-actions"><button class="copy-message" type="button" title="Copy message" aria-label="Copy message">${TableForgeMessageActions.copyIcon}</button></div></div>`;
+      row.innerHTML=`${avatar(s.players.find(p=>p.id===m.player_id),'avatar',m.kind==='ai'?'AI':m.name[0])}<div><div class="message-head"><strong>${esc(m.name)}</strong>${chatTime(m.created_at)}</div><div class="message-body"></div><div class="message-actions"><button class="copy-message" type="button" title="Copy message" aria-label="Copy message">${TableForgeMessageActions.copyIcon}</button></div></div>`;
       row.querySelector('.message-body').innerHTML=TableForgeMarkdown.render(m.body);
       row.querySelector('.message-body').classList.add('markdown-body');
+      if(m.ooc){
+        row.classList.add('ooc-exchange');
+        const label=document.createElement('span');label.className='ooc-label';label.textContent='OOC';
+        row.querySelector('.message-head').prepend(label);
+        const answer=document.createElement('div');answer.className='ooc-answer';
+        const heading=document.createElement('strong');heading.textContent='AI-DM · OOC';answer.append(heading);
+        const body=document.createElement('div');body.className='markdown-body';
+        if(m.ooc.status==='complete')body.innerHTML=TableForgeMarkdown.render(m.ooc.answer);
+        else body.textContent=m.ooc.status==='pending'?'Answering…':m.ooc.error;
+        answer.append(body);
+        if(m.ooc.status==='failed'&&m.player_id===state.identity){
+          const retry=document.createElement('button');retry.className='btn small';retry.textContent='Retry question';
+          retry.onclick=async()=>{retry.disabled=true;try{await request(`saves/${s.save.id}/public-question`,{playerId:state.identity,requestId:m.ooc.id});await refreshPublicQuestions(s.save.id);}catch(error){notify(error);}finally{retry.disabled=false;}};
+          answer.append(retry);
+        }
+        row.querySelector('.message-body').after(answer);
+      }
       row.id='message-'+m.id;
       const choices=m.kind==='ai'?TableForgeMessageActions.groupsFor(m.choices,state.identity):[];
       for(const group of choices){
@@ -564,15 +870,21 @@
           row.querySelector('.message-actions').append(source);
         }
       }
-      const attachment=s.attachments?.find(a=>a.messageId===m.id);
-      if(attachment){
-        const link=document.createElement('a');
-        link.href=`/api/saves/${encodeURIComponent(s.save.id)}/attachments/${encodeURIComponent(attachment.id)}`;
-        link.target='_blank';link.rel='noopener';
-        const img=document.createElement('img');img.src=link.href;img.alt=m.body.trim()||'Attached image';
-        img.className='scene-image';img.loading='lazy';link.append(img);
-        img.addEventListener('load',()=>{if(state.followLatest!==false)$('feed').scrollTop=$('feed').scrollHeight;});
-        row.querySelector('.message-body').prepend(link);
+      // A message may carry several images; more than one shows as a small gallery.
+      const attachments=(s.attachments||[]).filter(a=>a.messageId===m.id).sort((a,b)=>(a.position||0)-(b.position||0));
+      if(attachments.length){
+        const holder=document.createElement('div');holder.className=attachments.length>1?'attachment-gallery':'attachment-single';
+        attachments.forEach((attachment,index)=>{
+          const link=document.createElement('a');
+          link.href=`/api/saves/${encodeURIComponent(s.save.id)}/attachments/${encodeURIComponent(attachment.id)}`;
+          link.target='_blank';link.rel='noopener';
+          const img=document.createElement('img');img.src=link.href;
+          img.alt=(m.body.trim()||'Attached image')+(attachments.length>1?` (${index+1} of ${attachments.length})`:'');
+          img.className='scene-image';img.loading='lazy';link.append(img);
+          img.addEventListener('load',()=>{if(state.followLatest!==false)$('feed').scrollTop=$('feed').scrollHeight;});
+          holder.append(link);
+        });
+        row.querySelector('.message-body').prepend(holder);
       }
       row.querySelector('.copy-message').onclick=async event=>{
         const button=event.currentTarget;
@@ -585,43 +897,74 @@
         if(!copied)notify(Error('Copy failed. Select the message text to copy it.'));
         setTimeout(()=>{button.innerHTML=TableForgeMessageActions.copyIcon;button.title='Copy message';button.setAttribute('aria-label','Copy message');button.classList.remove('copied','copy-failed');button.disabled=false;},1200);
       };
-      row.dataset.searchText=(m.name+' '+m.body).toLowerCase();$('feedInner').append(row);
+      if(canRead&&m.kind==='ai'){
+        const controls=document.createElement('span');
+        controls.className='read-aloud-controls';
+        controls.dataset.readAloud='/api/saves/'+encodeURIComponent(s.save.id)+'/read-aloud/'+
+          encodeURIComponent(m.id)+'?playerId='+encodeURIComponent(state.identity);
+        controls.innerHTML='<button class="read-aloud-button" type="button"></button>'+
+          '<button class="read-aloud-button read-aloud-stop hidden" type="button" title="Stop Read Aloud" aria-label="Stop Read Aloud">'+
+          TableForgeReadAloud.icons.stop+'</button><span class="muted" role="status"></span>';
+        controls.querySelector('button').onclick=()=>readAloud.toggle(readAloudUrl(controls));
+        controls.querySelector('.read-aloud-stop').onclick=readAloud.stop;
+        row.querySelector('.copy-message').after(controls);
+      }
+      row.dataset.searchText=[m.name,m.body,m.ooc?.status==='complete'?m.ooc.answer:''].join(' ').toLowerCase();$('feedInner').append(row);
     }
     while(combatEventIndex<combatEvents.length)appendCombatEvent(combatEvents[combatEventIndex++]);
+    updateReadAloud();
     applySearch();
     const added=s.messages.filter(m=>!previousIds.has('message-'+m.id));
     if(sameSave&&document.hidden&&aiNotificationsEnabled())added.filter(m=>m.kind==='ai').forEach(announceAIMessage);
     state.feedSaveId=s.save.id;
     if(followLatest||!previousIds.size||added.some(m=>m.player_id&&m.player_id===state.identity&&m.kind!=='ai')) scrollFeedToLatest();
-    else{feed.scrollTop=top;if(added.length)$('jumpLatest').classList.remove('hidden');}
+    else{feed.scrollTop=top;if(added.length)state.feedHasNew=true;syncJumpLatest();}
+    feedAnchor.capture();
     }
     const current=s.players.find(p=>p.id===state.identity);
     const locked=combatPending(),combatMode=s.save.mode==='combat',busy=state.generating||state.updating||!!s.activity?.aiDm;
-    $('readyBtn').disabled=!current||busy||(locked&&!combatMode);
-    $('sendBtn').disabled=!current||busy||locked;
-    $('composer').disabled=!current||busy||locked;
+    const unstarted=s.started===false;
+    $('readyBtn').disabled=!current||busy||locked||unstarted;
+    $('readyBtn').classList.toggle('hidden',locked||unstarted);
+    renderStartCard(s,current,busy);
+    const ooc=state.composerMode==='ooc';
+    $('sendBtn').disabled=!current||(ooc?state.publicSending:busy||locked);
+    $('composer').disabled=!current||(ooc?state.publicSending:busy||locked);
     $('emojiBtn').disabled=$('composer').disabled;
-    $('attachmentBtn').disabled=!current||busy||locked;
+    $('attachmentBtn').disabled=$('composer').disabled;
+    $('composerMode').disabled=state.publicSending;
+    $('composerMode').textContent=ooc?'OOC ▾':'IC ▾';
+    $('composerMode').setAttribute('aria-label',`Message mode: ${ooc?'Out of Character':'In Character'}`);
+    $('modeIC').textContent=ooc?'In Character':'✓ In Character';
+    $('modeOOC').textContent=ooc?'✓ Out of Character':'Out of Character';
+    $('modeIC').setAttribute('aria-checked',String(!ooc));
+    $('modeOOC').setAttribute('aria-checked',String(ooc));
+    $('composer').placeholder=ooc?'Ask the AI-DM in table chat…':'Message #table...';
     if($('attachmentBtn').disabled)$('attachmentMenu').classList.add('hidden');
-    const readyLabel=combatMode?(current?.ready?'Undo Finished':'Combat Finished'):(current?.ready?'Unready':'Ready');
+    const readyLabel=current?.ready?'Unready':'Ready';
     $('readyBtn').querySelector('.ready-label').textContent=readyLabel;
     $('readyBtn').classList.toggle('ready',!!current?.ready);
     $('readyBtn').classList.toggle('auto-ready',autoReadyEnabled());
-    $('readyBtn').title=locked?readyLabel:autoReadyEnabled()?'Auto-ready on · click to turn off':'Press and hold to turn on auto-ready';
+    $('readyBtn').title=locked?readyLabel:`Click to ${current?.ready?'Unready':'Ready without sending'} · hold to turn auto-ready ${autoReadyEnabled()?'off':'on'} (Ready after sending)`;
     $('readyBtn').setAttribute('aria-label',`${readyLabel}${autoReadyEnabled()?', auto-ready on':''}`);
     $('combatToggle').classList.toggle('hidden',s.save.mode==='combat');
-    $('resumeCombat').classList.toggle('hidden',s.save.mode!=='combat');
+    $('correctCombat').classList.toggle('hidden',s.combat?.phase!=='complete');
+    $('correctCombat').disabled=busy||locked;
     $('combatToggle').disabled=busy||locked;
-    $('resumeCombat').disabled=busy;
+    renderChapterControls(s,busy||locked||unstarted);
     $('readyOverride').disabled=busy||locked;
-    $('readyOverride').classList.toggle('hidden',locked);
+    $('readyOverride').classList.toggle('hidden',locked||unstarted);
     $('combatStatus').classList.toggle('hidden',!locked);
-    $('combatExplanation').textContent=combatMode?'Combat is at the table. Enable Pilot Mode to ask AI-DM a question.':s.combat?.phase==='failed'?'The combat outcome is saved. Aftermath narration failed; retry when ready.':'The AI-DM is narrating the aftermath.';
-    $('combatOutcomeOpen').classList.toggle('hidden',!combatMode);
-    $('combatOutcomeOpen').disabled=!current||!combatEligible()||busy;
+    const reporting=s.combat?.phase==='reporting',reporter=s.players.find(p=>p.id===s.combat?.reporter_id);
+    $('combatExplanation').textContent=state.generating&&combatPending()?'The AI-DM is narrating the aftermath.':s.combat?.phase==='failed'?'The outcome is saved. Aftermath narration failed or stalled; anyone can retry.':s.combat?.phase==='resuming'?'The AI-DM is narrating the aftermath.':reporting?`${reporter?.name||'A player'} is recording the combat outcome.`:'Combat is at the table. Report the outcome when the fight is resolved.';
+    $('combatOutcomeOpen').classList.toggle('hidden',!['fighting','reporting'].includes(s.combat?.phase)||reporting&&!ownsCombat());
+    $('combatOutcomeOpen').textContent=ownsCombat()?'Reopen outcome':'Report combat outcome';
+    $('combatOutcomeOpen').disabled=!current||busy;
+    $('combatTakeover').classList.toggle('hidden',!reporting||ownsCombat());
+    $('combatTakeover').disabled=!current||busy;
     $('combatRetry').classList.toggle('hidden',s.combat?.phase!=='failed');
     $('combatRetry').disabled=!current||busy;
-    $('endSession').disabled=state.generating||state.updating;
+    if($('endSession'))$('endSession').disabled=state.generating||state.updating;
     renderDraft();
     renderLocation();
     refreshContextFlag();
@@ -631,16 +974,26 @@
   };
   // A draft belongs to the beat it was started in. If the table moves on, keep the
   // text but hold it until the player confirms it still fits the new beat.
-  const draftStale=()=>!!state.draft&&!!state.save&&(state.draft.saveId!==state.save.save.id||state.draft.beat!==state.save.save.beat);
-  const pendingContribution=()=>!!$('composer').value.trim()||!!state.pendingImage;
+  const draftStale=()=>state.composerMode!=='ooc'&&!!state.draft&&!!state.save&&(state.draft.saveId!==state.save.save.id||state.draft.beat!==state.save.save.beat);
+  const pendingContribution=()=>!!$('composer').value.trim()||state.pendingImages.length>0;
+  // Pending images show as square tiles inside the composer box, above the text line.
   const renderPending=()=>{
-    const tray=$('attachmentTray'),pending=state.pendingImage;
-    tray.classList.toggle('hidden',!pending);
-    if(!pending){tray.replaceChildren();return;}
-    tray.innerHTML=`<div class="attachment-chip"><span>${esc(pending.name)}</span><button type="button" id="removeAttachment" aria-label="Remove attachment">×</button></div>`;
-    $('removeAttachment').onclick=()=>{state.pendingImage=null;renderPending();syncDraft();};
+    const tray=$('attachmentTray'),pending=state.pendingImages;
+    tray.classList.toggle('hidden',!pending.length);
+    $('composerBody')?.classList.toggle('has-attachments',pending.length>0);
+    if(!pending.length){tray.replaceChildren();return;}
+    // A small preview per image; drafts saved before previews existed fall back to the full image.
+    tray.innerHTML=pending.map((image,index)=>`<div class="attachment-chip" title="${esc(image.name)}"><button type="button" class="attachment-preview" data-preview="${index}" aria-label="Preview ${esc(image.name)}"><img class="attachment-thumb" alt="" src="${esc(image.thumb||`data:${image.mime};base64,${image.data}`)}"></button><button type="button" class="remove-attachment" data-index="${index}" aria-label="Remove ${esc(image.name)}">×</button></div>`).join('');
+    tray.querySelectorAll('.remove-attachment').forEach(button=>button.onclick=()=>{
+      state.pendingImages=state.pendingImages.filter((_,index)=>index!==Number(button.dataset.index));
+      if(state.draft)state.draft.requestId=null;renderPending();syncDraft();
+    });
+    tray.onclick=event=>{
+      const button=event.target.closest?.('.attachment-preview'),image=button&&state.pendingImages[Number(button.dataset.preview)];
+      if(image)modal(`<h3>${esc(image.name)}</h3><img class="attachment-preview-full" alt="${esc(image.name)}" src="data:${esc(image.mime)};base64,${esc(image.data)}"><div class="actions"><button class="btn" data-close>Close</button></div>`,'wide');
+    };
   };
-  const clearPendingImage=()=>{state.pendingImage=null;renderPending();};
+  const clearPendingImage=()=>{state.pendingImages=[];renderPending();};
   const syncDraft=()=>{
     if(!pendingContribution()) state.draft=null;
     else if(!state.draft&&state.save) state.draft={saveId:state.save.save.id,beat:state.save.save.beat,requestId:null};
@@ -649,37 +1002,109 @@
   };
   // Drafts survive a refresh in this browser, keyed by save and player. The stored beat
   // keeps the review requirement: a draft from an earlier beat comes back held for review.
-  const draftKey=()=>state.save&&state.identity?`tableforge-draft:${state.save.save.id}:${state.identity}`:null;
+  const draftKey=()=>state.save&&state.identity?`tableforge-draft:${state.save.save.id}:${state.identity}${state.composerMode==='ooc'?':ooc':''}`:null;
+  const draftCache=new Map();
   const storeDraft=()=>{
     const key=draftKey();if(!key)return;
+    const saved=state.draft&&state.draft.saveId===state.save.save.id&&pendingContribution()
+      ?{text:$('composer').value,images:state.pendingImages,beat:state.draft.beat,requestId:state.draft.requestId}:null;
+    draftCache.set(key,saved);
     try{
-      if(state.draft&&state.draft.saveId===state.save.save.id&&$('composer').value.trim())
-        localStorage.setItem(key,JSON.stringify({text:$('composer').value,beat:state.draft.beat,requestId:state.draft.requestId}));
+      if(saved)
+        localStorage.setItem(key,JSON.stringify(saved));
       else localStorage.removeItem(key);
     }catch(error){console.error(error);}
   };
-  const restoreDraft=()=>{
+  const restoreDraft=(modeOnly=false)=>{
+    if(!modeOnly)state.composerMode='ic';
     const key=draftKey();if(!key)return;
     let saved=null;
-    try{saved=JSON.parse(localStorage.getItem(key)||'null');}catch(error){console.error(error);}
+    try{saved=draftCache.has(key)?draftCache.get(key):JSON.parse(localStorage.getItem(key)||'null');}catch(error){console.error(error);}
     // A send whose reply was lost may have landed; the save is the record of what was sent.
     if(saved?.requestId&&state.save.messages.some(m=>m.request_id===saved.requestId)) saved=null;
-    const usable=saved&&typeof saved.text==='string'&&saved.text.trim()&&Number.isInteger(saved.beat);
+    // Drafts saved before multi-image support hold a single `image`.
+    const savedImages=Array.isArray(saved?.images)?saved.images:saved?.image?[saved.image]:[];
+    const usable=saved&&typeof saved.text==='string'&&(saved.text.trim()||savedImages.length)&&Number.isInteger(saved.beat);
     $('composer').value=usable?saved.text:'';
     state.draft=usable?{saveId:state.save.save.id,beat:saved.beat,requestId:saved.requestId||null}:null;
-    clearPendingImage();
+    state.pendingImages=usable?savedImages:[];renderPending();
     storeDraft();resize();renderDraft();
   };
   const clearDraft=()=>{$('composer').value='';state.draft=null;clearPendingImage();storeDraft();resize();renderDraft();};
+  const switchComposerMode=mode=>{
+    if(state.publicSending||mode===state.composerMode)return;
+    storeDraft();state.composerMode=mode;restoreDraft(true);render();$('composer').focus();
+  };
+  const refreshPublicQuestions=async saveId=>{
+    const next=await request('saves/'+saveId);
+    if(state.save?.save.id===saveId){state.save=next;render();}
+  };
+  const sendPublicQuestion=async()=>{
+    const body=$('composer').value.replace(/^\s*OOC:\s*/i,'').trim();
+    if(!body||state.publicSending)return;
+    syncDraft();state.draft.requestId||=newRequestId();storeDraft();
+    const saveId=state.save.save.id,playerId=state.identity,requestId=state.draft.requestId;
+    const payload={playerId,requestId,text:body};
+    if(state.pendingImages.length)payload.images=state.pendingImages.map(({mime,data})=>({mime,data}));
+    state.publicSending=true;render();
+    let sent=false;
+    try{await request(`saves/${saveId}/public-question`,payload);sent=true;}
+    catch(error){notify(error);}
+    finally{
+      state.publicSending=false;
+      if(state.save?.save.id===saveId&&state.identity===playerId){
+        if(sent&&state.draft?.requestId===requestId){clearDraft();switchComposerMode('ic');}
+        render();
+        refreshPublicQuestions(saveId).catch(console.error);
+      }
+    }
+  };
   const renderDraft=()=>{
     const stale=draftStale();
     $('draftNotice').classList.toggle('hidden',!stale);
     $('keepDraft').disabled=combatPending();
     $('composerWrap').classList.toggle('draft-stale',stale);
+    if(state.composerMode==='ooc')$('sendBtn').disabled=!state.identity||state.publicSending||!$('composer').value.replace(/^\s*OOC:\s*/i,'').trim();
     refreshChoiceButtons();
   };
-  $('keepDraft').onclick=()=>{if(combatPending())return;state.draft=null;syncDraft();$('composer').focus();};  const advanceTable = async (extra={}) => {
-    if(state.generating || state.updating || state.asking || combatPending()) return;
+  $('keepDraft').onclick=()=>{if(combatPending())return;state.draft=null;syncDraft();$('composer').focus();};  // Before the first AI-DM narration only Start Adventure begins play; Ready waits for the first beat.
+  const startNotesKey=()=>state.save?`tableforge-start-notes:${state.save.save.id}`:null;
+  const readStartNotes=()=>{try{return localStorage.getItem(startNotesKey())||'';}catch{return '';}};
+  const storeStartNotes=value=>{const key=startNotesKey();if(!key)return;try{if(value)localStorage.setItem(key,value);else localStorage.removeItem(key);}catch(error){console.error(error);}};
+  const startPromptPreview=s=>{
+    const extra=$('startNotes').value.trim();
+    return (s.startPrompt||'')+(extra?'\n\nThe table added these notes before starting. Follow them; they take precedence over the instructions above where they conflict:\n'+extra:'');
+  };
+  const renderStartCard=(s,current,busy)=>{
+    const card=$('startCard'),show=s.started===false&&s.save.mode==='normal'&&!combatPending();
+    card.classList.toggle('hidden',!show);
+    if(!show)return;
+    $('startTitle').textContent=s.cartridge.title;
+    const notes=$('startNotes');
+    if(notes.dataset.saveId!==s.save.id){notes.dataset.saveId=s.save.id;notes.value=readStartNotes();}
+    const starting=!!state.starting||s.activity?.aiDm==='advance';
+    $('startAdventure').disabled=!current||busy;
+    notes.disabled=starting;
+    $('startStatus').textContent=starting?'The AI-DM is opening the adventure…':!current?'Join as a player to start.':'';
+    $('startPromptDetails').classList.toggle('hidden',!state.pilot);
+    $('startPromptText').textContent=startPromptPreview(s);
+  };
+  $('startNotes').addEventListener('input',()=>{
+    storeStartNotes($('startNotes').value);
+    if(state.save)$('startPromptText').textContent=startPromptPreview(state.save);
+  });
+  $('startAdventure').onclick=async()=>{
+    if($('startAdventure').disabled||state.generating||!state.save||state.save.started!==false)return;
+    const saveId=state.save.save.id,notes=$('startNotes').value.trim();
+    state.generating=true;state.starting=true;render();
+    try{
+      state.save=await request(`saves/${saveId}/start`,{playerId:state.identity,notes,beat:state.save.save.beat});
+      if(state.save.started){storeStartNotes('');$('startNotes').value='';}
+    }catch(error){notify(error);}
+    finally{state.generating=false;state.starting=false;if(state.save)render();}
+  };
+  const advanceTable = async (extra={}) => {
+    if(state.generating || state.updating || state.asking || combatPending() || state.save?.started===false) return;
     state.generating = true;
     render();
     try {
@@ -690,11 +1115,12 @@
       if(state.save) render();
     }
   };
-  $('feed').addEventListener('scroll',()=>{state.followLatest=feedAtBottom();if(state.followLatest)$('jumpLatest').classList.add('hidden');},{passive:true});
+  $('feed').addEventListener('scroll',()=>{if(feedAnchor.handleScroll())return;state.followLatest=feedAtBottom();syncJumpLatest();},{passive:true});
   $('jumpLatest').onclick=()=>$('feed').scrollTo({top:$('feed').scrollHeight,behavior:'smooth'});
   $('sendBtn').onclick=async()=>{
+    if(state.composerMode==='ooc'){if(!$('sendBtn').disabled)await sendPublicQuestion();return;}
     if(combatPending()||$('sendBtn').disabled)return;
-    const field=$('composer'),body=field.value.trim(),image=state.pendingImage;if(!body&&!image)return;
+    const field=$('composer'),body=field.value.trim(),images=state.pendingImages;if(!body&&!images.length)return;
     syncDraft();
     if(draftStale()) return;
     const staleBeat=error=>{
@@ -721,8 +1147,8 @@
       }).catch(()=>notify(error));
       return true;
     };
-    const payload={playerId:state.identity,text:body,beat:state.draft.beat,requestId};
-    if(image) payload.image={mime:image.mime,data:image.data};
+    const payload={playerId:state.identity,text:body,beat:state.draft.beat,requestId,autoReady:autoReadyEnabled()};
+    if(images.length) payload.images=images.map(({mime,data})=>({mime,data}));
     try {
       if(await update('messages',payload,landed)) {
         typingSentAt=0;
@@ -745,13 +1171,13 @@
     readyButton.style.removeProperty('--hold-progress');
   };
   const updateReadyHold=now=>{
-    if(combatPending()){clearReadyHold();return;}
+    if(combatPending()||readyButton.disabled){clearReadyHold();return;}
     if(!readyHoldStarted)return;
     const progress=Math.min(1,(now-readyHoldStarted)/autoReadyHoldMs);
     readyButton.style.setProperty('--hold-progress',progress);
     if(progress>=1){
       readyHoldActivated=true;
-      setAutoReady(true);
+      setAutoReady(!autoReadyPreference());
       if(readyHoldFrame)cancelAnimationFrame(readyHoldFrame);
       readyHoldFrame=0;readyHoldStarted=0;
       readyButton.classList.remove('holding-auto-ready');
@@ -762,7 +1188,7 @@
     readyHoldFrame=requestAnimationFrame(updateReadyHold);
   };
   readyButton.addEventListener('pointerdown',event=>{
-    if(event.button!==0||readyButton.disabled||autoReadyEnabled()||combatPending())return;
+    if(event.button!==0||readyButton.disabled||combatPending())return;
     readyHoldPointer=event.pointerId;
     readyHoldStarted=performance.now();
     readyHoldActivated=false;
@@ -786,9 +1212,8 @@
   });
   $('readyBtn').onclick=async()=>{
     if(suppressReadyClick){suppressReadyClick=false;return;}
-    if(autoReadyEnabled()){setAutoReady(false);render();}
     const current=state.save.players.find(p=>p.id===state.identity);
-    if(!current) return;
+    if(!current||combatPending()) return;
     if(await update('ready',{playerId:state.identity,ready:!current.ready,...(state.save.save.mode==='combat'?{handoffId:state.save.combat.id}:{})}) &&
        state.save.save.mode==='normal' && state.save.players.every(p=>p.ready)) await advanceTable();
   };
@@ -799,63 +1224,121 @@
       ()=>advanceTable({override:true,playerId:state.identity}));
   };
   $('combatToggle').onclick=()=>update('mode',{mode:'combat',playerId:state.identity});
-  const saveOutcomeDraft=()=>{
-    const field=$('combatOutcome'),key=outcomeDraftKey();
-    if(field&&key)try{localStorage.setItem(key,field.value);}catch(error){console.error(error);}
+  let outcomeEditor=null;
+  const outcomeStatus=message=>{if($('combatOutcomeSave'))$('combatOutcomeSave').textContent=message;};
+  const editorPayload=editor=>({playerId:editor.playerId,handoffId:editor.id,editorToken:editor.token,revision:editor.revision});
+  const saveOutcomeDraft=async(editor=outcomeEditor)=>{
+    if(!editor||editor.closed||editor.conflict)return false;
+    clearTimeout(editor.timer);
+    if(editor.saving){const saved=await editor.saving;if(!saved)return false;return saveOutcomeDraft(editor);}
+    if(editor.text===editor.saved)return true;
+    const text=editor.text;
+    outcomeStatus('Saving…');
+    editor.saving=(async()=>{
+      try{
+        const next=await request(`saves/${editor.saveId}/combat-report`,{...editorPayload(editor),action:'draft',text});
+        editor.revision=next.combat.revision;editor.saved=text;editor.error=null;
+        if(state.save?.save.id===editor.saveId){state.save=next;render();}
+        outcomeStatus(editor.text===text?'Saved':'Unsaved changes');
+        return true;
+      }catch(error){
+        // A lost response may still have committed. Reconcile before retrying.
+        try{
+          const next=await request('saves/'+editor.saveId),h=next.combat;
+          if(h?.id===editor.id&&h.editor_token===editor.token&&h.reporter_id===editor.playerId&&h.phase==='reporting'){
+            if(h.draft===text){editor.revision=h.revision;editor.saved=text;editor.error=null;outcomeStatus('Saved');return true;}
+            if(h.revision!==editor.revision)editor.conflict=true;
+          }else editor.conflict=true;
+          if(state.save?.save.id===editor.saveId){state.save=next;render();}
+        }catch(refreshError){console.error(refreshError);}
+        editor.error='Not saved: '+error.message+(editor.conflict?' Close and reopen the saved draft.':'');
+        outcomeStatus(editor.error);syncCombatDialog();return false;
+      }
+    })();
+    const saved=await editor.saving;editor.saving=null;
+    if(saved&&editor.text!==editor.saved)return saveOutcomeDraft(editor);
+    return saved;
   };
-  const openCombatOutcome=(override=false)=>{
-    if(!state.identity||state.save?.save.mode!=='combat'||(override&&!state.pilot))return;
-    const handoff=state.save.combat;if(!handoff)return;
-    modal('<div id="combatOutcomeDialog"><h3>Combat Outcome</h3><p>Optionally describe what happened. Anyone can submit one report or skip it to resume the AI-DM.</p><p id="combatOutcomeEligibility" class="muted"></p><label>Combat outcome (optional)<textarea id="combatOutcome" rows="5" maxlength="20000" placeholder="Who won, who fled, and anything the AI-DM should know?"></textarea></label><div class="actions"><button class="btn" data-close>Close</button><button class="btn" id="skipCombatOutcome">Skip &amp; Resume AI-DM</button><button class="btn good" id="submitCombatOutcome">Send outcome &amp; Resume AI-DM</button></div></div>');
-    $('combatOutcomeDialog').dataset.handoffId=handoff.id;
-    $('combatOutcomeDialog').dataset.override=override?'true':'false';
-    try{$('combatOutcome').value=localStorage.getItem(outcomeDraftKey())||'';}catch(error){console.error(error);}
-    $('combatOutcome').oninput=()=>{saveOutcomeDraft();syncCombatDialog();};
-    $('submitCombatOutcome').onclick=()=>submitCombatOutcome(false);
-    $('skipCombatOutcome').onclick=()=>submitCombatOutcome(true);
+  const closeOutcome=()=>{
+    saveOutcomeDraft();
+    $('modalRoot').replaceChildren();
+  };
+  const openCombatOutcome=()=>{
+    if(!ownsCombat())return;
+    const h=state.save.combat;
+    if(!outcomeEditor||outcomeEditor.closed||outcomeEditor.conflict||outcomeEditor.id!==h.id||outcomeEditor.token!==combatToken())
+      outcomeEditor={id:h.id,saveId:state.save.save.id,playerId:state.identity,token:combatToken(),revision:h.revision,text:h.draft,saved:h.draft,closed:false};
+    modal('<div id="combatOutcomeDialog"><h3>Combat outcome</h3><label>How did the fight end, and what’s still unresolved?<textarea id="combatOutcome" rows="5" maxlength="20000"></textarea></label><p id="combatOutcomeSave" role="status" aria-live="polite"></p><div class="actions"><button class="btn" id="closeCombatOutcome">Close</button><button class="btn" id="returnCombat">Return to combat</button><button class="btn good" id="submitCombatOutcome">Send outcome &amp; Continue</button></div></div>');
+    $('combatOutcome').value=outcomeEditor.text;
+    outcomeStatus(outcomeEditor.error||(outcomeEditor.text===outcomeEditor.saved?'Saved':'Unsaved changes'));
+    $('combatOutcome').oninput=()=>{
+      const editor=outcomeEditor;editor.text=$('combatOutcome').value;outcomeStatus('Unsaved changes');
+      clearTimeout(editor.timer);editor.timer=setTimeout(()=>saveOutcomeDraft(editor),350);syncCombatDialog();
+    };
+    $('closeCombatOutcome').onclick=closeOutcome;
+    $('modalRoot').querySelector('.overlay').onclick=e=>{if(e.target.classList.contains('overlay'))closeOutcome();};
+    $('returnCombat').onclick=async()=>{
+      const editor=outcomeEditor;if(!editor||editor.busy)return;editor.busy=true;syncCombatDialog();
+      try{
+        if(!await saveOutcomeDraft(editor))return;
+        state.save=await request(`saves/${editor.saveId}/combat-report`,{...editorPayload(editor),action:'return',text:editor.text});
+        editor.closed=true;$('modalRoot').replaceChildren();render();
+      }catch(error){outcomeStatus(error.message);}finally{editor.busy=false;syncCombatDialog();}
+    };
+    $('submitCombatOutcome').onclick=submitCombatOutcome;
     syncCombatDialog();
   };
-  const submitCombatOutcome=async skip=>{
-    const dialog=$('combatOutcomeDialog');if(!dialog)return;
-    const override=dialog.dataset.override==='true'&&state.pilot;
-    if((!combatEligible()&&!override)||state.generating||state.save.activity?.aiDm)return;
-    const text=$('combatOutcome').value.trim();if(!skip&&!text)return;
-    saveOutcomeDraft();
-    const saveId=state.save.save.id,handoffId=dialog.dataset.handoffId;
-    const payload={playerId:state.identity,handoffId,requestId:newRequestId(),text,skip,override,pilot:state.pilot};
-    state.generating=true;
-    // The server owns acceptance; refresh after any error to distinguish failure from a lost reply.
-    render();
+  const claimCombat=async takeover=>{
+    if(state.updating||!state.identity)return;
+    const h=state.save.combat,saveId=state.save.save.id,token=newRequestId();
+    state.updating=true;render();
     try{
-      state.save=await request('saves/'+saveId+'/combat-outcome',payload);
-      if($('combatOutcomeDialog')?.dataset.handoffId===handoffId)$('modalRoot').replaceChildren();
+      const next=await request(`saves/${saveId}/combat-report`,{playerId:state.identity,handoffId:h.id,revision:h.revision,editorToken:token,action:takeover?'takeover':'claim'});
+      sessionStorage.setItem(combatTokenKey(),token);state.save=next;outcomeEditor=null;openCombatOutcome();
+    }catch(error){notify(error);state.save=await request('saves/'+saveId);}
+    finally{state.updating=false;render();}
+  };
+  const submitCombatOutcome=async()=>{
+    const editor=outcomeEditor;
+    if(!editor||editor.busy||!ownsCombat()||!editor.text.trim())return;
+    editor.busy=true;syncCombatDialog();
+    try{
+      // Submission carries the latest text itself, after queued saves settle.
+      if(!await saveOutcomeDraft(editor))return;
+      state.generating=true;render();
+      state.save=await request(`saves/${editor.saveId}/combat-outcome`,{...editorPayload(editor),requestId:newRequestId(),text:editor.text});
+      editor.closed=true;$('modalRoot').replaceChildren();
     }catch(error){
-      try{state.save=await request('saves/'+saveId);}catch(refreshError){console.error(refreshError);}
+      try{state.save=await request('saves/'+editor.saveId);}catch(refreshError){console.error(refreshError);}
       notify(error);
-    }finally{state.generating=false;render();}
+    }finally{editor.busy=false;state.generating=false;render();}
   };
   const syncCombatDialog=()=>{
-    const handoff=state.save?.combat,dialog=$('combatOutcomeDialog');
-    if(dialog){
-      if(!handoff||dialog.dataset.handoffId!==handoff.id||state.save.save.mode!=='combat'){
-        $('modalRoot').replaceChildren();return;
-      }
-      const override=dialog.dataset.override==='true'&&state.pilot;
-      const eligible=combatEligible()||override;
-      const busy=state.generating||state.updating||!!state.save.activity?.aiDm;
-      $('combatOutcome').disabled=busy;
-      $('combatOutcomeEligibility').textContent=override?'Pilot override: resume without waiting for everyone.':eligible?'Everyone has finished combat.':'Waiting for everyone to finish combat. You can keep drafting.';
-      $('submitCombatOutcome').disabled=!eligible||busy||!$('combatOutcome').value.trim();
-      $('skipCombatOutcome').disabled=!eligible||busy;
-      return;
+    if(!$('combatOutcomeDialog'))return;
+    if(!ownsCombat()||outcomeEditor?.id!==state.save.combat?.id){
+      if(outcomeEditor)outcomeEditor.closed=true;
+      $('modalRoot').replaceChildren();return;
     }
-    if(!handoff||!state.identity||!combatEligible()||$('modalRoot').childElementCount)return;
-    const seenKey='tableforge-combat-dialog:'+handoff.id+':'+state.identity;
-    try{if(sessionStorage.getItem(seenKey))return;sessionStorage.setItem(seenKey,'true');}catch(error){console.error(error);}
-    openCombatOutcome();
+    const busy=!!outcomeEditor?.busy||!!outcomeEditor?.conflict||state.generating||!!state.save.activity?.aiDm;
+    $('combatOutcome').disabled=busy;
+    $('submitCombatOutcome').disabled=busy||!outcomeEditor.text.trim();
+    $('returnCombat').disabled=busy;
   };
-  $('resumeCombat').onclick=()=>openCombatOutcome(true);
-  $('combatOutcomeOpen').onclick=()=>openCombatOutcome();
+  document.addEventListener('keydown',event=>{if(event.key==='Escape'&&$('combatOutcomeDialog')){event.preventDefault();closeOutcome();}});
+  $('combatOutcomeOpen').onclick=()=>ownsCombat()?openCombatOutcome():claimCombat(false);
+  $('combatTakeover').onclick=()=>claimCombat(true);
+  $('correctCombat').onclick=()=>{
+    const handoffId=state.save.combat.id;
+    modal('<h3>Correct combat outcome</h3><p>The original report stays saved. This sends a labeled correction to the AI-DM without replaying the aftermath.</p><label>Correction<textarea id="combatCorrection" rows="4" maxlength="19000"></textarea></label><p id="combatCorrectionStatus" role="status"></p><div class="actions"><button class="btn" data-close>Close</button><button class="btn good" id="sendCombatCorrection" disabled>Send correction</button></div>');
+    $('combatCorrection').oninput=()=>{$('sendCombatCorrection').disabled=!$('combatCorrection').value.trim();};
+    $('sendCombatCorrection').onclick=async()=>{
+      const text=$('combatCorrection').value.trim();if(!text)return;
+      $('sendCombatCorrection').disabled=true;$('combatCorrection').disabled=true;
+      $('combatCorrectionStatus').textContent='Sending correction…';
+      try{state.save=await request(`saves/${state.save.save.id}/combat-correction`,{handoffId,playerId:state.identity,pilot:state.pilot,text});$('modalRoot').replaceChildren();render();}
+      catch(error){if($('combatCorrectionStatus'))$('combatCorrectionStatus').textContent='Could not complete the AI-DM acknowledgment. Check saved history before sending again. '+error.message;}
+    };
+  };
   $('combatRetry').onclick=async()=>{
     if(state.generating||state.save?.combat?.phase!=='failed')return;
     state.generating=true;render();
@@ -863,9 +1346,11 @@
     catch(error){try{state.save=await request('saves/'+state.save.save.id);}catch(refreshError){console.error(refreshError);}notify(error);}
     finally{state.generating=false;render();}
   };
-  $('endSession').onclick=()=>{
+  const openEndSession=()=>{
+    if(!state.pilot||!state.save||!state.identity||state.generating||state.updating)return;
     modal('<h3>End Session</h3><p>Save a checkpoint and close this session. Continuing later opens the next session.</p><label>Session note (optional)<textarea id="sessionNote" rows="4" maxlength="10000" placeholder="Where did the table leave off?"></textarea></label><div class="actions"><button class="btn" data-close>Cancel</button><button class="btn warn" id="submitEndSession">End Session</button></div>');
     $('submitEndSession').onclick=async()=>{
+      if(!state.pilot||!state.save||!state.identity||state.generating||state.updating)return;
       const note=$('sessionNote').value.trim();
       if(await update('end-session',{playerId:state.identity,note})){$('modalRoot').replaceChildren();await show('load');}
     };
@@ -873,24 +1358,35 @@
   const field=$('composer');
   function resize(){field.style.height='auto';field.style.height=(field.value?Math.min(Math.max(field.scrollHeight,48),184):48)+'px';field.style.overflowY=field.scrollHeight>184?'auto':'hidden';}
   // Editing makes it a different contribution, so a later send gets a fresh request ID.
-  field.addEventListener('input',()=>{if(state.draft)state.draft.requestId=null;resize();syncDraft();});
+  field.addEventListener('input',()=>{
+    if(state.composerMode!=='ooc'&&/^\s*OOC:/i.test(field.value)){
+      const text=field.value.replace(/^\s*OOC:\s*/i,''),images=state.pendingImages;
+      clearDraft();switchComposerMode('ooc');field.value=text;state.pendingImages=images;state.draft=null;renderPending();
+    }
+    if(state.draft)state.draft.requestId=null;resize();syncDraft();
+  });
   // Heartbeat while composing; the server forgets a typist after a few quiet seconds.
   let typingSentAt=0;
   const sendTyping=typing=>{if(!state.save||!state.identity)return;typingSentAt=typing?Date.now():0;request('saves/'+state.save.save.id+'/typing',{playerId:state.identity,typing}).catch(()=>{});};
-  field.addEventListener('input',()=>{const typing=!!field.value.trim();if(typing&&Date.now()-typingSentAt>2500)sendTyping(true);else if(!typing&&typingSentAt)sendTyping(false);});
+  field.addEventListener('input',()=>{if(state.composerMode==='ooc')return;const typing=!!field.value.trim();if(typing&&Date.now()-typingSentAt>2500)sendTyping(true);else if(!typing&&typingSentAt)sendTyping(false);});
   const sendOnEnter=event=>{
     if(event.key!=='Enter'||event.shiftKey||event.isComposing)return;
-    // A focused Ready button must not leave a selected action unsent on Enter.
-    // Its ordinary click still allows contributing nothing, even with a draft.
-    if(event.currentTarget===readyButton&&(!pendingContribution()||combatPending()))return;
     event.preventDefault();
-    if(event.repeat||combatPending())return;
+    if(event.repeat||(combatPending()&&state.composerMode!=='ooc'))return;
     field.focus();
     $('sendBtn').click();
   };
   field.addEventListener('keydown',sendOnEnter);
-  readyButton.addEventListener('keydown',sendOnEnter);
-  $('emojiBtn').onclick=()=>{field.value+=' 🙂';resize();field.focus();};
+  $('emojiBtn').onclick=()=>{$('attachmentMenu').classList.add('hidden');field.value+=' 🙂';field.dispatchEvent(new Event('input',{bubbles:true}));field.focus();};
+  const closeModeMenu=()=>{$('composerModeMenu').classList.add('hidden');$('composerMode').setAttribute('aria-expanded','false');};
+  $('composerMode').onclick=event=>{event.stopPropagation();const open=$('composerModeMenu').classList.contains('hidden');$('composerModeMenu').classList.toggle('hidden',!open);$('composerMode').setAttribute('aria-expanded',String(open));if(open)$(state.composerMode==='ooc'?'modeOOC':'modeIC').focus();};
+  $('modeIC').onclick=()=>{closeModeMenu();switchComposerMode('ic');};
+  $('modeOOC').onclick=()=>{closeModeMenu();switchComposerMode('ooc');};
+  $('composerModeMenu').addEventListener('keydown',event=>{
+    if(event.key==='Escape'){closeModeMenu();$('composerMode').focus();}
+    if(['ArrowUp','ArrowDown','Home','End'].includes(event.key)){event.preventDefault();$(document.activeElement===$('modeIC')?'modeOOC':'modeIC').focus();}
+  });
+  document.addEventListener('click',closeModeMenu);
   $('attachmentBtn').onclick=event=>{
     event.stopPropagation();
     if($('attachmentBtn').disabled)return;
@@ -904,21 +1400,74 @@
     $('attachmentInput').click();
   };
   document.addEventListener('click',()=>$('attachmentMenu').classList.add('hidden'));
-  $('attachmentInput').onchange=async event=>{
-    const file=event.target.files?.[0];
-    event.target.value='';
-    if(!file)return;
-    if(!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>20*1024*1024){
-      notify(Error('Choose a PNG, JPEG, or WebP image up to 20 MB.'));
-      return;
-    }
+  // Clicking empty space in the composer box focuses the text field, like other chat apps.
+  $('composerBody').addEventListener('click',event=>{
+    if(event.target.closest('button,textarea,input,a,.attachment-menu')||$('composer').disabled)return;
+    $('composer').focus();
+  });
+  // The + picker and clipboard paste share one path: up to 4 PNG, JPEG, or WebP images per
+  // message, 20 MB each and 40 MB in total (the server enforces the same limits).
+  const maxImages=4,maxImageBytes=20*1024*1024,maxImagesTotal=40*1024*1024;
+  const attachableImage=file=>['image/png','image/jpeg','image/webp'].includes(file.type)&&file.size<=maxImageBytes;
+  const imageBytes=image=>image.size??Math.floor((image.data?.length||0)*3/4);
+  // A small JPEG preview for the tray, so large images do not slow the composer down.
+  const imageThumbnail=async(file,size=128)=>{
+    if(typeof createImageBitmap!=='function'||typeof document==='undefined')return null;
     try{
-      state.pendingImage={name:file.name,mime:file.type,data:await bytes64(file)};
-      renderPending();
-      syncDraft();
-    }catch(error){notify(error);}
+      const bitmap=await createImageBitmap(file),scale=Math.min(1,size/Math.max(bitmap.width,bitmap.height));
+      const canvas=document.createElement('canvas');
+      canvas.width=Math.max(1,Math.round(bitmap.width*scale));canvas.height=Math.max(1,Math.round(bitmap.height*scale));
+      canvas.getContext('2d').drawImage(bitmap,0,0,canvas.width,canvas.height);bitmap.close?.();
+      return canvas.toDataURL('image/jpeg',0.8);
+    }catch{return null;}
   };
-  const modal=(html,size='')=>{const root=$('modalRoot');root.innerHTML=`<div class="overlay"><div class="modal ${size}">${html}</div></div>`;root.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>root.replaceChildren());root.querySelector('.overlay').onclick=e=>{if(e.target.classList.contains('overlay'))root.replaceChildren();};};
+  const limitProblem=file=>state.pendingImages.length>=maxImages?`Attach up to ${maxImages} images per message.`
+    :state.pendingImages.reduce((total,image)=>total+imageBytes(image),0)+file.size>maxImagesTotal?'Attached images must total 40 MB or less.':'';
+  const addImages=async entries=>{
+    const problems=new Set();let added=0;
+    for(const {file,name=file.name} of entries){
+      if(!attachableImage(file)){problems.add('Choose PNG, JPEG, or WebP images up to 20 MB each.');continue;}
+      if(limitProblem(file)){problems.add(limitProblem(file));continue;}
+      try{
+        const [data,thumb]=await Promise.all([bytes64(file),imageThumbnail(file)]);
+        // Check again just before adding: the pending list may have changed while the file was read.
+        if(limitProblem(file)){problems.add(limitProblem(file));continue;}
+        state.pendingImages=[...state.pendingImages,{name,mime:file.type,size:file.size,data,thumb}];added++;
+      }catch(error){problems.add(error.message);}
+    }
+    if(added){if(state.draft)state.draft.requestId=null;renderPending();syncDraft();}
+    if(problems.size)notify(Error([...problems].join(' ')));
+  };
+  // Pastes and picks are added one batch at a time, so overlapping additions can never
+  // pass the limit checks against the same pending list and exceed the count or total.
+  let attachQueue=Promise.resolve();
+  const attachImages=entries=>attachQueue=attachQueue.then(()=>addImages(entries)).catch(error=>notify(error));
+  $('attachmentInput').onchange=async event=>{
+    const files=[...(event.target.files||[])];
+    event.target.value='';
+    if(files.length)await attachImages(files.map(file=>({file})));
+  };
+  // Clipboard images get a readable name; browsers usually call every one "image.png".
+  const pastedImageName=(mime,now=new Date(),number=0)=>{
+    const pad=n=>String(n).padStart(2,'0');
+    return `Pasted image ${pad(now.getHours())}-${pad(now.getMinutes())}-${pad(now.getSeconds())}${number?` (${number})`:''}.${{'image/jpeg':'jpg','image/webp':'webp'}[mime]||'png'}`;
+  };
+  // Pasting images attaches them like the + picker; pasting text is unchanged.
+  $('composer').addEventListener('paste',event=>{
+    const files=[...(event.clipboardData?.items||[])].filter(item=>item.kind==='file'&&item.type.startsWith('image/')).map(item=>item.getAsFile()).filter(Boolean);
+    if(!files.length)return;
+    event.preventDefault();
+    if($('attachmentBtn').disabled)return;
+    attachImages(files.map((file,index)=>({file,name:pastedImageName(file.type,new Date(),files.length>1?index+1:0)})));
+  });
+  const modal=(html,size='')=>{
+    const root=$('modalRoot');
+    stopTableVoicePreview();
+    const close=()=>{stopTableVoicePreview();root.replaceChildren();};
+    root.innerHTML=`<div class="overlay"><div class="modal ${size}">${html}</div></div>`;
+    root.querySelectorAll('[data-close]').forEach(b=>b.onclick=close);
+    root.querySelector('.overlay').onclick=e=>{if(e.target.classList.contains('overlay'))close();};
+  };
   const openSceneSource=messageId=>{
     const source=state.save?.messages.find(message=>message.id===messageId&&message.kind==='ai');
     modal('<h3>Source narration</h3><div id="sceneSourceNarration" class="markdown-body"></div><div class="actions"><button class="btn" data-close>Close</button></div>','wide');
@@ -930,7 +1479,7 @@
     const player=state.save?.players.find(p=>p.id===state.identity);
     if(!player)return;
     const supported=Object.hasOwn(player,'portraitUrl');
-    modal(`<h3>${esc(player.character)} portrait</h3><p>Click the square to choose an image. Drag to position it, then use Zoom to select your crop.</p>${supported?'':'<p class="binding-issue">Restart the TableForge server, then refresh this page to enable portrait uploads.</p>'}<canvas id="portraitCrop" class="portrait-crop empty" width="320" height="320" tabindex="0" role="button" aria-label="Choose portrait image"></canvas><div id="portraitCropTools" class="hidden"><label class="portrait-zoom">Zoom<input id="portraitZoom" type="range" min="1" max="4" step="0.01" value="1"></label></div><input id="portraitInput" class="hidden" type="file" accept="image/png,image/jpeg,image/webp"><div class="actions"><button class="btn" data-close>Cancel</button>${player.portraitUrl?'<button class="btn warn" id="removePortrait">Remove portrait</button>':''}<button class="btn primary" id="savePortrait" disabled>Save portrait</button></div>`);
+    modal(`<h3>${esc(player.character)}</h3><div class="character-name-row"><label for="characterNameInput">Character name</label><div class="character-name-edit"><input id="characterNameInput" maxlength="80" autocomplete="off" value="${esc(player.character)}"><button class="btn" id="saveCharacterName" disabled>Rename</button></div><p class="hint">Everyone sees the new name in chat. Earlier messages keep the old name.</p></div><h4>Portrait</h4><p>Click the square to choose an image. Drag to position it, then use Zoom to select your crop.</p>${supported?'':'<p class="binding-issue">Restart the TableForge server, then refresh this page to enable portrait uploads.</p>'}<canvas id="portraitCrop" class="portrait-crop empty" width="320" height="320" tabindex="0" role="button" aria-label="Choose portrait image"></canvas><div id="portraitCropTools" class="hidden"><label class="portrait-zoom">Zoom<input id="portraitZoom" type="range" min="1" max="4" step="0.01" value="1"></label></div><input id="portraitInput" class="hidden" type="file" accept="image/png,image/jpeg,image/webp"><div class="actions"><button class="btn" data-close>Cancel</button>${player.portraitUrl?'<button class="btn warn" id="removePortrait">Remove portrait</button>':''}<button class="btn primary" id="savePortrait" disabled>Save portrait</button></div>`);
     const root=$('modalRoot'),canvas=$('portraitCrop'),context=canvas.getContext('2d');
     const zoomInput=$('portraitZoom'),saveButton=$('savePortrait'),playerId=player.id;
     let image=null,centerX=0,centerY=0,zoom=1,pointer=null,dragged=false,loadVersion=0,saving=false;
@@ -1028,6 +1577,18 @@
       }catch(error){notify(error);}
       saving=false;saveButton.disabled=false;
     };
+    const nameInput=$('characterNameInput'),renameButton=$('saveCharacterName');
+    const newName=()=>nameInput.value.trim().replace(/\s+/g,' ');
+    nameInput.oninput=()=>{renameButton.disabled=saving||!newName()||newName()===player.character;};
+    nameInput.onkeydown=event=>{if(event.key==='Enter'&&!renameButton.disabled){event.preventDefault();renameButton.click();}};
+    renameButton.onclick=async()=>{
+      if(saving||!newName()||newName()===player.character)return;
+      saving=true;renameButton.disabled=true;
+      if(await update('players/'+playerId+'/character',{playerId,character:newName()})){
+        saving=false;close();return;
+      }
+      saving=false;nameInput.oninput();
+    };
     if($('removePortrait'))$('removePortrait').onclick=async()=>{
       if(saving)return;
       saving=true;
@@ -1041,8 +1602,21 @@
   $('optionsGear').onclick=async()=>{
     try {
       const info = await showRuntime();
-      const usage=state.save?.usage;
-      modal(`<h3>Options</h3><p>${esc(runtimeLabel(info))} · Local saves · TableForge v2.0</p><div class="binding notification-setting"><label class="context-option" for="aiMessageNotifications"><input id="aiMessageNotifications" data-ai-notification-toggle type="checkbox"><span><strong>AI-DM message notifications</strong><span>Play a sound and show a browser notification when a new AI-DM message arrives while TableForge is in a background tab.</span></span></label><div data-ai-notification-status class="muted" role="status" aria-live="polite">Notifications are off.</div></div>${usage?`<p>AI usage this session: ${esc(usageLine(usage.session))}<br>Playthrough: ${esc(usageLine(usage.save))}<br>Estimates use <a href="${esc(usage.pricingUrl)}" target="_blank" rel="noopener">standard text rates</a> from ${esc(usage.pricingAsOf)}. Earlier activity is unavailable.</p>`:''}<div class="actions"><button class="btn" data-close>Close</button></div>`);
+      const usage=state.save?.usage,imageUsage=state.save?.imageUsage;
+      modal(`<div id="optionsDialog"><h3>Options</h3><p>${esc(runtimeLabel(info))} · Local saves · TableForge</p>
+        <h4>Preferences</h4>
+        <div class="binding voice-setting hidden" id="tableReadAloudVoice"></div>
+        <div class="binding notification-setting"><label class="context-option" for="aiMessageNotifications"><input id="aiMessageNotifications" data-ai-notification-toggle type="checkbox"><span><strong>AI-DM message notifications</strong><span>Play a sound and show a browser notification when a new AI-DM message arrives while TableForge is in a background tab.</span></span></label><div data-ai-notification-status class="muted" role="status" aria-live="polite">Notifications are off.</div></div>
+        ${state.save?`<h4>Session</h4>
+          <p>${esc(state.save.save.name)} · Session ${state.save.sessions.at(-1)?.number||1}</p>
+          <div class="actions"><a class="btn" href="/api/saves/${encodeURIComponent(state.save.save.id)}/chat.md" download title="Download the full public conversation across all saved sessions as Markdown">Download Chat</a>${state.pilot?`<button class="btn warn" id="endSession" ${state.generating||state.updating?'disabled':''}>End Session</button>`:''}</div>
+          ${usage?`<p><strong>AI usage</strong><br>This session: ${esc(usageLine(usage.session))}<br>Playthrough: ${esc(usageLine(usage.save))}<br>${tokenLabel(usage.save.inputTokens)} input · ${tokenLabel(usage.save.outputTokens)} output<br>Estimated USD · <a href="${esc(usage.pricingUrl)}" target="_blank" rel="noopener">rates ${esc(usage.pricingAsOf)}</a>. Earlier activity is unavailable.</p>`:'<p>Restart the TableForge server to enable usage tracking.</p>'}
+          ${imageUsage?`<p><strong>Scene images (separate)</strong><br>This session: ${esc(imageUsageLine(imageUsage.session))}<br>Playthrough: ${esc(imageUsageLine(imageUsage.save))}</p>`:''}
+          ${state.pilot?'<h4>Advanced</h4><div class="actions"><button class="btn" id="aiRequestLog">AI Request Log</button></div>':''}`:''}
+        <div class="actions"><button class="btn" data-close>Close</button></div></div>`);
+      if($('endSession'))$('endSession').onclick=openEndSession;
+      if($('aiRequestLog'))$('aiRequestLog').onclick=openAIRequestLog;
+      renderReadAloudVoice($('tableReadAloudVoice'),info.readAloudVoices);
       renderAINotificationOption();
     } catch(error) { notify(error); }
   };
@@ -1083,9 +1657,14 @@
   });
   $('pilotToggle').onclick=()=>{
     state.pilot=!state.pilot;
+    if($('optionsDialog')||$('submitEndSession')){
+      stopTableVoicePreview();
+      $('modalRoot').replaceChildren();
+    }
     $('pilotToggle').textContent='Pilot Mode: '+(state.pilot?'On':'Off');
     $('pilotPanel').classList.toggle('hidden',!state.pilot);
     for(const tool of toolFrames) $(tool.button).classList.toggle('hidden',!state.pilot&&!tool.public);
+    $('startPromptDetails').classList.toggle('hidden',!state.pilot);
     refreshContextFlag();
     if(!state.pilot){
       if($('pilotThread')||$('sceneImageDialog')||$('moduleViewerLoading')||$('moduleViewerMessage')||$('moduleValidatorDialog')||$('aiRequestLogDialog'))$('modalRoot').replaceChildren();
@@ -1202,7 +1781,7 @@
   },2500);
   $('askAi').onclick=()=>{
     if(!state.pilot||!state.save||!state.identity)return;
-    modal('<h3>Ask AI-DM</h3><p>Your questions and replies are private to your selected player profile and saved separately from table chat. Asking does not change Ready or advance the table.</p><div id="pilotThread" class="pilot-chat-log" role="log" aria-label="Your private AI-DM conversation"></div><div id="askHistoryError" class="muted" role="status"></div><div id="pilotAskStatus" class="muted" role="status" aria-live="polite"></div><label>Question<textarea id="pilotAsk" rows="4" maxlength="20000" placeholder="Ask the AI-DM a question"></textarea></label><div class="actions"><button class="btn" data-close>Close</button><button class="btn primary" id="pilotSend">Send question</button></div>');
+    modal('<h3>Ask AI-DM privately</h3><p>Your questions and replies are private to your selected player profile and saved separately from table chat. Asking does not change Ready or advance the table.</p><div id="pilotThread" class="pilot-chat-log" role="log" aria-label="Your private AI-DM conversation"></div><div id="askHistoryError" class="muted" role="status"></div><div id="pilotAskStatus" class="muted" role="status" aria-live="polite"></div><label>Question<textarea id="pilotAsk" rows="4" maxlength="20000" placeholder="Ask the AI-DM a question"></textarea></label><div class="actions"><button class="btn" data-close>Close</button><button class="btn primary" id="pilotSend">Send question</button></div>');
     const dialog=askDialog={saveId:state.save.save.id,playerId:state.identity,thread:$('pilotThread'),messages:[],loaded:false,loading:false,revision:0};
     fillPilotThread();renderActivity();
     const field=$('pilotAsk');
@@ -1247,7 +1826,10 @@
     }
     if(transcript.omitted) flags.push({level:'warn',text:`${plural(transcript.omitted,'older message')} (${count(transcript.omittedChars)} characters, ${when(transcript.omittedFrom)} – ${when(transcript.omittedThrough)}) are not sent and not covered by a summary.`});
     if(outcomes?.omitted) flags.push({level:'warn',text:`${plural(outcomes.omitted,'older combat outcome')} not sent; only the latest ${count(outcomes.total-outcomes.omitted)} are included.`});
+    if(outcomes?.summarized) flags.push({level:'info',text:`${plural(outcomes.summarized,'earlier combat outcome')} ${outcomes.summarized===1?'is':'are'} folded into the summary or chapter recaps; ${count(outcomes.sent)} newer ${outcomes.sent===1?'is':'are'} sent word for word.`});
     if(transcript.currentBeatOverBudget) flags.push({level:'info',text:`The current beat is ${count(transcript.currentBeatChars)} characters, over the ${count(transcript.cap)}-character transcript budget. It is still sent in full.`});
+    if(transcript.level==='soft') flags.push({level:'info',text:`${count(transcript.unsummarizedChars)} characters of chat are not yet summarized. TableForge condenses older history automatically after the next narration.`});
+    if(transcript.level==='cap'||transcript.level==='ceiling') flags.push({level:'info',text:`${count(transcript.unsummarizedChars)} characters of chat are not yet summarized. The next Advance summarizes older history first, then narrates.`});
     if(transcript.summarized) flags.push({level:'info',text:`${plural(transcript.summarized,'earlier message')} are represented by the saved summary instead of verbatim.`});
     if(module.staleLocation) flags.push({level:'warn',text:'The saved party location no longer exists in this cartridge. Approach is used until a Pilot picks the right area.'});
     if(report.opening?.withheldCompanionFiles?.length) flags.push({level:'info',text:`Opening stage: ${report.opening.stage}. ${plural(report.opening.withheldCompanionFiles.length,'companion file')} withheld until exploration so future outcomes cannot be mistaken for history.`});
@@ -1264,8 +1846,12 @@
       const preview=await request('saves/'+state.save.save.id+'/context');
       state.locations=preview.report.locations||[];renderLocation();
       const warnings=contextFlags(preview.report).filter(flag=>flag.level==='warn').length;
+      const transcript=preview.report.transcript,level=transcript.level==='ceiling'?'cap':transcript.level||'ok';
       button.classList.toggle('flagged',!!warnings);
-      button.textContent=warnings?`Review Context · ${plural(warnings,'omission')}`:'Review Context';
+      // Context gauge: green below the soft limit, yellow while condensing is due, red at the cap.
+      button.dataset.memory=level;
+      button.title=`${count(transcript.unsummarizedChars)} characters of chat not yet summarized. Condensing starts at ${count(transcript.soft)}; an Advance summarizes first at ${count(transcript.normalCap)}.`;
+      button.textContent=warnings?`Review Context · ${plural(warnings,'omission')}`:`Review Context · ${Math.round(transcript.unsummarizedChars/1000)}k`;
     }catch(error){contextFlagKey='';console.error(error);}
   };
   const renderLocation=()=>{
@@ -1304,7 +1890,7 @@
       ${upgrade?`<p>This cartridge provides different instructions. Review them before changing future narration in this save. History and Ready states are preserved.</p><details class="context-message"><summary>Review cartridge ${esc(promptLabel(upgrade))}</summary><pre>${esc(upgrade.instructions)}</pre></details><div class="actions"><button class="btn" id="upgradeNarrationPrompt"${state.identity&&!state.save.activity.aiDm?'':' disabled'}>Use cartridge instructions for this save…</button></div>`:''}
       ${preview.promptUpdateError?`<p class="muted">${esc(preview.promptUpdateError)} The saved instructions remain in use.</p>`:''}</div>`;
     const flags=contextFlags(report).map(flag=>`<li class="context-flag ${flag.level}">${esc(flag.text)}</li>`).join('');
-    const summaryBlock=summary?`<div class="context-summary"><div class="muted">Saved by ${esc(summary.player_character||'a Pilot')} · ${esc(when(summary.created_at))}</div><div class="markdown-body">${TableForgeMarkdown.render(summary.body)}</div></div>`:'<p>No summary saved yet.</p>';
+    const summaryBlock=summary?`<div class="context-summary"><div class="muted">Saved by ${esc(summary.player_id?summary.player_character||'a Pilot':'TableForge (automatic)')} · ${esc(when(summary.created_at))}</div><div class="markdown-body">${TableForgeMarkdown.render(summary.body)}</div></div>`:'<p>No summary saved yet.</p>';
     const canSummarize=report.summaryAvailable>0;
     const payload=messages.map((m,i)=>`<details class="context-message"${i===messages.length-1?' open':''}><summary><strong>${esc(m.role)}</strong> · ${count(m.content.length)} characters</summary><pre>${esc(m.content)}</pre></details>`).join('');
     modal(`<h3>Review Context</h3>
@@ -1345,7 +1931,7 @@
     };
   };
   $('reviewContext').onclick=openContextReview;
-  $('aiRequestLog').onclick=()=>{
+  const openAIRequestLog=()=>{
     if(!state.pilot||!state.save||!state.identity)return;
     modal('<div id="aiRequestLogDialog"><h3>AI Request Log</h3><p class="muted">Saved request metadata across this playthrough’s sessions. Expand a request to compare routing, provider models, and usage. Temporary payload captures contain the full context sent to the provider.</p><div id="aiRequestLogEntries" class="pilot-chat-log" role="log" aria-label="AI request log"></div><div class="actions"><button class="btn" data-close>Close</button></div></div>','wide');
     const dialog=$('aiRequestLogDialog'),list=$('aiRequestLogEntries');
@@ -1385,8 +1971,11 @@
     let result;
     try{result=await request(`saves/${state.save.save.id}/assets?playerId=${encodeURIComponent(state.identity)}${pilot?'&pilot=true':''}`);}
     catch(error){return notify(error);}
-    const items=result.assets.map(asset=>`<section class="note-card" data-asset="${esc(asset.id)}"><div class="row"><strong>${esc(asset.path.split('/').at(-1))}</strong><span>${asset.revealed?'Revealed':pilot?'Pilot only':''}</span></div><img src="${esc(asset.url)}" alt="${esc(asset.path.split('/').at(-1))}" style="display:block;max-width:100%;max-height:65vh;margin:12px auto">${pilot&&!asset.revealed?'<div class="actions"><button class="btn primary reveal-asset">Reveal to players</button></div>':''}</section>`).join('');
+    const items=result.assets.map(asset=>`<section class="note-card" data-asset="${esc(asset.id)}"><div class="row"><strong>${esc(asset.path.split('/').at(-1))}</strong><span>${asset.revealed?'Revealed':pilot?'Pilot only':''}</span></div><img src="${esc(asset.url)}" alt="${esc(asset.path.split('/').at(-1))}" style="display:block;max-width:100%;max-height:65vh;margin:12px auto">${pilot&&!asset.revealed?'<div class="actions"><button class="btn primary reveal-asset">Reveal to players</button></div>':''}${asset.revealed?'<div class="actions"><button class="btn table-map-asset">Show on table map</button></div>':''}</section>`).join('');
     modal(`<h3>${pilot?'Cartridge Maps':'Maps'}</h3><p class="muted">${pilot?'Cartridge images stay hidden until a Pilot reveals them.':'Only maps revealed to the party appear here.'}</p><div class="note-list">${items||`<p>${pilot?'This cartridge has no packaged image assets.':'No maps have been revealed to the party.'}</p>`}</div><div class="actions"><button class="btn" data-close>Close</button></div>`,'wide');
+    $('modalRoot').querySelectorAll('.table-map-asset').forEach(button=>button.onclick=()=>{
+      const assetId=button.closest('[data-asset]').dataset.asset;$('modalRoot').replaceChildren();showOnTableMap(assetId);
+    });
     $('modalRoot').querySelectorAll('.reveal-asset').forEach(button=>button.onclick=async()=>{
       const assetId=button.closest('[data-asset]').dataset.asset;
       if(!confirm('Reveal this cartridge image to every player in this save?'))return;
@@ -1395,38 +1984,221 @@
     });
   };
   $('pilotMap').onclick=openMaps;
-  // Party knowledge: only what a Pilot writes down as known to the party. Nothing is read from the cartridge.
-  const noteCategories={npcs:['npc','NPCs','NPC'],locations:['location','Locations','location'],notes:['world','World Notes','note']};
-  const openNotes=(ref,editing=null)=>{
-    const [category,heading,noun]=noteCategories[ref];
-    const s=state.save;if(!s)return;
-    const notes=(s.notes||[]).filter(n=>n.category===category);
-    const character=id=>s.players.find(p=>p.id===id)?.character||'a Pilot';
-    const canEdit=state.pilot&&!!state.identity;
-    const saveNote=async body=>{
-      try{state.save=await request('saves/'+s.save.id+'/notes',{playerId:state.identity,pilot:true,...body});render();openNotes(ref);}
-      catch(error){notify(error);}
-    };
-    const form=editing?`<div class="note-form"><label>Name<input id="noteTitle" maxlength="200"></label><label>Known to the party<textarea id="noteBody" rows="5" maxlength="10000" placeholder="Only what the party has learned in play."></textarea></label><div class="actions"><button class="btn" id="noteCancel">Cancel</button><button class="btn good" id="noteSave">Save</button></div></div>`:'';
-    const list=notes.map(n=>`<section class="note-card" data-note="${n.id}"><div class="row"><strong>${esc(n.title)}</strong>${canEdit&&!editing?'<span class="note-actions"><button class="btn small note-edit">Edit</button><button class="btn small warn note-remove">Remove</button></span>':''}</div><div class="markdown-body">${TableForgeMarkdown.render(n.body||'')}</div><div class="muted note-meta">Known · written by ${esc(character(n.updated_by||n.created_by))} · ${esc(when(n.updated_at))}</div></section>`).join('');
-    modal(`<h3>${esc(heading)}</h3><p class="muted">Known to the party. Pilots add what the table has learned in play.</p>${editing?.id?'':form}<div class="note-list">${list||(editing?'':`<p>No ${esc(heading==='NPCs'?heading:heading.toLowerCase())} recorded yet.${canEdit?'':' Pilots can add entries in Pilot Mode.'}</p>`)}</div><div class="actions">${canEdit&&!editing?`<button class="btn primary" id="noteAdd">Add ${esc(noun)}</button>`:''}<button class="btn" data-close>Close</button></div>`,'wide');
-    if(editing?.id) $('modalRoot').querySelector(`[data-note="${editing.id}"]`).innerHTML=form;
-    $('noteAdd')?.addEventListener('click',()=>openNotes(ref,{}));
-    $('modalRoot').querySelectorAll('.note-edit').forEach(button=>button.onclick=()=>openNotes(ref,notes.find(n=>n.id===Number(button.closest('[data-note]').dataset.note))));
-    $('modalRoot').querySelectorAll('.note-remove').forEach(button=>button.onclick=async()=>{
-      const note=notes.find(n=>n.id===Number(button.closest('[data-note]').dataset.note));
-      if(!confirm(`Remove “${note.title}” from ${heading}? It stays in the save history.`))return;
-      await saveNote({id:note.id,remove:true});
-    });
-    if(editing){
-      $('noteTitle').value=editing.title||'';$('noteBody').value=editing.body||'';$('noteTitle').focus();
-      $('noteCancel').onclick=()=>openNotes(ref);
-      $('noteSave').onclick=async()=>{
-        const title=$('noteTitle').value.trim();if(!title)return notify(Error(`Give the ${noun} a name.`));
-        await saveNote({id:editing.id,category,title,body:$('noteBody').value});
-      };
-    }
+  // NPCs, Locations, and Notes are shared: any player may add, edit, or delete, with autosave and conflict checks.
+  const notesSessions=new Map();
+  let sharedNotesDialog=null;
+  const notesSession=()=>{
+    if(!state.save||!state.identity)return null;
+    let tab=sessionStorage.getItem('tableforge-notes-tab');
+    if(!tab){tab=newRequestId();sessionStorage.setItem('tableforge-notes-tab',tab);}
+    const saveId=state.save.save.id,playerId=state.identity;
+    const key=`tableforge-notes:${saveId}:${playerId}:${tab}`;
+    if(!notesSessions.has(key))notesSessions.set(key,new TableForgeNotes.NotesSession({
+      storage:localStorage,key,uuid:newRequestId,
+      send:async body=>{
+        const result=await request(`saves/${saveId}/notes`,{playerId,...body});
+        if(state.save?.save.id===saveId){state.save.notes=result.notes;sharedNotesDialog?.refresh();}
+        return result;
+      },
+      changed:()=>sharedNotesDialog?.refresh(),
+    }));
+    return notesSessions.get(key);
   };
+  const noteCategories={
+    npcs:{category:'npc',heading:'NPCs',noun:'NPC',titleLabel:'Name',bodyLabel:'Known to the party',placeholder:'Only what the party has learned in play.',
+      intro:'Known to the party. Everyone can add and edit what the table has learned in play.'},
+    locations:{category:'location',heading:'Locations',noun:'location',titleLabel:'Name',bodyLabel:'Known to the party',placeholder:'Only what the party has learned in play.',
+      intro:'Known to the party. Everyone can add and edit what the table has learned in play.'},
+    notes:{category:'world',heading:'Notes',noun:'note',titleLabel:'Title',bodyLabel:'Text',placeholder:'',
+      intro:'Shared notes for the table. Everyone can add and edit.'},
+  };
+  const openNotes=ref=>{
+    const config=noteCategories[ref],category=config.category;
+    const s=state.save,session=notesSession();if(!s||!session)return;
+    let editing=null,listMarkup='',draftMarkup='';
+    modal(`<h3>${esc(config.heading)}</h3><p class="muted">${esc(config.intro)}</p><div id="sharedNotes"><div id="sharedNoteEditor"></div><div id="sharedNoteDrafts"></div><div class="note-list" id="sharedNoteList"></div><div class="actions"><button class="btn primary" id="sharedNoteAdd">Add ${esc(config.noun)}</button><button class="btn" data-close>Close</button></div></div>`,'wide');
+    // modal() binds Close buttons present at creation time.
+    const root=$('sharedNotes');
+    const currentNotes=()=>state.save?.save.id===s.save.id?(state.save.notes||[]).filter(n=>n.category===category):[];
+    const draftCategory=d=>d.category||'world';
+    const editor=d=>{
+      editing=d;
+      $('sharedNoteEditor').innerHTML=`<div class="note-form"><label>${esc(config.titleLabel)}<input id="sharedNoteTitle" maxlength="200"></label><label>${esc(config.bodyLabel)}<textarea id="sharedNoteBody" rows="7" maxlength="10000" placeholder="${esc(config.placeholder)}"></textarea></label><p class="muted" id="sharedNoteStatus" role="status" aria-live="polite"></p><p id="sharedNoteError" role="alert"></p><div id="sharedNoteConflict" hidden><p>Another player changed or deleted this note. Your text is kept above. Review the saved version below, then keep your draft as a separate note or use the saved version.</p><div id="sharedNoteLatest" class="markdown-body"></div><div class="actions"><button class="btn" id="sharedNoteCopy">Save draft as a new note</button><button class="btn" id="sharedNoteLatestUse">Use saved version</button></div></div><div class="actions"><button class="btn" id="sharedNoteDone">Done</button></div></div>`;
+      $('sharedNoteTitle').value=d.title;$('sharedNoteBody').value=d.body;
+      const input=()=>session.input(d,$('sharedNoteTitle').value,$('sharedNoteBody').value);
+      $('sharedNoteTitle').oninput=input;$('sharedNoteBody').oninput=input;
+      $('sharedNoteDone').onclick=()=>{session.flush(d);editing=null;$('sharedNoteEditor').replaceChildren();refresh();};
+      $('sharedNoteCopy').onclick=()=>editor(session.copy(d));
+      $('sharedNoteLatestUse').onclick=()=>{
+        if(!confirm('Discard your local draft and use the saved version?'))return;
+        session.discard(d);editing=null;$('sharedNoteEditor').replaceChildren();refresh();
+      };
+      refresh();$('sharedNoteTitle').focus();
+    };
+    const refresh=()=>{
+      if(!root.isConnected)return;
+      const notes=currentNotes();
+      const name=id=>s.players.find(p=>p.id===id)?.character||s.players.find(p=>p.id===id)?.name||'a player';
+      const nextList=notes.map(n=>`<section class="note-card" data-note="${n.id}"><div class="row"><strong>${esc(n.title)}</strong><span class="note-actions"><button class="btn small note-edit">Edit</button><button class="btn small warn note-remove">Delete</button></span></div><div class="markdown-body">${TableForgeMarkdown.render(n.body||'')}</div><div class="muted note-meta">Last edited by ${esc(name(n.updated_by||n.created_by))} · ${esc(when(n.updated_at))}</div></section>`).join('')||`<p>No ${esc(category==='npc'?config.heading:config.heading.toLowerCase())} recorded yet.</p>`;
+      if(nextList!==listMarkup){$('sharedNoteList').innerHTML=nextList;listMarkup=nextList;}
+      $('sharedNoteList').querySelectorAll('.note-edit').forEach(b=>b.onclick=()=>{
+        const n=notes.find(n=>n.id===Number(b.closest('[data-note]').dataset.note));
+        const d=[...session.drafts.values()].find(d=>d.id===n.id);
+        if(d&&!d.dirty&&!d.op&&!session.running.has(d.key))session.discard(d);
+        editor(d&&(d.dirty||d.op)?d:session.edit(n));
+      });
+      $('sharedNoteList').querySelectorAll('.note-remove').forEach(b=>b.onclick=async()=>{
+        const n=notes.find(n=>n.id===Number(b.closest('[data-note]').dataset.note));
+        const drafts=[...session.drafts.values()].filter(d=>d.id===n.id);
+        if(drafts.some(d=>session.running.has(d.key)))return notify(Error('Wait for this note to finish saving before deleting it.'));
+        if(!confirm(`Delete “${n.title}”? Any local draft will also be discarded. It stays in the save history.`))return;
+        try{
+          await session.send({id:n.id,category,revision:n.revision,remove:true,mutationId:newRequestId()});
+          drafts.forEach(d=>session.discard(d));
+          if(editing?.id===n.id){editing=null;$('sharedNoteEditor').replaceChildren();}refresh();
+        }catch(error){notify(error);}
+      });
+      const pending=[...session.drafts.values()].filter(d=>(d.dirty||d.op||d.conflict)&&d!==editing&&draftCategory(d)===category);
+      const nextDrafts=pending.map(d=>`<p><button class="btn small" data-draft="${esc(d.key)}">Continue draft: ${esc(d.title||'Untitled '+config.noun)}</button> <span>${esc(d.status)}</span></p>`).join('');
+      if(nextDrafts!==draftMarkup){$('sharedNoteDrafts').innerHTML=nextDrafts;draftMarkup=nextDrafts;}
+      $('sharedNoteDrafts').querySelectorAll('[data-draft]').forEach(b=>b.onclick=()=>editor(session.drafts.get(b.dataset.draft)));
+      if(editing){
+        $('sharedNoteStatus').textContent=editing.status||'Enter a title and text to start saving.';
+        $('sharedNoteError').textContent=session.storageError?'Browser draft storage is unavailable. Keep this page open until your note is saved.':editing.error||'';
+        $('sharedNoteConflict').hidden=!editing.conflict;
+        if(editing.conflict){
+          const latest=notes.find(n=>n.id===editing.id||n.client_key===editing.clientKey);
+          $('sharedNoteLatest').innerHTML=latest?`<strong>${esc(latest.title)}</strong>${TableForgeMarkdown.render(latest.body)}`:'<p>The saved note was deleted.</p>';
+        }
+      }
+    };
+    sharedNotesDialog={refresh};$('sharedNoteAdd').onclick=()=>editor(session.edit(null,category));
+    refresh();session.resume();
+  };
+  // Journal: player-safe record of play. Facts come only from shared table chat; any player reads them,
+  // Pilots add, edit, resolve, or remove them, and a Pilot change locks the fact from automatic summaries.
+  const factCategories={location:'Where everyone is',promise:'Open promises and bargains',item:'Important items',condition:'Conditions',hook:'Unresolved hooks'};
+  let journalDialog=null;
+  const openJournal=()=>{
+    const s=state.save;if(!s)return;
+    const saveId=s.save.id;
+    let editing=null,markup='';
+    modal(`<h3>Journal</h3><p class="muted">What the table has established in play. TableForge keeps it up to date as it condenses older chat, and the AI-DM reads the open facts every turn.</p><div id="journal"><div class="section-title">Story so far</div><div id="journalStory" class="journal-story"></div><div class="section-title">Facts</div><div id="journalFacts" class="journal-facts"></div><div id="journalAdd"></div><div class="actions"><button class="btn" data-close>Close</button></div></div>`,'wide');
+    const root=$('journal');
+    const name=id=>state.save?.players.find(p=>p.id===id)?.character||'a Pilot';
+    const send=async body=>{
+      try{
+        const result=await request(`saves/${saveId}/facts`,{playerId:state.identity,pilot:true,mutationId:newRequestId(),...body});
+        if(state.save?.save.id===saveId){state.save=result;render();}
+        editing=null;refresh(true);return true;
+      }catch(error){notify(error);if(error.code==='fact_conflict'){editing=null;refresh(true);}return false;}
+    };
+    const meta=f=>f.locked?`Kept by ${esc(name(f.updated_by||f.created_by))}`:f.reason&&f.status==='open'&&f.updated_by===null&&f.revision>1?`Updated by TableForge · ${esc(f.reason)}`:'Recorded by TableForge';
+    const item=f=>{
+      const pilot=state.pilot&&state.identity;
+      if(editing===f.id)return `<li class="journal-fact editing" data-fact="${f.id}"><select class="fact-category">${Object.entries(factCategories).map(([k,v])=>`<option value="${k}"${k===f.category?' selected':''}>${esc(v)}</option>`).join('')}</select><textarea class="fact-body" rows="2" maxlength="500"></textarea><div class="actions"><button class="btn small fact-cancel">Cancel</button><button class="btn small good fact-save">Save</button></div></li>`;
+      const actions=!pilot?'':f.status==='open'?`<span class="note-actions"><button class="btn small fact-edit">Edit</button><button class="btn small fact-resolve">Resolve</button><button class="btn small warn fact-remove">Remove</button></span>`:`<span class="note-actions"><button class="btn small fact-reopen">Reopen</button></span>`;
+      return `<li class="journal-fact" data-fact="${f.id}"><div class="row"><span>${esc(f.body)}</span>${actions}</div><div class="muted note-meta">${f.status==='resolved'?esc(f.reason||'Resolved'):meta(f)}${f.locked?' · locked':''}</div></li>`;
+    };
+    let storyKey='',editingRecap=null;
+    const renderStory=()=>{
+      const listed=state.save?.save.id===saveId?state.save.chapters||[]:[];
+      const key=JSON.stringify([listed,state.save?.summary?.body,state.pilot,editingRecap]);
+      if(key===storyKey)return;
+      storyKey=key;
+      const pilot=!!(state.pilot&&state.identity);
+      const open=listed.at(-1),summary=state.save?.summary;
+      // The rolling summary describes the open chapter once it starts after the last recapped chapter.
+      const sofar=summary&&open&&summary.through_message_id>open.started_after?summary.body:'';
+      $('journalStory').innerHTML=listed.map(c=>{
+        const heading=`<h4>${esc(chapterName(c))}</h4>`;
+        if(c.ended_through===null)return `<section class="journal-chapter current">${heading}<p class="muted">In progress.</p>${sofar?`<div class="markdown-body">${TableForgeMarkdown.render(sofar)}</div>`:''}</section>`;
+        if(editingRecap===c.id)return `<section class="journal-chapter" data-chapter="${c.id}">${heading}<textarea class="recap-body" rows="8" maxlength="20000"></textarea><div class="actions"><button class="btn small recap-cancel">Cancel</button><button class="btn small good recap-save">Save recap</button></div></section>`;
+        const by=c.recap_by?`Edited by ${esc(name(c.recap_by))}`:'Written by TableForge';
+        return `<section class="journal-chapter" data-chapter="${c.id}">${heading}${c.recap?`<div class="markdown-body">${TableForgeMarkdown.render(c.recap)}</div><div class="muted note-meta">${by}${pilot?' · <button class="btn small recap-edit">Edit recap</button>':''}</div>`:'<p class="muted">Recap being written…</p>'}</section>`;
+      }).join('')||'<p>The story begins with the first narration.</p>';
+      const chapter=el=>listed.find(c=>c.id===Number(el.closest('[data-chapter]').dataset.chapter));
+      root.querySelectorAll('.recap-edit').forEach(b=>b.onclick=()=>{const c=chapter(b);editingRecap=c.id;renderStory();const el=root.querySelector(`[data-chapter="${c.id}"] .recap-body`);el.value=c.recap;el.focus();});
+      root.querySelectorAll('.recap-cancel').forEach(b=>b.onclick=()=>{editingRecap=null;renderStory();});
+      root.querySelectorAll('.recap-save').forEach(b=>b.onclick=async()=>{
+        const c=chapter(b),recap=b.closest('[data-chapter]').querySelector('.recap-body').value.trim();
+        if(!recap)return notify(Error('The recap cannot be empty.'));
+        try{
+          const result=await request(`saves/${saveId}/chapters`,{playerId:state.identity,pilot:true,action:'recap',chapterId:c.id,revision:c.revision,recap});
+          if(state.save?.save.id===saveId){state.save=result;render();}
+          editingRecap=null;renderStory();
+        }catch(error){notify(error);}
+      });
+    };
+    const refresh=(force=false)=>{
+      if(!root.isConnected)return;
+      if(editingRecap===null)renderStory();
+      if(editing!==null&&!force)return;  // Never clobber a fact being edited.
+      const all=state.save?.save.id===saveId?state.save.facts||[]:[];
+      const open=all.filter(f=>f.status==='open'),resolved=all.filter(f=>f.status==='resolved');
+      const groups=Object.entries(factCategories).map(([key,label])=>{
+        const list=open.filter(f=>f.category===key);
+        return list.length?`<section class="journal-group"><h4>${esc(label)}</h4><ul>${list.map(item).join('')}</ul></section>`:'';
+      }).join('');
+      const key=JSON.stringify([all,state.pilot,editing]);
+      if(key!==markup){
+        markup=key;
+        $('journalFacts').innerHTML=(groups||'<p>No facts recorded yet. TableForge adds them as it condenses older chat.</p>')
+          +(resolved.length?`<details class="journal-resolved"><summary>Resolved (${resolved.length})</summary><ul>${resolved.map(item).join('')}</ul></details>`:'');
+        const fact=el=>all.find(f=>f.id===Number(el.closest('[data-fact]').dataset.fact));
+        root.querySelectorAll('.fact-edit').forEach(b=>b.onclick=()=>{editing=fact(b).id;refresh(true);const f=fact(b);const el=root.querySelector(`[data-fact="${f.id}"] .fact-body`);el.value=f.body;el.focus();});
+        root.querySelectorAll('.fact-cancel').forEach(b=>b.onclick=()=>{editing=null;refresh(true);});
+        root.querySelectorAll('.fact-save').forEach(b=>b.onclick=()=>{const f=fact(b),li=b.closest('[data-fact]');send({action:'edit',id:f.id,revision:f.revision,category:li.querySelector('.fact-category').value,body:li.querySelector('.fact-body').value});});
+        root.querySelectorAll('.fact-resolve').forEach(b=>b.onclick=()=>{const f=fact(b);send({action:'resolve',id:f.id,revision:f.revision});});
+        root.querySelectorAll('.fact-reopen').forEach(b=>b.onclick=()=>{const f=fact(b);send({action:'reopen',id:f.id,revision:f.revision});});
+        root.querySelectorAll('.fact-remove').forEach(b=>b.onclick=()=>{const f=fact(b);if(confirm(`Remove “${f.body}”? It stays in the save history but leaves the Journal and the AI-DM's context.`))send({action:'remove',id:f.id,revision:f.revision});});
+      }
+      const add=$('journalAdd'),pilot=!!(state.pilot&&state.identity);
+      if(add.dataset.pilot!==String(pilot)){
+        add.dataset.pilot=String(pilot);
+        add.innerHTML=pilot?`<div class="journal-add"><select id="factCategory">${Object.entries(factCategories).map(([k,v])=>`<option value="${k}">${esc(v)}</option>`).join('')}</select><input id="factBody" maxlength="500" placeholder="Add a fact the AI-DM must keep straight"><button class="btn small primary" id="factAdd">Add fact</button></div>`:'';
+        if(pilot)$('factAdd').onclick=async()=>{const body=$('factBody').value.trim();if(!body)return notify(Error('Enter the fact to add.'));if(await send({action:'add',category:$('factCategory').value,body}))$('factBody').value='';};
+      }
+    };
+    journalDialog={refresh};
+    refresh(true);
+  };
+  $('showJournal').onclick=openJournal;
+  // Chapters: the prologue ends on its own when the party enters the site. After that the AI-DM may
+  // suggest a break, and any Pilot can end the chapter. Its recap then replaces its chat for the AI-DM.
+  const chapterName=c=>c.title===`Chapter ${c.number}`?c.title:`Chapter ${c.number}: ${c.title}`;
+  const endChapter=async(number,title,source)=>{
+    try{
+      state.save=await request(`saves/${state.save.save.id}/chapters`,{playerId:state.identity,pilot:true,action:'end',number,title,source});
+      render();journalDialog?.refresh();return true;
+    }catch(error){notify(error);return false;}
+  };
+  function renderChapterControls(s,blocked){
+    const listed=s.chapters||[],open=listed.at(-1),suggestion=s.chapterSuggestion;
+    const box=$('chapterSuggestion');
+    const key=JSON.stringify([suggestion,open?.number,blocked]);
+    if(box.dataset.key!==key){
+      box.dataset.key=key;
+      const show=!!(suggestion&&open&&suggestion.number===open.number+1);
+      box.classList.toggle('hidden',!show);
+      box.innerHTML=show?`The AI-DM thinks ${esc(chapterName(open))} is complete.<div class="actions"><button class="btn small primary" id="chapterAccept"${blocked?' disabled':''}>Start ${esc(chapterName(suggestion))}</button><button class="btn small" id="chapterDismiss">Not yet</button></div>`:'';
+      if(show){
+        $('chapterAccept').onclick=()=>endChapter(open.number,suggestion.title,'suggestion');
+        $('chapterDismiss').onclick=async()=>{
+          try{state.save=await request(`saves/${s.save.id}/chapters`,{playerId:state.identity,pilot:true,action:'dismiss'});render();}
+          catch(error){notify(error);}
+        };
+      }
+    }
+    $('endChapter').disabled=blocked||!open;
+    $('endChapter').textContent=open?`End Chapter ${open.number}…`:'End chapter…';
+  };
+  $('endChapter').onclick=()=>{
+    const s=state.save,open=s?.chapters?.at(-1);if(!open||!state.pilot||!state.identity)return;
+    modal(`<h3>End ${esc(chapterName(open))}?</h3><p>Everything up to the latest AI-DM narration becomes this chapter's recap in the Journal, and the recap replaces that chat in the AI-DM's context. Messages sent since then start the next chapter.</p><label>Next chapter title <span class="muted">(optional)</span><input id="nextChapterTitle" maxlength="80" placeholder="Chapter ${open.number+1}"></label><div class="actions"><button class="btn" data-close>Cancel</button><button class="btn primary" id="confirmEndChapter">End chapter</button></div>`);
+    $('confirmEndChapter').onclick=async()=>{if(await endChapter(open.number,$('nextChapterTitle').value.trim(),'pilot'))$('modalRoot').replaceChildren();};
+  };
+  setInterval(()=>{notesSession()?.resume();sharedNotesDialog?.refresh();journalDialog?.refresh();},3000);
   const openModuleViewer=async()=>{
     if(!state.pilot){
       modal('<h3>Module Viewer</h3><p>Enable Pilot Mode to read the adventure module, which may contain spoilers.</p><div class="actions"><button class="btn" data-close>Close</button></div>');
@@ -1463,7 +2235,7 @@
     showTool('showModuleViewer');
     if(frame.dataset.ready==='true')send();
   };
-  document.querySelectorAll('.ref-open').forEach(b=>b.onclick=()=>noteCategories[b.dataset.ref]?openNotes(b.dataset.ref):b.dataset.ref==='map'?openMaps():b.dataset.ref==='module'?openModuleViewer():modal(`<h3>${esc(b.textContent)}</h3><p>Player-safe reference entries will appear here after discovery tracking is built.</p><div class="actions"><button class="btn" data-close>Close</button></div>`));
+  document.querySelectorAll('.ref-open').forEach(b=>b.onclick=()=>noteCategories[b.dataset.ref]?openNotes(b.dataset.ref):b.dataset.ref==='map'?setMapOpen(!mapOpen()):b.dataset.ref==='module'?openModuleViewer():modal(`<h3>${esc(b.textContent)}</h3><p>Player-safe reference entries will appear here after discovery tracking is built.</p><div class="actions"><button class="btn" data-close>Close</button></div>`));
   const toolFrames=[
     {id:'castViewer',url:()=>{
       const params=new URLSearchParams({saveId:state.save?.save.id||'',playerId:state.identity||''});
@@ -1498,22 +2270,22 @@
   $('showTable').onclick=()=>showTool(null);
   for(const tool of toolFrames.filter(tool=>tool.button!=='showModuleViewer')) $(tool.button).onclick=()=>showTool(tool.button);
   $('showModuleViewer').onclick=openModuleViewer;
-  const toggle=(id,css,key,other,symbols)=>{state[key]=!state[key];$(other).classList.toggle('collapsed',state[key]);$(id).textContent=state[key]?symbols[1]:symbols[0];if(css)$('workarea').classList.toggle(css,state[key]);};
-  $('toggleLeft').onclick=()=>toggle('toggleLeft','left-collapsed','left','leftSidebar',['‹','›']);
-  $('toggleRight').onclick=()=>toggle('toggleRight','right-collapsed','right','rightSidebar',['›','‹']);
   const applySearch=()=>{const q=$('messageSearch').value.trim().toLowerCase();let hits=0;document.querySelectorAll('#feedInner .message').forEach(el=>{const found=!!q&&el.dataset.searchText.includes(q);hits+=Number(found);el.classList.toggle('search-dim',!!q&&!found);el.classList.toggle('search-match',found);});$('searchCount').textContent=q?hits:'';};
   $('messageSearch').oninput=applySearch;
   $('messageSearch').onkeydown=e=>{if(e.key==='Escape'){$('messageSearch').value='';applySearch();}if(e.key==='Enter')document.querySelector('.search-match')?.scrollIntoView({block:'center'});};
   // Typing dots cycle . .. ... together wherever they appear.
   setInterval(()=>{dotCount=dotCount%3+1;document.querySelectorAll('.typing-dots').forEach(el=>el.textContent='.'.repeat(dotCount));},450);
-  // Simple polling synchronizes browsers while WebSocket transport is pending.
-  let refreshingTable=false;
-  setInterval(async()=>{
-    if(refreshingTable||(document.hidden&&!aiNotificationsEnabled())||!state.save||!$('play').classList.contains('active'))return;
-    const saveId=state.save.save.id;refreshingTable=true;
+  // Reconcile saved state independently of the optional narration stream.
+  let refreshingTable=false, refreshRequested=false;
+  const refreshTable=async(urgent=false)=>{
+    if(refreshingTable){ if(urgent)refreshRequested=true; return; }
+    if((document.hidden&&!aiNotificationsEnabled())||!state.save||!$('play').classList.contains('active'))return;
+    const previous=state.save,saveId=previous.save.id;
+    refreshingTable=true;
     try{
       const next=await request('saves/'+saveId);
       if(state.save?.save.id!==saveId)return;
+      if(state.save!==previous&&next.save.updated_at<state.save.save.updated_at)return;
       if(next.save.updated_at!==state.save.save.updated_at){state.save=next;render();}
       else if(JSON.stringify(next.activity)!==JSON.stringify(state.save.activity)){state.save.activity=next.activity;render();}
       syncCombatDialog();
@@ -1522,6 +2294,10 @@
         await leaveUnavailableSave();notify(Error('This playthrough was deleted or is no longer available.'));
       }else console.error(error);
     }
-    finally{refreshingTable=false;}
-  },2500);
+    finally{
+      refreshingTable=false;
+      if(refreshRequested){refreshRequested=false;refreshTable();}
+    }
+  };
+  setInterval(refreshTable,2500);
 })();

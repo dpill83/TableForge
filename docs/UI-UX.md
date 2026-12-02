@@ -23,7 +23,7 @@ The interface should prioritize:
 - lightweight Ready controls
 - optional Pilot controls
 - quick access to known NPCs, locations, maps, and adventure reference material
-- collapsible sidebars and bottom controls
+- one collapsible, resizable sidebar and bottom controls
 - game-like top-level navigation
 
 The product should feel like opening a game and then sitting down at a shared digital table.
@@ -36,7 +36,7 @@ The product should feel like opening a game and then sitting down at a shared di
 
 Use interaction patterns users already understand:
 
-- Discord-like left/right sidebars
+- a Discord-like left sidebar
 - ChatGPT-like scrolling conversation
 - persistent bottom composer
 - game-style title screen
@@ -69,11 +69,10 @@ A normal player should be able to play using only:
 
 The main Play Screen should support collapsing:
 
-- left sidebar
-- right sidebar
+- the left sidebar (there is no right sidebar)
 - bottom composer/status area
 
-When sidebars are collapsed, the experience should approach a simple ChatGPT-like conversation view.
+When the sidebar is collapsed, the experience should approach a simple ChatGPT-like conversation view.
 
 ---
 
@@ -354,18 +353,22 @@ Recommended layout:
 
 ```text
 ┌─────────────────────────────────────────────────────────────┐
-│ TOP BAR                                                     │
-├──────────────┬───────────────────────────────┬──────────────┤
-│ LEFT         │ MAIN                          │ RIGHT        │
-│ SIDEBAR      │ SHARED CHAT                   │ SIDEBAR      │
-│              │                               │              │
-│              │                               │              │
-├──────────────┴───────────────────────────────┴──────────────┤
-│ BOTTOM COMPOSER / READY BAR                                │
-└─────────────────────────────────────────────────────────────┘
+│ [≡] TOP BAR                                                 │
+├──────────────┬──────────────────────────────────────────────┤
+│ SIDEBAR      │ MAIN                                         │
+│ # table      │ SHARED CHAT                                  │
+│ party rows   │ (centered at a comfortable reading width)    │
+│ Reference    │                                              │
+│ Tools        │                                              │
+│ Pilot*       ├──────────────────────────────────────────────┤
+│              │ BOTTOM COMPOSER / READY BAR                  │
+└──────────────┴──────────────────────────────────────────────┘
+* only while this client's Pilot Mode is on
 ```
 
-All major regions should be independently collapsible.
+The sidebar runs the full height below the top bar, beside both the chat and the composer, so the composer stays centered under the conversation. When the shared table map is open it sits to the right of the chat column.
+
+The sidebar is resized by dragging its right divider and hidden or restored with the persistent toggle at the upper left of the top bar. Dragging past the minimum width collapses it. Width and collapsed state are remembered per browser, separately from saves. In windows too narrow for the minimum sidebar plus a usable chat column, the sidebar becomes an overlay that starts closed.
 
 ---
 
@@ -390,8 +393,7 @@ Party Sidebar
 - save/session identifier
 - current mode
 - Pilot Mode toggle
-- left sidebar toggle
-- right sidebar toggle
+- sidebar toggle (upper left, available whether the sidebar is shown or hidden)
 
 Avoid filling the top bar with minor controls.
 
@@ -399,7 +401,7 @@ Avoid filling the top bar with minor controls.
 
 # 11. Left Sidebar
 
-The left sidebar should start intentionally small.
+The left sidebar is the only sidebar. Below `# table` it shows compact party rows, then Reference and Tools, then Pilot Controls when the local client's Pilot Mode is on. Keep its navigation small.
 
 Do not copy Discord's channel model just because the layout resembles Discord.
 
@@ -534,6 +536,18 @@ George: Not Ready     [ Ready ]
 - Send
 - Ready / Unready
 
+Use one rounded container, ordered: + menu, fixed-width IC/OOC selector,
+divider, expanding text field, Send arrow, Ready. The + menu contains attachments
+and emoji. Pasting images into the text field attaches them the same way (up to 4
+images per message). Pending images appear as square thumbnail tiles inside the
+rounded container, on their own row above the text line; each has a × to remove it
+and opens a preview when clicked. With no images the container stays a single row. Keep Ready inside the container and all controls reachable on narrow
+screens. Longer drafts grow upward. The selector opens upward with checked
+In Character / Out of Character choices. Default to IC; preserve independent
+text and attachment drafts. OOC uses “Ask the AI-DM in table chat…”. A leading
+`OOC:` visibly selects OOC; a prefix alone cannot send. Successful OOC submission
+returns to IC and restores its draft; failed submissions retain the question for retry.
+
 ## Optional status text
 
 Examples:
@@ -589,27 +603,22 @@ When generation begins:
 
 ---
 
-# 15. Right Sidebar
+# 15. Party Rows
 
-The right sidebar is a shared table-status area.
+There is no right sidebar. Shared table status lives in compact party rows directly below `# table` in the left sidebar, without a separate Party heading.
 
-It is **not** itself Pilot Mode.
+The sidebar is **not** itself Pilot Mode.
 
 Initial structure:
 
 ```text
-PARTY
-
-George      Ready
-Ethereal    Ready
-Viktor      Not Ready
-
-QUICK REFERENCE
-
-NPCs
-Locations
-World Notes
+# table
+[portrait] George     Ready
+[portrait] Ethereal   Ready
+[portrait] Viktor     Not Ready
 ```
+
+Collapsing the sidebar intentionally hides party readiness. Do not add a duplicate Ready count or another persistent party display.
 
 Possible player details:
 
@@ -640,6 +649,8 @@ Profile editing should initially use a lightweight:
 
 Do not create a dedicated major screen unless needed later.
 
+The portrait editor also holds a character-name field. Each player may rename only their own character (for example, when a mystery character's identity is revealed). A rename posts a shared feed line such as "Mysterious Stranger is now known as Aldric." Sent messages keep the name they were spoken under; the Party list and later messages use the new name.
+
 ---
 
 # 17. Pilot Mode
@@ -656,7 +667,7 @@ Enabling it should reveal additional controls without replacing the entire scree
 
 ## Pilot controls
 
-Suggested right-sidebar section:
+Pilot Controls appear at the bottom of the left sidebar, after Reference and Tools:
 
 ```text
 PILOT CONTROLS
@@ -673,7 +684,16 @@ Pilot controls should be visually separated from normal party/reference controls
 
 # 18. Ask AI-DM
 
-Initially, Ask AI-DM is Pilot-only.
+Every player may ask a public OOC question from the main composer, including
+during combat. The question and answer appear together in shared history,
+labeled OOC and attached to the original beat. Questions bypass AUTO, preserve
+Ready and pending IC contributions, and never narrate actions or change combat.
+The AI explains rules and possible attempts using published table information;
+“Could I open the door?” cannot open it or reveal hidden facts. Completed public
+rulings may inform later narration, always as explanations rather than declarations.
+Retries reuse a durable request ID, including after timeouts or restart.
+
+The separate Pilot action is **Ask AI-DM privately**.
 
 The interaction opens or switches to an operational AI-DM console.
 
@@ -691,9 +711,9 @@ This conversation should:
 - not automatically advance the scene
 - be saved in the playthrough
 
-Multiple users with Pilot Mode may view/use the same operational console.
-
-A future version may allow non-Pilot direct AI-DM questions, but this should not be included initially.
+Only the player who asked may view that private conversation and its saved replies.
+Public answers and shared narration never consume private Pilot exchanges.
+Corrections, context adjustment, and regeneration remain Pilot controls.
 
 ---
 
@@ -754,19 +774,28 @@ Do not use confirmation for normal all-Ready auto-advance.
 
 An explicit AI-DM handoff signal or manual Pilot entry activates Combat Mode. Humans run combat; TableForge does not track turns, HP, dice, or tactical mechanics.
 
-The main composer, Send, attachments, and normal Force Advance are disabled. Show “Combat is at the table. Enable Pilot Mode to ask AI-DM a question.” Preserve unsent drafts. Ask AI-DM remains a separate saved conversation visible to Pilot-enabled players.
+IC composing, IC Send/attachments, and normal Force Advance are disabled. Preserve
+unsent IC drafts. Players can switch to OOC to ask public questions and attach
+images. Asking never reports an outcome or resumes combat. Private Ask AI-DM
+remains a separate, saved, player-private conversation in Pilot Mode.
 
-Ready becomes Combat Finished / Undo Finished, initially Not Finished for everyone. Display individual states and a count such as “2 of 3 finished.” Suspend auto-ready without removing its normal-play preference.
+Normal Ready is hidden during combat; there are no Finished votes or counts. Suggested replies are disabled too.
 
 ---
 
-# 22. Resume AI-DM
+# 22. Report Combat Outcome
 
-All Finished opens one dismissible optional outcome dialog per client. Defer it when another dialog is open. Closing it leaves combat unchanged; Combat Outcome reopens it. Each player has a local report draft, not live collaborative editing.
+Any player may click **Report combat outcome**; the first accepted claim assigns one reporter. No Finished votes, count, or Pilot waiting override is used. Everyone else sees “[Name] is recording the combat outcome” and may **Take over outcome**.
 
-Anyone may choose Send outcome & Resume AI-DM or Skip & Resume AI-DM. Undo Finished disables ordinary submission until everyone finishes again. Pilot Resume AI-DM opens the same dialog with an explicit waiting override.
+Only the reporter can edit or submit. The form asks “How did the fight end, and what’s still unresolved?” Its encounter-specific draft autosaves to the server and displays Unsaved changes, Saving, Saved, or a save error. The assignment and saved text survive refresh and restart. Each new encounter starts blank.
 
-Only the first submission is accepted. Other clients close their outcome dialogs when acceptance arrives. Display the attributed report or skip in shared history. Keep the composer paused during aftermath generation and after failures; expose Retry aftermath to any player. Restore normal controls and reset readiness after publication. Require review of preserved drafts before sending.
+**Close**, Escape, and clicking outside hide the form while reporting remains active. The reporter can **Reopen outcome**. **Return to combat** releases reporting for everyone, preserves the draft, and restores Report combat outcome. Takeover transfers the saved draft, even if the reporter disconnects. Encounter identity, an editor token, and a draft revision reject stale saves, old tabs, and submissions for another encounter.
+
+**Send outcome & Continue** requires nonblank text and submits the latest text in the box. There is no Skip action. The AI-DM treats the report as the result and leaves unresolved player decisions open. The report is durably attributed before generation. Everyone sees generation status; chat stays locked until the aftermath is saved and received by that client. Duplicate submissions/retries publish only one aftermath.
+
+Failures, startup recovery of interrupted narration, and a 180-second generation deadline preserve the accepted outcome and expose **Retry aftermath** to any player. A timed-out worker cannot publish a late response. Normal readiness resets after successful publication; preserved composer drafts require review.
+
+Afterward, Pilot Mode offers **Correct combat outcome**. It appends a labeled correction to shared history and future AI context, sends it through the separate operational conversation, and preserves the original report and aftermath. It does not advance the beat or replay aftermath. If acknowledgment fails, the correction remains saved.
 
 ---
 
@@ -960,23 +989,15 @@ Images should remain associated with the message/session context where they were
 
 The user should be able to collapse:
 
-### Left sidebar
+### Sidebar
 
-Leaves more space for chat.
-
-### Right sidebar
-
-Hides party/reference/Pilot controls.
+Hides party, reference, tools, and Pilot controls and produces a simple ChatGPT-like layout. The upper-left toggle restores the last expanded width. Dragging the divider below the minimum width resists briefly, then collapses.
 
 ### Bottom composer
 
 Useful when reading history or reviewing a long AI-DM response.
 
-### Both sidebars
-
-Produces a simple ChatGPT-like layout.
-
-Collapsed state should be remembered locally when practical.
+Sidebar width and collapsed state are remembered per browser, separately from saves. Resizing or collapsing keeps the paragraph being read in place.
 
 ---
 
@@ -988,7 +1009,7 @@ However, the UI should degrade gracefully on smaller screens.
 
 Possible mobile/tablet behavior:
 
-- sidebars become drawers
+- the sidebar becomes an overlay that starts closed, once the window cannot fit the minimum sidebar plus a usable chat column
 - main chat stays primary
 - bottom composer stays accessible
 - Party/Pilot controls move behind a button
@@ -1145,9 +1166,9 @@ PLAY
 These are intentionally unresolved:
 
 1. Exact visual style of the Play Screen.
-2. Whether Reference and Tools both belong in the left sidebar or some become right-sidebar quick actions.
+2. Resolved: Reference, Tools, party rows, and Pilot Controls all live in the single left sidebar.
 3. Exact Player Profile / portrait editing interaction.
-4. Whether the Pilot console appears as a left-sidebar item, drawer, side panel, or separate chat view.
+4. Whether the private Pilot console appears as a drawer, side panel, or separate chat view (Pilot Controls themselves live in the left sidebar).
 5. Whether AI-DM drafts require explicit Pilot publish every time or publish automatically during normal play.
 6. Exact attachment/image picker behavior.
 7. Exact map viewer behavior.
@@ -1169,8 +1190,8 @@ Unless explicitly changed later:
 4. Players do not manually target scene IDs.
 5. Ready is simple and always available during normal play.
 6. Pilot Mode adds controls rather than replacing the whole interface.
-7. The right sidebar is not synonymous with Pilot Mode.
-8. The left sidebar starts small.
+7. The sidebar is not synonymous with Pilot Mode; Pilot Controls appear in it only while Pilot Mode is on.
+8. There is one left sidebar and no right sidebar; its navigation stays small.
 9. Multiple channels are not required at launch.
 10. Cartridge secrets must not leak into player-facing reference views.
 11. Combat does not turn TableForge into a VTT.

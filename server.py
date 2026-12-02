@@ -3,10 +3,12 @@ import argparse
 import base64
 import binascii
 import hashlib
+import http.client
 import io
 import json
 import os
 import re
+import queue
 import sqlite3
 import threading
 import time
@@ -22,14 +24,21 @@ import ai
 import combat
 import build_info
 import backups
+import chat_export
 import metering
 import scene_images
 import module_context
 import cartridge_geometry
 import narration_choices
 import narration_pacing
+from narration_stream import NarrationPreviews, contains_control, preview_text
 import opening_flow
 import runtime_prompts
+import table_map
+import public_questions
+import read_aloud
+import facts
+import chapters
 from local_config import load_env
 
 ROOT = Path(__file__).resolve().parent
@@ -37,16 +46,39 @@ load_env(ROOT / '.env')
 WEB = ROOT / "web"
 DATA = Path(os.environ.get("TABLEFORGE_DATA", ROOT / "data"))
 LOCK = threading.RLock()
-# save_id -> 'advance' | 'ask' while the AI-DM is generating.
+# save_id -> 'advance' | 'ask' | 'summary' | 'summary-advance' while the AI-DM is generating.
 GENERATING = {}
+# save_id -> threading.Event for a running automatic summary; it never holds GENERATING.
+AUTO_SUMMARY = {}
+AUTO_SUMMARIES = True
+AUTO_SUMMARY_WAIT = 120
+AUTO_SUMMARY_ROUNDS = 6
 # save_id -> {player_id: monotonic expiry}; presence only, never saved.
 TYPING = {}
 TYPING_SECONDS = 6
 # save_id -> temporary full payload captures; audit metadata is persisted separately.
 AI_REQUEST_LOGS = {}
+NARRATION_PREVIEWS = NarrationPreviews()
+COMBAT_GENERATION_TIMEOUT = 180
 MAX_REQUEST = 32 * 1024 * 1024
+# Keep ZIP uploads below the public proxy's request limit without base64 overhead.
+MAX_CARTRIDGE_BYTES = 90 * 1024 * 1024
+MAX_UNPACKED_CARTRIDGE_BYTES = 512 * 1024 * 1024
 MAX_PORTRAIT_BYTES = 5 * 1024 * 1024
+MAX_CHARACTER_NAME = 80
 MAX_CHAT_IMAGE_BYTES = 20 * 1024 * 1024
+MAX_CHAT_IMAGES = 4
+# Keeps a full message (base64 JSON) under the request limit.
+MAX_CHAT_IMAGES_TOTAL_BYTES = 40 * 1024 * 1024
+CHAT_IMAGES_TABLE = '''CREATE TABLE IF NOT EXISTS {name} (
+                id TEXT PRIMARY KEY, save_id TEXT NOT NULL,
+                message_id INTEGER NOT NULL, player_id TEXT NOT NULL,
+                mime TEXT NOT NULL, image BLOB NOT NULL, created_at TEXT NOT NULL,
+                position INTEGER NOT NULL DEFAULT 0,
+                FOREIGN KEY(save_id) REFERENCES saves(id),
+                FOREIGN KEY(message_id) REFERENCES messages(id),
+                FOREIGN KEY(player_id) REFERENCES players(id)
+            )'''
 PORTRAIT_SIGNATURES = {
     'image/png': lambda data: data.startswith(b'\x89PNG\r\n\x1a\n'),
     'image/jpeg': lambda data: data.startswith(b'\xff\xd8\xff') and data.endswith(b'\xff\xd9'),
@@ -76,23 +108,49 @@ def utc():
     return datetime.now(timezone.utc).isoformat()
 
 
-def decode_chat_image(payload):
-    """Return (mime, bytes) when a chat image is present; None when the field is omitted."""
-    image = payload.get('image')
-    if image is None:
-        return None
-    if not isinstance(image, dict):
-        raise ValueError('Choose a PNG, JPEG, or WebP image up to 20 MB')
-    mime, encoded = image.get('mime'), image.get('data')
-    if mime not in PORTRAIT_SIGNATURES or not isinstance(encoded, str) or len(encoded) > ((MAX_CHAT_IMAGE_BYTES + 2) // 3) * 4:
-        raise ValueError('Choose a PNG, JPEG, or WebP image up to 20 MB')
-    try:
-        data = base64.b64decode(encoded, validate=True)
-    except (binascii.Error, ValueError) as error:
-        raise ValueError('Image data is invalid') from error
-    if not data or len(data) > MAX_CHAT_IMAGE_BYTES or not PORTRAIT_SIGNATURES[mime](data):
-        raise ValueError('Image data is invalid')
-    return mime, data
+def chat_image_payloads(payload):
+    """The images a chat request carries, in order: `images`, or an older client's single `image`."""
+    if payload.get('images') is not None:
+        if not isinstance(payload['images'], list):
+            raise ValueError('Choose a PNG, JPEG, or WebP image up to 20 MB')
+        return payload['images']
+    return [] if payload.get('image') is None else [payload['image']]
+
+
+def decode_chat_images(payload):
+    """Return [(mime, bytes), ...] in attachment order; [] when the message has no images."""
+    images = chat_image_payloads(payload)
+    if len(images) > MAX_CHAT_IMAGES:
+        raise ValueError(f'Attach up to {MAX_CHAT_IMAGES} images per message')
+    decoded = []
+    for image in images:
+        if not isinstance(image, dict):
+            raise ValueError('Choose a PNG, JPEG, or WebP image up to 20 MB')
+        mime, encoded = image.get('mime'), image.get('data')
+        if mime not in PORTRAIT_SIGNATURES or not isinstance(encoded, str) or len(encoded) > ((MAX_CHAT_IMAGE_BYTES + 2) // 3) * 4:
+            raise ValueError('Choose a PNG, JPEG, or WebP image up to 20 MB')
+        try:
+            data = base64.b64decode(encoded, validate=True)
+        except (binascii.Error, ValueError) as error:
+            raise ValueError('Image data is invalid') from error
+        if not data or len(data) > MAX_CHAT_IMAGE_BYTES or not PORTRAIT_SIGNATURES[mime](data):
+            raise ValueError('Image data is invalid')
+        decoded.append((mime, data))
+    if sum(len(data) for _, data in decoded) > MAX_CHAT_IMAGES_TOTAL_BYTES:
+        raise ValueError('Attached images must total 40 MB or less')
+    return decoded
+
+
+def stored_chat_images(conn, message_id):
+    return [(row['mime'], row['image']) for row in conn.execute(
+        'SELECT mime,image FROM chat_images WHERE message_id=? ORDER BY position', (message_id,))]
+
+
+def insert_chat_images(conn, save_id, message_id, player_id, images):
+    stamp = utc()
+    for position, (mime, data) in enumerate(images):
+        conn.execute('INSERT INTO chat_images (id,save_id,message_id,player_id,mime,image,created_at,position) '
+                     'VALUES (?,?,?,?,?,?,?,?)', (str(uuid.uuid4()), save_id, message_id, player_id, mime, data, stamp, position))
 
 
 @contextmanager
@@ -141,14 +199,6 @@ def initialize():
                 player_id TEXT, kind TEXT NOT NULL, name TEXT NOT NULL,
                 body TEXT NOT NULL, created_at TEXT NOT NULL,
                 FOREIGN KEY(save_id) REFERENCES saves(id)
-            );
-            CREATE TABLE IF NOT EXISTS chat_images (
-                id TEXT PRIMARY KEY, save_id TEXT NOT NULL,
-                message_id INTEGER NOT NULL UNIQUE, player_id TEXT NOT NULL,
-                mime TEXT NOT NULL, image BLOB NOT NULL, created_at TEXT NOT NULL,
-                FOREIGN KEY(save_id) REFERENCES saves(id),
-                FOREIGN KEY(message_id) REFERENCES messages(id),
-                FOREIGN KEY(player_id) REFERENCES players(id)
             );
             CREATE TABLE IF NOT EXISTS pilot_messages (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, save_id TEXT NOT NULL,
@@ -223,6 +273,27 @@ def initialize():
                 sha256 TEXT PRIMARY KEY, snapshot TEXT NOT NULL
             );
         """)
+        conn.execute(CHAT_IMAGES_TABLE.format(name='chat_images'))
+        # Messages once held at most one image (message_id was UNIQUE). Rebuild those tables
+        # so a message can carry several; existing images keep position 0.
+        if any(index['unique'] and index['origin'] == 'u' for index in conn.execute('PRAGMA index_list(chat_images)')):
+            conn.execute('DROP TABLE IF EXISTS chat_images_multi')
+            conn.execute(CHAT_IMAGES_TABLE.format(name='chat_images_multi'))
+            conn.execute('INSERT INTO chat_images_multi (id,save_id,message_id,player_id,mime,image,created_at,position) '
+                         'SELECT id,save_id,message_id,player_id,mime,image,created_at,0 FROM chat_images')
+            conn.execute('DROP TABLE chat_images')
+            conn.execute('ALTER TABLE chat_images_multi RENAME TO chat_images')
+        conn.execute('CREATE INDEX IF NOT EXISTS chat_images_message ON chat_images(message_id,position)')
+        columns = {row['name'] for row in conn.execute('PRAGMA table_info(party_notes)')}
+        for name, definition in [('revision', 'INTEGER NOT NULL DEFAULT 1'),
+                                 ('client_key', 'TEXT'), ('mutation_id', 'TEXT')]:
+            if name not in columns:
+                conn.execute(f'ALTER TABLE party_notes ADD COLUMN {name} {definition}')
+        conn.execute('CREATE UNIQUE INDEX IF NOT EXISTS party_note_client ON party_notes(save_id,client_key) '
+                     'WHERE client_key IS NOT NULL')
+        public_questions.initialize(conn, utc())
+        facts.initialize(conn)
+        chapters.initialize(conn)
         columns = {row['name'] for row in conn.execute('PRAGMA table_info(pilot_messages)')}
         if 'thread_player_id' not in columns:
             # NULL retains the old shared archive without guessing reply ownership.
@@ -291,6 +362,7 @@ def initialize():
             conn.execute('UPDATE messages SET session_id=? WHERE save_id=? AND session_id IS NULL', (session_id, save['id']))
 
         combat.initialize(conn, utc())
+        table_map.initialize(conn)
 
 
 def package_manifest(files):
@@ -470,14 +542,14 @@ def read_archive(raw):
     with zipfile.ZipFile(io.BytesIO(raw)) as archive:
         if len(archive.infolist()) > 500:
             raise ValueError('Too many files in cartridge')
-        if sum(item.file_size for item in archive.infolist()) > MAX_REQUEST:
+        if sum(item.file_size for item in archive.infolist()) > MAX_UNPACKED_CARTRIDGE_BYTES:
             raise ValueError('Unpacked cartridge is too large')
         files = {}
         for item in archive.infolist():
             if item.is_dir():
                 continue
             path = Path(item.filename.replace('\\', '/'))
-            if path.is_absolute() or '..' in path.parts or item.file_size > MAX_REQUEST:
+            if path.is_absolute() or '..' in path.parts or item.file_size > MAX_UNPACKED_CARTRIDGE_BYTES:
                 raise ValueError('Unsafe cartridge entry')
             if item.filename in files:
                 raise ValueError('Duplicate cartridge entry')
@@ -538,9 +610,11 @@ def bound_scenes(state):
 def unpack_payload(payload):
     kind = payload.get('kind')
     if kind == 'zip':
-        raw = base64.b64decode(payload.get('data') or '', validate=True)
-        if len(raw) > MAX_REQUEST:
-            raise ValueError("Cartridge is too large (32 MB maximum)")
+        raw = payload.get('_zip_bytes')
+        if not isinstance(raw, bytes):
+            raw = base64.b64decode(payload.get('data') or '', validate=True)
+        if len(raw) > MAX_CARTRIDGE_BYTES:
+            raise ValueError("Cartridge is too large (90 MB maximum)")
         return read_archive(raw), raw
     if kind == 'files':
         files = {item['name']: base64.b64decode(item['data'] or '', validate=True) for item in payload.get('files', [])}
@@ -608,11 +682,15 @@ def snapshot(conn, save_id, pilot_player_id=None):
         player['portraitUrl'] = (f'/api/saves/{save_id}/players/{player["id"]}/portrait?v={quote(portraits[player["id"]], safe="")}'
                                  if player['id'] in portraits else None)
     messages = [dict(row) for row in conn.execute('SELECT * FROM messages WHERE save_id=? ORDER BY id', (save_id,))]
+    questions = public_questions.visible(conn, save_id)
     for message in messages:
         message['choices'] = json.loads(message.pop('choices_json') or 'null')
-    return {
+        if message['id'] in questions:
+            message['ooc'] = questions[message['id']]
+    result = {
         'save': dict(save),
         'combat': combat.current(conn, save_id),
+        'tableMap': table_map.current(conn, save_id),
         'cartridge': {'id': cartridge['id'], 'title': save['adventure_title'] or cartridge['title'],
                       'resources': resources, 'available': (DATA / 'cartridges' / (cartridge['id'] + '.zip')).is_file()},
         'players': players,
@@ -622,13 +700,16 @@ def snapshot(conn, save_id, pilot_player_id=None):
         'events': [dict(row) for row in conn.execute('SELECT * FROM session_events WHERE save_id=? ORDER BY id', (save_id,))],
         'checkpoint': checkpoint,
         'summary': dict(summary) if summary else None,
+        'facts': facts.visible(conn, save_id),
+        'chapters': chapters.visible(conn, dict(save)),
+        'chapterSuggestion': json.loads(save['chapter_suggestion']) if save['chapter_suggestion'] else None,
         'notes': [dict(row) for row in conn.execute(
-            'SELECT id,category,title,body,created_by,created_at,updated_by,updated_at FROM party_notes '
+            'SELECT id,category,title,body,created_by,created_at,updated_by,updated_at,revision,client_key FROM party_notes '
             'WHERE save_id=? AND removed_at IS NULL ORDER BY category, title COLLATE NOCASE, id', (save_id,))],
         'activity': activity(save_id),
-        'attachments': [{'id': row['id'], 'messageId': row['message_id'], 'mime': row['mime']}
+        'attachments': [{'id': row['id'], 'messageId': row['message_id'], 'mime': row['mime'], 'position': row['position']}
                         for row in conn.execute(
-                            'SELECT id,message_id,mime FROM chat_images WHERE save_id=? ORDER BY created_at',
+                            'SELECT id,message_id,mime,position FROM chat_images WHERE save_id=? ORDER BY message_id,position',
                             (save_id,))],
         'images': scene_images.list_images(conn, save_id, shared_only=True),
         'imageSettings': scene_images.settings(),
@@ -643,6 +724,16 @@ def snapshot(conn, save_id, pilot_player_id=None):
             'pricingUrl': metering.PRICING_URL,
         },
     }
+    # Before the first AI-DM narration the play screen shows a Start Adventure card.
+    # startPrompt is the request it sends, shown read-only for transparency.
+    result['started'] = ai.adventure_started(result)
+    if not result['started']:
+        try:
+            kind = runtime_prompts.for_save(conn, save_id)['kind']
+        except ValueError:
+            kind = None
+        result['startPrompt'] = ai.default_start_request(result, kind)
+    return result
 
 
 def typing_players(save_id):
@@ -652,8 +743,17 @@ def typing_players(save_id):
     return sorted(typing)
 
 
+def narration_stream_enabled():
+    return os.environ.get('TABLEFORGE_STREAM_NARRATION') == '1'
+
+
 def activity(save_id):
-    return {'aiDm': GENERATING.get(save_id), 'typing': typing_players(save_id)}
+    result = {'aiDm': GENERATING.get(save_id), 'typing': typing_players(save_id)}
+    if narration_stream_enabled():
+        result['narrationStream'] = True
+    if read_aloud.port() is not None:
+        result['readAloud'] = True
+    return result
 
 
 def private_ask_messages(conn, save_id, player_id):
@@ -670,7 +770,8 @@ def request_log(conn, save_id, player_id, pilot):
     captures = {entry['id']: entry for entry in AI_REQUEST_LOGS.get(save_id, [])}
     entries = []
     rows = conn.execute('''SELECT r.*,s.number AS session_number,
-        u.input_tokens,u.output_tokens,u.total_tokens,u.estimated_cost_usd,u.service_tier
+        u.input_tokens,u.cached_tokens,u.cache_write_tokens,u.output_tokens,u.total_tokens,u.estimated_cost_usd,
+        u.service_tier
         FROM ai_requests r JOIN sessions s ON s.id=r.session_id
         LEFT JOIN ai_usage u ON u.request_id=r.id WHERE r.save_id=? ORDER BY r.rowid''', (save_id,))
     for row in rows:
@@ -711,8 +812,51 @@ def fail_combat_resume(conn, save_id, context):
         conn.execute('UPDATE saves SET updated_at=? WHERE id=?', (utc(), save_id))
 
 
-def begin_advance(conn, save_id, payload):
+def claim_combat_resume(conn, save_id, payload, retry):
+    """Save a submitted outcome, or claim a failed one for retry, and mark it resuming.
+    Returns the handoff id, or None when this request is a duplicate with nothing to do."""
     state = snapshot(conn, save_id)
+    player = require_player(state, payload.get('playerId'))
+    handoff = state.get('combat')
+    if not handoff or payload.get('handoffId') != handoff['id']:
+        raise ValueError('This combat handoff is no longer current')
+    session = active_session(conn, save_id)
+    if not session or not state['cartridge']['available']:
+        raise ValueError('Start a session and locate the cartridge before resuming')
+    if retry:
+        if handoff['phase'] != 'failed':
+            # Retries delivered after success or while running are harmless.
+            return None
+    else:
+        try:
+            request_id = str(uuid.UUID(str(payload.get('requestId'))))
+        except ValueError as error:
+            raise ValueError('A valid combat request ID is required') from error
+        if handoff['request_id']:
+            if handoff['request_id'] == request_id and handoff['player_id'] != player['id']:
+                raise ValueError('This combat request belongs to another player')
+            return None
+        combat.require_editor(handoff, payload)
+        outcome = str(payload.get('text') or '').strip()
+        if payload.get('skip') or not outcome or len(outcome) > 20000:
+            raise ValueError('Combat outcome must contain 1 to 20,000 characters; skipping is unavailable')
+    if save_id in GENERATING:
+        raise ValueError('The AI-DM is already responding')
+    if not retry:
+        conn.execute("""UPDATE combat_handoffs SET outcome=?,draft=?,skipped=0,player_id=?,
+            request_id=?,override=0,revision=revision+1 WHERE id=?""",
+            (outcome, outcome, player['id'], request_id, handoff['id']))
+        conn.execute('INSERT INTO session_events (save_id,session_id,player_id,kind,body,created_at) VALUES (?,?,?,?,?,?)',
+            (save_id, session['id'], player['id'], 'combat_outcome', outcome, utc()))
+        conn.execute('UPDATE players SET ready=0 WHERE save_id=?', (save_id,))
+    conn.execute("UPDATE combat_handoffs SET phase='resuming' WHERE id=?", (handoff['id'],))
+    conn.execute('UPDATE saves SET updated_at=? WHERE id=?', (utc(), save_id))
+    return handoff['id']
+
+
+def check_advance(conn, save_id, state, payload):
+    """Reject an Advance that cannot run; returns the Pilot who overrode Ready, if any."""
+    initiator = None
     if not state['cartridge']['available']:
         raise ValueError('Locate the cartridge before advancing')
     if not active_session(conn, save_id):
@@ -724,11 +868,17 @@ def begin_advance(conn, save_id, payload):
         initiator = require_player(state, payload.get('playerId'))
     elif not all(p['ready'] for p in state['players']):
         raise ValueError('Waiting for all players to be Ready')
-    beat = state['save']['beat']
-    if payload.get('beat') is not None and int(payload['beat']) != beat:
+    if payload.get('beat') is not None and int(payload['beat']) != state['save']['beat']:
         raise ValueError('This beat has already advanced')
     if save_id in GENERATING:
         raise ValueError('The AI-DM is already responding')
+    return initiator
+
+
+def begin_advance(conn, save_id, payload):
+    state = snapshot(conn, save_id)
+    initiator = check_advance(conn, save_id, state, payload)
+    beat = state['save']['beat']
     context = ai.build_context(state, DATA)
     GENERATING[save_id] = 'advance'
     if payload.get('override'):
@@ -739,6 +889,30 @@ def begin_advance(conn, save_id, payload):
             'waitingOn': [p['id'] for p in state['players'] if not p['ready']],
         }}
     return context
+
+
+def begin_start(conn, save_id, payload):
+    """Start engine: the first AI-DM narration, sent with optional table notes."""
+    state = snapshot(conn, save_id)
+    if not state['cartridge']['available']:
+        raise ValueError('Locate the cartridge before starting the adventure')
+    if not active_session(conn, save_id):
+        raise ValueError('Start the next session before playing')
+    if state['started']:
+        raise ValueError('The adventure has already begun')
+    if state['save']['mode'] != 'normal' or combat.pending(state.get('combat')):
+        raise ValueError('Leave combat before starting the adventure')
+    player = require_player(state, payload.get('playerId'))
+    notes = str(payload.get('notes') or '').strip()
+    if len(notes) > ai.START_NOTES_LIMIT:
+        raise ValueError(f'Starting notes are limited to {ai.START_NOTES_LIMIT:,} characters')
+    if payload.get('beat') is not None and int(payload['beat']) != state['save']['beat']:
+        raise ValueError('This beat has already advanced')
+    if save_id in GENERATING:
+        raise ValueError('The AI-DM is already responding')
+    context = ai.build_context(state, DATA, start_notes=notes)
+    GENERATING[save_id] = 'advance'
+    return context, {'playerId': player['id'], 'notes': notes}
 
 
 def begin_ask(conn, save_id, payload):
@@ -825,61 +999,281 @@ def begin_summary(conn, save_id, payload):
     return context
 
 
-def save_summary(conn, save_id, payload):
-    state = snapshot(conn, save_id)
-    player = require_player(state, payload.get('playerId'))
-    body = str(payload.get('text') or '').strip()
+def store_summary(conn, state, body, based_on, through, player_id):
+    """Save a summary unless a newer one won the race. player_id None means automatic."""
+    body = str(body or '').strip()
     if not body or len(body) > 20000:
         raise ValueError('Summary must contain 1 to 20,000 characters')
     current = state['summary']
-    if payload.get('basedOn') != (current['id'] if current else None):
+    if based_on != (current['id'] if current else None):
         raise ValueError('Another summary was saved first. Draft a new summary from the latest one.')
-    through = int(payload.get('throughMessageId'))
     history, _ = ai.split_beat(state['messages'])
     if not any(message['id'] == through for message in history):
         raise ValueError('Summaries can only cover completed beats')
-    if current and through <= current['through_message_id']:
+    covered = ai.effective_summary(state)
+    if covered and through <= covered['through_message_id']:
         raise ValueError('This history is already summarized')
-    conn.execute('INSERT INTO summaries (save_id,through_message_id,based_on,body,player_id,created_at) VALUES (?,?,?,?,?,?)',
-                 (save_id, through, current['id'] if current else None, body, player['id'], utc()))
+    limit = ai.summary_limit(state)
+    if limit is not None and through > limit:
+        # A chapter closed meanwhile; its recap covers this stretch instead.
+        raise ValueError('A chapter ended inside this history. Draft a new summary.')
+    save_id = state['save']['id']
+    summary_id = conn.execute('INSERT INTO summaries (save_id,through_message_id,based_on,body,player_id,created_at) VALUES (?,?,?,?,?,?)',
+                              (save_id, through, current['id'] if current else None, body, player_id, utc())).lastrowid
     conn.execute('UPDATE saves SET updated_at=? WHERE id=?', (utc(), save_id))
+    return summary_id
+
+
+def save_summary(conn, save_id, payload):
+    state = snapshot(conn, save_id)
+    player = require_player(state, payload.get('playerId'))
+    store_summary(conn, state, payload.get('text'), payload.get('basedOn'),
+                  int(payload.get('throughMessageId')), player['id'])
+
+
+def auto_summary_context(conn, save_id, threshold):
+    """Context for the next automatic memory job: a finished chapter's recap first,
+    otherwise a rolling summary once unsummarized chat reached `threshold`."""
+    state = snapshot(conn, save_id)
+    session = active_session(conn, save_id)
+    kind = ai.memory_due(state, threshold) if session else None
+    if kind == 'recap':
+        return ai.build_recap_context(state, chapters.pending_recap(state['chapters'])), session['id']
+    if kind != 'summary':
+        return None, None
+    context = ai.build_summary_context(state, with_facts=True)
+    context['basedOn'] = state['summary']['id'] if state['summary'] else None
+    return context, session['id']
+
+
+def generate_summary(save_id, session_id, context):
+    """One provider summary request with the usual audit and metering. Returns the text."""
+    audit_id = str(uuid.uuid4())
+    runtime = ai.runtime_status()
+    with LOCK, db() as conn:
+        conn.execute('''INSERT INTO ai_requests
+            (id,save_id,session_id,purpose,provider,configured_model,status,started_at)
+            VALUES (?,?,?,?,?,?,?,?)''',
+            (audit_id, save_id, session_id, 'summary', runtime['provider'], runtime['model'], 'sending', utc()))
+    try:
+        generated = ai.current_provider(DATA).generate(context)
+        text = str(generated or '').strip()
+        if not text:
+            raise ValueError('The summary came back empty')
+    except Exception:
+        with LOCK, db() as conn:
+            conn.execute("UPDATE ai_requests SET status='failed',finished_at=?,error=? WHERE id=?",
+                         (utc(), 'Automatic summary failed', audit_id))
+        raise
+    with LOCK, db() as conn:
+        if isinstance(generated, ai.GeneratedText):
+            values = metering.record(generated.model or 'unknown', generated.usage, generated.service_tier)
+            conn.execute('''INSERT INTO ai_usage
+                (save_id,session_id,purpose,model,input_tokens,cached_tokens,cache_write_tokens,
+                 output_tokens,total_tokens,estimated_cost_usd,service_tier,created_at,request_id)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+                (save_id, session_id, 'summary', *values, utc(), audit_id))
+            conn.execute('''UPDATE ai_requests SET configured_model=COALESCE(?,configured_model),
+                requested_model=?,reported_model=?,routing=? WHERE id=?''',
+                (generated.configured_model, generated.requested_model, generated.reported_model,
+                 json.dumps(generated.routing) if generated.routing is not None else None, audit_id))
+        conn.execute("UPDATE ai_requests SET status='complete',finished_at=? WHERE id=?", (utc(), audit_id))
+    return text
+
+
+def summarize_now(save_id, threshold):
+    """Write one automatic summary if due. True when saved, False when it lost a race,
+    None when nothing was due or another automatic summary is already running."""
+    with LOCK:
+        if save_id in AUTO_SUMMARY:
+            return None
+        with db() as conn:
+            context, session_id = auto_summary_context(conn, save_id, threshold)
+        if not context:
+            return None
+        done = AUTO_SUMMARY[save_id] = threading.Event()
+    try:
+        text, operations = facts.extract(generate_summary(save_id, session_id, context))
+        with LOCK, db() as conn:
+            try:
+                if context.get('recap'):
+                    chapters.store_recap(conn, context['chapterId'], text, None, utc())
+                    conn.execute('UPDATE saves SET updated_at=? WHERE id=?', (utc(), save_id))
+                    summary_id = None
+                else:
+                    summary_id = store_summary(conn, snapshot(conn, save_id), text, context['basedOn'],
+                                               context['throughMessageId'], None)
+            except ValueError:
+                return False  # A Pilot edit or newer summary won; never overwrite it.
+            # Applied only alongside the summary that proposed them, under the same lock.
+            facts.apply_summary(conn, save_id, operations, summary_id, utc())
+        return True
+    finally:
+        with LOCK:
+            AUTO_SUMMARY.pop(save_id, None)
+        done.set()
+
+
+def schedule_summary(save_id, check=True):
+    """After a narration, condense older chat in the background once it reaches the soft limit.
+    Never holds the AI-DM lock, so Ready and Advance keep working while it runs.
+    Callers inside an uncommitted request pass check=False; the job checks once that commits."""
+    if not AUTO_SUMMARIES:
+        return None
+    if check:
+        with LOCK:
+            if save_id in AUTO_SUMMARY:
+                return None
+            with db() as conn:
+                if not ai.memory_due(snapshot(conn, save_id)):
+                    return None
+
+    def work():
+        try:
+            # A recap can leave a rolling summary due, or the reverse; finish a few in a row.
+            for _ in range(4):
+                if not summarize_now(save_id, ai.TRANSCRIPT_SOFT):
+                    break
+        except Exception:
+            pass  # Recorded as a failed request; the Advance fallback retries when it matters.
+    thread = threading.Thread(target=work, daemon=True)
+    thread.start()
+    return thread
+
+
+def ensure_memory(save_id, payload, guard=None, retry_hint='Advance again to retry.'):
+    """Before narration at the normal cap, wait for a summary so chat is not dropped.
+    If summarizing fails, narration still sends everything up to the ceiling.
+    guard(conn, state) rejects narration that could not run; Advance checks Ready by default."""
+    if not AUTO_SUMMARIES:
+        return
+    if guard is None:
+        def guard(conn, state):
+            check_advance(conn, save_id, state, payload)
+    with LOCK, db() as conn:
+        state = snapshot(conn, save_id)
+        if (ai.unsummarized_chars(state['messages'], ai.effective_summary(state)) < ai.TRANSCRIPT_CAP
+                or not ai.memory_due(state, ai.TRANSCRIPT_CAP)):
+            return
+        # Only make the table wait for an Advance that would otherwise go ahead.
+        guard(conn, state)
+        GENERATING[save_id] = 'summary-advance'
+        running = AUTO_SUMMARY.get(save_id)
+    try:
+        if running:
+            running.wait(AUTO_SUMMARY_WAIT)
+        # One request covers at most SUMMARY_INPUT_CAP characters, so an older save with a
+        # large backlog needs several. Stop when the history fits, a job fails, or none is due.
+        for _ in range(AUTO_SUMMARY_ROUNDS):
+            with LOCK, db() as conn:
+                state = snapshot(conn, save_id)
+                if (ai.unsummarized_chars(state['messages'], ai.effective_summary(state)) < ai.TRANSCRIPT_CAP
+                        or not ai.memory_due(state, ai.TRANSCRIPT_CAP)):
+                    break
+            try:
+                if summarize_now(save_id, ai.TRANSCRIPT_CAP) is not True:
+                    break
+            except Exception:
+                break
+    finally:
+        with LOCK:
+            if GENERATING.get(save_id) == 'summary-advance':
+                GENERATING.pop(save_id, None)
+    # However the catch-up ended, never narrate while uncovered chat would be left out.
+    with LOCK, db() as conn:
+        state = snapshot(conn, save_id)
+        if ai.unsummarized_chars(state['messages'], ai.effective_summary(state)) >= ai.TRANSCRIPT_CEILING:
+            raise ValueError('Summarizing the adventure did not finish, so the AI-DM did not respond. '
+                             'Nothing was lost. ' + retry_hint)
+
+
+def change_chapters(conn, state, payload):
+    """Pilot chapter actions: end the current chapter, dismiss a suggestion, or edit a recap."""
+    player = require_player(state, payload.get('playerId'))
+    if payload.get('pilot') is not True:
+        raise ValueError('Enable Pilot Mode to change chapters')
+    save_id, stamp, action = state['save']['id'], utc(), payload.get('action')
+    if action == 'end':
+        listed = state['chapters']
+        if payload.get('number') != chapters.current(listed)['number']:
+            raise ValueError('That chapter already ended')
+        if save_id in GENERATING:
+            raise ValueError('Wait for the AI-DM to finish before ending the chapter')
+        if state['save']['mode'] != 'normal' or combat.pending(state.get('combat')):
+            raise ValueError('Finish the fight before ending the chapter')
+        # The chapter ends with the latest narration; the open beat belongs to the next one.
+        narrated = [m['id'] for m in state['messages'] if m['kind'] == 'ai']
+        chapters.close(conn, state['save'], max(narrated) if narrated else None,
+                       payload.get('title'), player['id'], payload.get('source') or 'pilot', stamp)
+    elif action == 'dismiss':
+        conn.execute('UPDATE saves SET chapter_suggestion=NULL WHERE id=?', (save_id,))
+    elif action == 'recap':
+        revision = payload.get('revision')
+        if type(revision) is not int:
+            raise ValueError('Recap edits require the revision you opened')
+        chapters.store_recap(conn, payload.get('chapterId'), payload.get('recap'), player['id'], stamp, revision)
+    else:
+        raise ValueError('Unknown chapter action')
+    conn.execute('UPDATE saves SET updated_at=? WHERE id=?', (stamp, save_id))
 
 
 NOTE_CATEGORIES = ('npc', 'location', 'world')
 
 
+class NoteConflict(ValueError):
+    pass
+
+
 def save_note(conn, state, payload):
-    """Pilot-authored party knowledge. Only what the table chooses to write down is ever shown."""
+    """Shared party notes (NPCs, Locations, Notes): any player may add, edit, or remove.
+    Every edit is revision-checked and idempotent so concurrent editors never silently overwrite."""
     player = require_player(state, payload.get('playerId'))
-    if payload.get('pilot') is not True:
-        raise ValueError('Enable Pilot Mode to edit party knowledge')
     save_id, stamp = state['save']['id'], utc()
     note_id = payload.get('id')
+    existing = None
     if note_id is not None:
-        if type(note_id) is not int or not conn.execute(
-                'SELECT 1 FROM party_notes WHERE id=? AND save_id=? AND removed_at IS NULL', (note_id, save_id)).fetchone():
+        existing = conn.execute('SELECT * FROM party_notes WHERE id=? AND save_id=?', (note_id, save_id)).fetchone() if type(note_id) is int else None
+        if existing is None:
             raise ValueError('This note no longer exists')
+    mutation = payload.get('mutationId')
+    if not isinstance(mutation, str) or not 1 <= len(mutation) <= 100:
+        raise ValueError('Notes require a mutationId for safe retries')
+    if existing:
+        if existing['mutation_id'] == mutation:
+            return
+        if existing['removed_at'] or type(payload.get('revision')) is not int or payload['revision'] != existing['revision']:
+            raise NoteConflict('This note changed or was deleted. Your draft has been kept.')
+    else:
+        key = payload.get('clientKey')
+        if not isinstance(key, str) or not 1 <= len(key) <= 100:
+            raise ValueError('New Notes require a clientKey for safe retries')
+        previous = conn.execute('SELECT * FROM party_notes WHERE save_id=? AND client_key=?', (save_id, key)).fetchone()
+        if previous:
+            if previous['removed_at'] or previous['mutation_id'] != mutation:
+                raise NoteConflict('This note changed or was deleted. Your draft has been kept.')
+            return
     if payload.get('remove') is True:
         if note_id is None:
             raise ValueError('Choose a note to remove')
         # Kept in the save as history; it just stops appearing in reference views.
-        conn.execute('UPDATE party_notes SET removed_at=?,removed_by=? WHERE id=?', (stamp, player['id'], note_id))
+        conn.execute('UPDATE party_notes SET removed_at=?,removed_by=?,revision=revision+1,mutation_id=? WHERE id=?', (stamp, player['id'], mutation, note_id))
     else:
-        category = payload.get('category')
+        category = payload.get('category', existing['category'] if existing else None)
         title = str(payload.get('title') or '').strip()
-        body = str(payload.get('body') or '').strip()
+        body = str(payload.get('body') or '')
         if category not in NOTE_CATEGORIES:
-            raise ValueError('Choose NPCs, Locations, or World Notes')
+            raise ValueError('Choose NPCs, Locations, or Notes')
         if not title or len(title) > 200:
             raise ValueError('Note title must contain 1 to 200 characters')
         if len(body) > 10000:
             raise ValueError('Note text must be 10,000 characters or less')
         if note_id is None:
-            conn.execute('INSERT INTO party_notes (save_id,category,title,body,created_by,created_at,updated_by,updated_at) '
-                         'VALUES (?,?,?,?,?,?,?,?)', (save_id, category, title, body, player['id'], stamp, player['id'], stamp))
+            conn.execute('INSERT INTO party_notes (save_id,category,title,body,created_by,created_at,updated_by,updated_at,client_key,mutation_id) '
+                         'VALUES (?,?,?,?,?,?,?,?,?,?)', (save_id, category, title, body, player['id'], stamp, player['id'], stamp,
+                                                       payload.get('clientKey'), mutation))
         else:
-            conn.execute('UPDATE party_notes SET category=?,title=?,body=?,updated_by=?,updated_at=? WHERE id=?',
-                         (category, title, body, player['id'], stamp, note_id))
+            conn.execute('UPDATE party_notes SET category=?,title=?,body=?,updated_by=?,updated_at=?,revision=revision+1,mutation_id=? WHERE id=?',
+                         (category, title, body, player['id'], stamp, mutation, note_id))
     conn.execute('UPDATE saves SET updated_at=? WHERE id=?', (stamp, save_id))
 
 
@@ -914,21 +1308,32 @@ def set_location(conn, state, location, player_id, source, arrival=None, arrival
                               **({'arrivalConnectionId': arrival} if arrival is not None or previous is not None else {})}), utc()))
 
 
-def publish_advance(conn, save_id, text, override=None, accepted_combat_outcome=False):
+def publish_advance(conn, save_id, text, override=None, accepted_combat_outcome=False, start=None,
+                    *, streamed=False, ending_combat=False):
     session = active_session(conn, save_id)
     state = snapshot(conn, save_id)
     text, combat_started = combat.extract(text)
+    # Aftermath narration ends the fight it reports. A fresh initiative call here would
+    # reopen the handoff the table just closed, so discard it and publish a neutral prompt.
+    repeated_combat = ending_combat and combat_started
+    if repeated_combat:
+        combat_started = False
     text, choices = narration_choices.extract(text, state['players'], state['save']['beat'] + 1)
     if combat_started:
         choices = None
     arrival_marked, arrival = module_context.take_arrival(text)
     text, marked, location = module_context.take_marker(text)
+    text, suggested_chapter = chapters.take_marker(text)
+    if repeated_combat:
+        # The discarded narration cannot move the party, suggest a chapter, or advance the opening.
+        arrival_marked, arrival, marked, location, suggested_chapter = False, None, False, None, None
     opening_stage = state['save'].get('opening_stage')
     next_opening_stage = opening_stage
-    if opening_stage in opening_flow.GUIDANCE:
+    if opening_stage in opening_flow.GUIDANCE and not repeated_combat:
         first = (state['save']['beat'] == 1 and not any(
             message['kind'] == 'ai' for message in state['messages']))
-        _, contributed = ai.split_beat(state['messages'])
+        # Hypothetical OOC questions cannot authorize travel or site entry.
+        _, contributed = ai.split_beat([m for m in state['messages'] if m['kind'] != 'ooc'])
         adventure = adventure_for(state)
         text, next_opening_stage = opening_flow.prepare(
             text, opening_stage, first=first,
@@ -939,14 +1344,18 @@ def publish_advance(conn, save_id, text, override=None, accepted_combat_outcome=
                 opening_stage == 'arrival' and next_opening_stage == 'exploration'):
             raise ValueError('The AI-DM entered the site before the players did. '
                              'No narration was published. Retry the beat.')
+    if repeated_combat:
+        text, choices = combat.ENDED_FALLBACK, None
     if not text:
         raise ValueError('The AI-DM returned an empty response')
     narration_pacing.validate_public_narration(text)
+    text = narration_choices.public_body(text, choices, state['players'])
+    if streamed and contains_control(text):
+        raise ValueError('The AI-DM returned unfinished control metadata. Retry the beat.')
     if marked:
         adventure = adventure_for(state)
         if adventure.focused and adventure.valid(location):
             set_location(conn, state, location, None, 'ai-dm', arrival, arrival_marked)
-    text = narration_choices.public_body(text, choices, state['players'])
     stamp = utc()
     message_id = conn.execute(
         'INSERT INTO messages (save_id,session_id,kind,name,body,created_at,choices_json) VALUES (?,?,?,?,?,?,?)',
@@ -957,8 +1366,22 @@ def publish_advance(conn, save_id, text, override=None, accepted_combat_outcome=
                      (save_id, session['id'], override['playerId'], 'ready_override',
                       json.dumps({'beat': override['beat'], 'messageId': message_id,
                                   'ready': override['ready'], 'waitingOn': override['waitingOn']}), stamp))
+    if start:
+        # Saved only with the narration it produced, attributed to whoever started.
+        conn.execute('INSERT INTO session_events (save_id,session_id,player_id,kind,body,created_at) VALUES (?,?,?,?,?,?)',
+                     (save_id, session['id'], start['playerId'], 'adventure_start', start['notes'], stamp))
     conn.execute('UPDATE saves SET beat=beat+1, opening_stage=?, updated_at=? WHERE id=?',
                  (next_opening_stage, utc(), save_id))
+    if opening_stage in opening_flow.GUIDANCE and next_opening_stage == 'exploration':
+        # Entering the site ends the prologue; this narration opens Chapter 2.
+        earlier = [m['id'] for m in state['messages']]
+        if earlier:
+            chapters.close(conn, state['save'], max(earlier), None, None, 'opening', stamp)
+    elif suggested_chapter and opening_stage not in opening_flow.GUIDANCE:
+        listed = chapters.visible(conn, state['save'])
+        conn.execute('UPDATE saves SET chapter_suggestion=? WHERE id=?', (json.dumps(
+            {'title': suggested_chapter, 'number': chapters.current(listed)['number'] + 1,
+             'messageId': message_id}), save_id))
     conn.execute('UPDATE players SET ready=0 WHERE save_id=?', (save_id,))
     if combat_started:
         combat.start(conn, save_id, session['id'], None, stamp)
@@ -974,6 +1397,54 @@ def publish_ask(conn, save_id, text, player_id):
     return snapshot(conn, save_id, player_id)
 
 
+def answer_public_question(save_id, request_id, token, context, session_id):
+    """A question never owns the narration lock or publishes through advance."""
+    results = queue.Queue(maxsize=1)
+    audit_id = str(uuid.uuid4())
+    def generate():
+        try:
+            provider = ai.current_provider(DATA)
+            results.put((provider.generate(context), None))
+        except Exception as error:
+            results.put((None, error))
+    try:
+        runtime = ai.runtime_status()
+        with LOCK, db() as conn:
+            conn.execute('''INSERT INTO ai_requests
+                (id,save_id,session_id,purpose,provider,configured_model,status,started_at)
+                VALUES (?,?,?,?,?,?,?,?)''',
+                (audit_id, save_id, session_id, 'ooc', runtime['provider'], runtime['model'], 'sending', utc()))
+        threading.Thread(target=generate, daemon=True).start()
+        generated, error = results.get(timeout=public_questions.TIMEOUT)
+        if error:
+            raise error
+        text = str(generated or '').strip()
+        if not text:
+            raise ValueError('Empty answer')
+        with LOCK, db() as conn:
+            if not public_questions.finish(conn, request_id, token, text):
+                return
+            conn.execute('UPDATE saves SET updated_at=? WHERE id=?', (utc(), save_id))
+            if isinstance(generated, ai.GeneratedText):
+                values = metering.record(generated.model or 'unknown', generated.usage, generated.service_tier)
+                conn.execute('''INSERT INTO ai_usage
+                    (save_id,session_id,purpose,model,input_tokens,cached_tokens,cache_write_tokens,
+                     output_tokens,total_tokens,estimated_cost_usd,service_tier,created_at,request_id)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+                    (save_id, session_id, 'ooc', *values, utc(), audit_id))
+                conn.execute('''UPDATE ai_requests SET configured_model=COALESCE(?,configured_model),
+                    requested_model=?,reported_model=?,routing=? WHERE id=?''',
+                    (generated.configured_model, generated.requested_model, generated.reported_model,
+                     json.dumps(generated.routing) if generated.routing is not None else None, audit_id))
+            conn.execute("UPDATE ai_requests SET status='complete',finished_at=? WHERE id=?", (utc(), audit_id))
+    except Exception:
+        with LOCK, db() as conn:
+            public_questions.finish(conn, request_id, token)
+            conn.execute('UPDATE saves SET updated_at=? WHERE id=?', (utc(), save_id))
+            conn.execute("UPDATE ai_requests SET status='failed',finished_at=?,error=? WHERE id=?",
+                         (utc(), 'Public question failed; retry is available', audit_id))
+
+
 class Handler(BaseHTTPRequestHandler):
     def respond(self, value, code=200):
         body = json.dumps(value).encode()
@@ -986,14 +1457,125 @@ class Handler(BaseHTTPRequestHandler):
 
     def body(self):
         length = int(self.headers.get('Content-Length', '0'))
+        if self.headers.get_content_type() == 'application/zip':
+            path = urlparse(self.path).path
+            if path != '/api/cartridges' and not re.fullmatch(r'/api/saves/[^/]+/locate-cartridge', path):
+                raise ValueError('ZIP uploads are only supported for cartridges')
+            if length <= 0 or length > MAX_CARTRIDGE_BYTES:
+                raise ValueError('Choose a ZIP cartridge up to 90 MB')
+            raw = self.rfile.read(length)
+            if len(raw) != length:
+                raise ValueError('ZIP upload was interrupted; select the file again')
+            return {'kind': 'zip', '_zip_bytes': raw}
         if length > MAX_REQUEST * 2 or length < 0:
             raise ValueError('Request too large')
         return json.loads(self.rfile.read(length))
 
+    def stream_narration(self, save_id):
+        if not narration_stream_enabled():
+            return self.respond({'error': 'Live narration is disabled.'}, 404)
+        with LOCK, db() as conn:
+            exists = conn.execute('SELECT 1 FROM saves WHERE id=?', (save_id,)).fetchone()
+        if not exists:
+            return self.respond({'error': 'This playthrough is no longer available.'}, 404)
+
+        with NARRATION_PREVIEWS.subscribe() as subscribed:
+            if not subscribed:
+                return self.respond({'error': 'Too many live narration viewers.'}, 503)
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/event-stream; charset=utf-8')
+            self.send_header('Cache-Control', 'no-store')
+            self.send_header('X-Content-Type-Options', 'nosniff')
+            self.send_header('Connection', 'close')
+            self.end_headers()
+            # An observer never owns the generation. A slow or lost connection can leave independently.
+            self.connection.settimeout(5)
+            previous = object()
+            try:
+                while True:
+                    data = NARRATION_PREVIEWS.wait(save_id, previous, 10)
+                    if data is previous:
+                        frame = b': heartbeat\n\n'
+                    else:
+                        previous = data
+                        frame = f'data: {json.dumps(data)}\n\n'.encode('utf-8')
+                    self.wfile.write(frame)
+                    self.wfile.flush()
+            except OSError:
+                pass
+
+    def stream_read_aloud(self, save_id, message_id, player_id, voice=None):
+        port = read_aloud.port()
+        if port is None:
+            return self.respond({'error': 'Read Aloud is disabled.'}, 404)
+        if voice is not None and voice not in read_aloud.VOICES:
+            return self.respond({'error': 'Choose an available Read Aloud voice.'}, 400)
+        with LOCK, db() as conn:
+            player = conn.execute('SELECT 1 FROM players WHERE save_id=? AND id=?',
+                                  (save_id, player_id)).fetchone()
+            if not player:
+                return self.respond({'error': 'Join this table to use Read Aloud.'}, 403)
+            message = conn.execute("SELECT body,choices_json FROM messages WHERE save_id=? AND id=? AND kind='ai'",
+                                   (save_id, message_id)).fetchone()
+        if not message:
+            return self.respond({'error': 'Choose a saved AI-DM message.'}, 404)
+        choices = json.loads(message['choices_json'] or 'null')
+        text = read_aloud.spoken_text(narration_choices.prose_for_read_aloud(message['body'], choices))
+        if len(text) > read_aloud.MAX_TEXT or not any(c.isalnum() for c in text):
+            return self.respond({'error': 'This narration cannot be read aloud.'}, 422)
+        return self.stream_read_aloud_text(port, text, voice)
+
+    def preview_read_aloud(self, voice):
+        port = read_aloud.port()
+        if port is None:
+            return self.respond({'error': 'Read Aloud is disabled.'}, 404)
+        if voice is not None and voice not in read_aloud.VOICES:
+            return self.respond({'error': 'Choose an available Read Aloud voice.'}, 400)
+        return self.stream_read_aloud_text(port, read_aloud.PREVIEW_TEXT, voice)
+
+    def stream_read_aloud_text(self, port, text, voice):
+        try:
+            upstream, audio = read_aloud.connect(port, text, voice)
+        except (OSError, http.client.HTTPException):
+            return self.respond({'error': 'Read Aloud is unavailable. Try again in a moment.'}, 503)
+        try:
+            with audio:
+                if (audio.status != 200 or audio.getheader('Content-Type') != 'audio/mpeg'
+                        or not (audio.chunked or audio.length and 0 < audio.length <= read_aloud.MAX_AUDIO)):
+                    return self.respond({'error': 'Read Aloud is unavailable. Try again in a moment.'}, 503)
+                try:
+                    read_aloud.send_audio(self, read_aloud.audio_chunks(audio),
+                                          length=None if audio.chunked else audio.length)
+                except (OSError, http.client.HTTPException, ValueError):
+                    # Close an interrupted media response without sending a success terminator.
+                    pass
+        finally:
+            upstream.close()
+
     def do_GET(self):
-        path = urlparse(self.path).path
+        url = urlparse(self.path)
+        path = url.path
         try:
             parts = path.strip('/').split('/')
+            if path == '/api/read-aloud/preview':
+                return self.preview_read_aloud(parse_qs(url.query).get('voice', [None])[0])
+            if len(parts) == 4 and parts[:2] == ['api', 'saves'] and parts[3] == 'narration':
+                return self.stream_narration(parts[2])
+            if len(parts) == 5 and parts[:2] == ['api', 'saves'] and parts[3] == 'read-aloud':
+                query = parse_qs(url.query)
+                return self.stream_read_aloud(parts[2], parts[4], query.get('playerId', [None])[0],
+                                              query.get('voice', [None])[0])
+            if len(parts) == 4 and parts[:2] == ['api', 'saves'] and parts[3] == 'chat.md':
+                with LOCK, db() as conn:
+                    filename, content = chat_export.export_chat(conn, parts[2])
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/markdown; charset=utf-8')
+                self.send_header('Content-Disposition', "attachment; filename=\"TableForge-chat.md\"; filename*=UTF-8''" + quote(filename, safe=''))
+                self.send_header('Content-Length', str(len(content)))
+                self.send_header('Cache-Control', 'no-store')
+                self.send_header('X-Content-Type-Options', 'nosniff')
+                self.end_headers()
+                return self.wfile.write(content)
             if len(parts) in (4, 5) and parts[:2] == ['api', 'saves'] and parts[3] == 'image-references':
                 return self.get_image_references(parts)
             if len(parts) in (4, 5) and parts[:2] == ['api', 'saves'] and parts[3] == 'images':
@@ -1017,7 +1599,11 @@ class Handler(BaseHTTPRequestHandler):
             if len(parts) == 5 and parts[:2] == ['api', 'saves'] and parts[3] == 'attachments':
                 return self.get_attachment(parts[2], parts[4])
             if path == '/api/runtime':
-                return self.respond(ai.runtime_status())
+                info = ai.runtime_status()
+                voices = read_aloud.available_voices()
+                if voices:
+                    info['readAloudVoices'] = voices
+                return self.respond(info)
             if path == '/api/version':
                 return self.respond(build_info.status())
             if path == '/api/backups':
@@ -1127,10 +1713,25 @@ class Handler(BaseHTTPRequestHandler):
                 return self.resolve_image(parts[2], parts[4], parts[5], payload)
             if len(parts) == 4 and parts[:2] == ['api', 'saves'] and parts[3] == 'advance':
                 return self.handle_advance(parts[2], payload)
+            if len(parts) == 4 and parts[:2] == ['api', 'saves'] and parts[3] == 'start':
+                return self.handle_start(parts[2], payload)
             if len(parts) == 4 and parts[:2] == ['api', 'saves'] and parts[3] in ('combat-outcome', 'combat-retry'):
                 return self.handle_combat_resume(parts[2], payload, parts[3] == 'combat-retry')
+            if len(parts) == 4 and parts[:2] == ['api', 'saves'] and parts[3] == 'combat-report':
+                with LOCK, db() as conn:
+                    state = snapshot(conn, parts[2])
+                    require_player(state, payload.get('playerId'))
+                    if not active_session(conn, parts[2]):
+                        raise ValueError('Start a session before reporting')
+                    combat.edit(conn, parts[2], payload)
+                    conn.execute('UPDATE saves SET updated_at=? WHERE id=?', (utc(), parts[2]))
+                    return self.respond(snapshot(conn, parts[2]))
+            if len(parts) == 4 and parts[:2] == ['api', 'saves'] and parts[3] == 'combat-correction':
+                return self.handle_combat_correction(parts[2], payload)
             if len(parts) == 4 and parts[:2] == ['api', 'saves'] and parts[3] == 'ask':
                 return self.handle_ask(parts[2], payload)
+            if len(parts) == 4 and parts[:2] == ['api', 'saves'] and parts[3] == 'public-question':
+                return self.handle_public_question(parts[2], payload)
             if len(parts) == 4 and parts[:2] == ['api', 'saves'] and parts[3] == 'summary-draft':
                 return self.handle_summary_draft(parts[2], payload)
             if path == '/api/backups':
@@ -1163,6 +1764,28 @@ class Handler(BaseHTTPRequestHandler):
                                         mime=excluded.mime,image=excluded.image,updated_at=excluded.updated_at''',
                                      (player_id, save_id, mime, image, utc()))
                     conn.execute('UPDATE saves SET updated_at=? WHERE id=?', (utc(), save_id))
+                    return self.respond(snapshot(conn, save_id))
+                if len(parts) == 6 and parts[:2] == ['api', 'saves'] and parts[3] == 'players' and parts[5] == 'character':
+                    save_id, player_id = parts[2], parts[4]
+                    player = require_player(snapshot(conn, save_id), player_id)
+                    # Players rename only their own character, like portraits.
+                    if payload.get('playerId') != player_id:
+                        raise ValueError('You can rename only your own character')
+                    name = ' '.join(str(payload.get('character') or '').split())
+                    if not name or len(name) > MAX_CHARACTER_NAME:
+                        raise ValueError(f'Enter a character name of 1 to {MAX_CHARACTER_NAME} characters')
+                    if name != player['character']:
+                        session = active_session(conn, save_id)
+                        if not session:
+                            raise ValueError('Start a session before renaming a character')
+                        stamp = utc()
+                        conn.execute('UPDATE players SET character=? WHERE id=?', (name, player_id))
+                        # Sent messages keep the name they were spoken under; this
+                        # shared line records the reveal for the table and the AI-DM.
+                        conn.execute('INSERT INTO session_events (save_id,session_id,player_id,kind,body,created_at) VALUES (?,?,?,?,?,?)',
+                                     (save_id, session['id'], player_id, 'character_rename',
+                                      f"{player['character']} is now known as {name}.", stamp))
+                        conn.execute('UPDATE saves SET updated_at=? WHERE id=?', (stamp, save_id))
                     return self.respond(snapshot(conn, save_id))
                 if path == '/api/cartridges':
                     files, raw = unpack_payload(payload)
@@ -1248,7 +1871,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.respond(activity(save_id))
                 state = snapshot(conn, save_id)
                 request_id = None
-                chat_image = decode_chat_image(payload) if action == 'messages' else None
+                chat_images = decode_chat_images(payload) if action == 'messages' else []
                 if action == 'messages' and payload.get('requestId') is not None:
                     try:
                         request_id = str(uuid.UUID(str(payload['requestId'])))
@@ -1257,17 +1880,34 @@ class Handler(BaseHTTPRequestHandler):
                     sent = conn.execute('SELECT id,player_id,body FROM messages WHERE save_id=? AND request_id=?',
                                         (save_id, request_id)).fetchone()
                     if sent:
-                        stored = conn.execute('SELECT image FROM chat_images WHERE message_id=?', (sent['id'],)).fetchone()
-                        incoming = chat_image[1] if chat_image else None
-                        stored_bytes = stored['image'] if stored else None
+                        stored = [data for _, data in stored_chat_images(conn, sent['id'])]
+                        incoming = [data for _, data in chat_images]
                         # A retry of a send that already landed: report the table as it is now.
                         if (sent['player_id'] != payload.get('playerId')
                                 or sent['body'] != str(payload.get('text', '')).strip()
-                                or stored_bytes != incoming):
+                                or stored != incoming):
                             raise ValueError('This message request was already used for a different message')
                         return self.respond(snapshot(conn, save_id))
                 if action == 'notes':
                     save_note(conn, state, payload)
+                    return self.respond(snapshot(conn, save_id))
+                if action == 'chapters':
+                    change_chapters(conn, state, payload)
+                    result = snapshot(conn, save_id)
+                    schedule_summary(save_id, check=False)  # A finished chapter gets its recap right away.
+                    return self.respond(result)
+                if action == 'facts':
+                    player = require_player(state, payload.get('playerId'))
+                    if payload.get('pilot') is not True:
+                        raise ValueError('Enable Pilot Mode to change facts')
+                    facts.pilot_change(conn, save_id, player['id'], payload, utc())
+                    conn.execute('UPDATE saves SET updated_at=? WHERE id=?', (utc(), save_id))
+                    return self.respond(snapshot(conn, save_id))
+                if action == 'table-map':
+                    # A visual aid: allowed during generation and combat.
+                    player = require_player(state, payload.get('playerId'))
+                    session = active_session(conn, save_id)
+                    table_map.update(conn, save_id, player['id'], session['id'] if session else None, payload, utc())
                     return self.respond(snapshot(conn, save_id))
                 if save_id in GENERATING:
                     raise ValueError('The AI-DM is already responding')
@@ -1344,7 +1984,7 @@ class Handler(BaseHTTPRequestHandler):
                     body = str(payload.get('text', '')).strip()
                     if len(body) > 20000:
                         raise ValueError('Message must contain 1 to 20,000 characters')
-                    if not body and not chat_image:
+                    if not body and not chat_images:
                         raise ValueError('Message must contain 1 to 20,000 characters')
                     # Drafts carry the beat they were started in so they never slip into a later one.
                     if payload.get('beat') is not None and int(payload['beat']) != state['save']['beat']:
@@ -1352,18 +1992,17 @@ class Handler(BaseHTTPRequestHandler):
                     inserted = conn.execute(
                         'INSERT INTO messages (save_id,session_id,player_id,kind,name,body,created_at,request_id) VALUES (?,?,?,?,?,?,?,?)',
                         (save_id, session['id'], player['id'], 'player', player['character'], body, utc(), request_id))
-                    if chat_image:
-                        mime, data = chat_image
-                        conn.execute(
-                            'INSERT INTO chat_images (id,save_id,message_id,player_id,mime,image,created_at) VALUES (?,?,?,?,?,?,?)',
-                            (str(uuid.uuid4()), save_id, inserted.lastrowid, player['id'], mime, data, utc()))
-                    conn.execute('UPDATE players SET ready=1 WHERE id=?', (player['id'],))
+                    insert_chat_images(conn, save_id, inserted.lastrowid, player['id'], chat_images)
+                    # Sending only opts into readiness when this client has auto-ready on.
+                    # Otherwise preserve readiness, including an earlier explicit Ready.
+                    if payload.get('autoReady') is True:
+                        conn.execute('UPDATE players SET ready=1 WHERE id=?', (player['id'],))
                     TYPING.get(save_id, {}).pop(player['id'], None)
                 elif action == 'ready':
                     player = require_player(state, payload.get('playerId'))
                     handoff = state.get('combat')
-                    if state['save']['mode'] == 'combat' and payload.get('handoffId') != handoff['id']:
-                        raise ValueError('Combat has changed; refresh before marking it finished')
+                    if combat.pending(handoff):
+                        raise ValueError('Combat reporting replaces Ready during combat')
                     conn.execute('UPDATE players SET ready=? WHERE id=?', (int(bool(payload.get('ready'))), player['id']))
                     combat.sync_ready(conn, save_id)
                 elif action == 'mode':
@@ -1374,10 +2013,16 @@ class Handler(BaseHTTPRequestHandler):
                     if player_id is not None:
                         require_player(state, player_id)
                     combat.start(conn, save_id, session['id'], player_id, utc())
+                    # Combat start is a clean break: condense while the table fights in person.
+                    schedule_summary(save_id, check=False)
                 else:
                     return self.send_error(404)
                 conn.execute('UPDATE saves SET updated_at=? WHERE id=?', (utc(), save_id))
                 return self.respond(snapshot(conn, save_id))
+        except NoteConflict as error:
+            self.respond({'error': str(error), 'code': 'note_conflict'}, 409)
+        except facts.FactConflict as error:
+            self.respond({'error': str(error), 'code': 'fact_conflict'}, 409)
         except StaleBeat as error:
             self.respond({'error': str(error), 'code': 'stale_beat', 'beat': error.beat}, 409)
         except (ValueError, KeyError, TypeError, json.JSONDecodeError, zipfile.BadZipFile, UnicodeDecodeError) as error:
@@ -1602,7 +2247,7 @@ class Handler(BaseHTTPRequestHandler):
             result = {'images': scene_images.list_images(conn, save_id)}
         return self.respond(result)
 
-    def run_generation(self, save_id, begin, publish, payload):
+    def run_generation(self, save_id, begin, publish, payload, *, allow_preview=False):
         with LOCK, db() as conn:
             context = begin(conn, save_id, payload)
             if context is None:
@@ -1611,8 +2256,26 @@ class Handler(BaseHTTPRequestHandler):
             request_entry = {'id': str(uuid.uuid4()), 'sessionId': session['id'],
                              'purpose': context.get('purpose', 'advance'), 'startedAt': utc(),
                              'status': 'sending', 'error': None}
+        attempt = request_entry['id']
+        streaming = False
+
+        def record_usage(conn, generated):
+            session = active_session(conn, save_id)
+            if not session:
+                raise ValueError('Start the next session before playing')
+            values = metering.record(generated.model or 'unknown', generated.usage, generated.service_tier)
+            conn.execute('''INSERT INTO ai_usage
+                (save_id,session_id,purpose,model,input_tokens,cached_tokens,cache_write_tokens,
+                 output_tokens,total_tokens,estimated_cost_usd,service_tier,created_at,request_id)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+                (save_id, session['id'], context['purpose'], *values, utc(), attempt))
+            conn.execute('''UPDATE ai_requests SET configured_model=COALESCE(?,configured_model),
+                requested_model=COALESCE(?,requested_model),reported_model=?,routing=COALESCE(?,routing)
+                WHERE id=?''', (generated.configured_model, generated.requested_model, generated.reported_model,
+                                json.dumps(generated.routing) if generated.routing is not None else None, attempt))
+
         try:
-            provider = ai.current_provider()
+            provider = ai.current_provider(DATA)
             runtime = ai.runtime_status()
             provider_name = ('openai' if isinstance(provider, ai.OpenAIProvider) else runtime['provider'])
             configured_model = getattr(provider, 'model', runtime['model'])
@@ -1640,58 +2303,106 @@ class Handler(BaseHTTPRequestHandler):
                         request_entry['payload'] = body
                         AI_REQUEST_LOGS.setdefault(save_id, []).append(request_entry)
 
-            if isinstance(provider, ai.OpenAIProvider):
-                generated = provider.generate(context, on_request=capture_request, on_metadata=capture_metadata)
-            elif isinstance(provider, ai.MockProvider):
-                capture_metadata({'configuredModel': configured_model, 'requestedModel': configured_model,
-                                  'routing': ai.routing_state(False)})
-                generated = provider.generate(context, on_request=capture_request)
+            streaming = (allow_preview and narration_stream_enabled()
+                         and isinstance(provider, (ai.OpenAIProvider, ai.MockProvider)))
+            combat_deadline = (time.monotonic() + COMBAT_GENERATION_TIMEOUT
+                               if context.get('combatResume') else None)
+            if streaming:
+                NARRATION_PREVIEWS.start(save_id, attempt, session['id'], context['beat'])
+            draft = ''
+            visible = ''
+            last_update = 0
+
+            def capture_text(delta):
+                nonlocal draft, visible, last_update
+                now = time.monotonic()
+                if combat_deadline is not None and now >= combat_deadline:
+                    return
+                draft += delta
+                if now - last_update < 0.1:
+                    return
+                safe = preview_text(draft)
+                if safe and safe != visible:
+                    NARRATION_PREVIEWS.update(save_id, attempt, safe)
+                    visible, last_update = safe, now
+
+            def generate():
+                callbacks = {'on_text': capture_text} if streaming else {}
+                if isinstance(provider, ai.OpenAIProvider):
+                    if streaming and combat_deadline is not None:
+                        callbacks['narration_deadline'] = combat_deadline
+                    return provider.generate(context, on_request=capture_request, on_metadata=capture_metadata,
+                                             **callbacks)
+                elif isinstance(provider, ai.MockProvider):
+                    capture_metadata({'configuredModel': configured_model, 'requestedModel': configured_model,
+                                      'routing': ai.routing_state(False)})
+                    return provider.generate(context, on_request=capture_request, **callbacks)
+                else:
+                    return provider.generate(context)
+            if combat_deadline is not None:
+                results = queue.Queue(maxsize=1)
+                def worker():
+                    try:
+                        results.put((generate(), None))
+                    except Exception as error:
+                        results.put((None, error))
+                threading.Thread(target=worker, daemon=True).start()
+                try:
+                    generated, generation_error = results.get(timeout=max(0, combat_deadline - time.monotonic()))
+                    if time.monotonic() >= combat_deadline:
+                        raise queue.Empty
+                except queue.Empty:
+                    raise ValueError('Aftermath narration stalled; the outcome is saved. Retry aftermath.')
+                if generation_error:
+                    raise generation_error
             else:
-                generated = provider.generate(context)
+                generated = generate()
             text = str(generated or '').strip()
             if not text:
                 raise ValueError('The AI-DM returned an empty response')
         except Exception as error:
-            with LOCK, db() as conn:
-                request_entry['status'] = 'failed'
-                request_entry['error'] = str(error)
-                # Preserve the intentional transient error capture, but no arbitrary
-                # exception bodies (which may contain private context) in durable logs.
-                conn.execute("UPDATE ai_requests SET status='failed',finished_at=?,error=? WHERE id=?",
-                             (utc(), 'AI provider request failed', request_entry['id']))
-                fail_combat_resume(conn, save_id, context)
-                GENERATING.pop(save_id, None)
+            with LOCK:
+                try:
+                    with db() as conn:
+                        request_entry['status'] = 'failed'
+                        request_entry['error'] = str(error)
+                        # Preserve provider usage for a completed but truncated stream.
+                        if isinstance(error, ai.RejectedNarration) and error.generation.usage is not None:
+                            record_usage(conn, error.generation)
+                        conn.execute("UPDATE ai_requests SET status='failed',finished_at=?,error=? WHERE id=?",
+                                     (utc(), 'AI provider request failed', attempt))
+                        fail_combat_resume(conn, save_id, context)
+                finally:
+                    GENERATING.pop(save_id, None)
+                    if streaming:
+                        NARRATION_PREVIEWS.finish(save_id, attempt)
             if isinstance(error, ValueError):
                 raise
             raise ValueError(f'AI-DM request failed: {error}') from error
         with LOCK:
+            message_id = None
             try:
                 with db() as conn:
                     if isinstance(generated, ai.GeneratedText):
-                        session = active_session(conn, save_id)
-                        if not session:
-                            raise ValueError('Start the next session before playing')
-                        values = metering.record(generated.model or 'unknown', generated.usage,
-                                                 generated.service_tier)
-                        conn.execute('''INSERT INTO ai_usage
-                            (save_id,session_id,purpose,model,input_tokens,cached_tokens,cache_write_tokens,
-                             output_tokens,total_tokens,estimated_cost_usd,service_tier,created_at,request_id)
-                            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)''',
-                            (save_id, session['id'], context['purpose'], *values, utc(), request_entry['id']))
-                        conn.execute('''UPDATE ai_requests SET configured_model=COALESCE(?,configured_model),
-                            requested_model=COALESCE(?,requested_model),reported_model=?,routing=COALESCE(?,routing)
-                            WHERE id=?''', (generated.configured_model, generated.requested_model,
-                                           generated.reported_model,
-                                           json.dumps(generated.routing) if generated.routing is not None else None,
-                                           request_entry['id']))
+                        record_usage(conn, generated)
                     conn.execute("UPDATE ai_requests SET status='complete',finished_at=? WHERE id=?",
                                  (utc(), request_entry['id']))
                 # Provider usage is billable even if saving the narration later fails.
                 # Commit the audit before publishing so it remains useful in that case.
                 with db() as conn:
-                    result = publish(conn, save_id, text)
-                    request_entry['status'] = 'complete'
-                    request_entry['finishedAt'] = utc()
+                    if streaming:
+                        saved_beat = conn.execute('SELECT beat FROM saves WHERE id=?', (save_id,)).fetchone()
+                        session = active_session(conn, save_id)
+                        if (not saved_beat or saved_beat['beat'] != context['beat'] or not session or
+                                session['id'] != request_entry['sessionId']):
+                            raise ValueError('This narration is no longer for the current beat.')
+                        result = publish(conn, save_id, text, streamed=True)
+                    else:
+                        result = publish(conn, save_id, text)
+                if streaming:
+                    message_id = result['messages'][-1]['id']
+                request_entry['status'] = 'complete'
+                request_entry['finishedAt'] = utc()
             except Exception:
                 with db() as conn:
                     conn.execute("UPDATE ai_requests SET status='failed',finished_at=?,error=? WHERE id=?",
@@ -1700,14 +2411,19 @@ class Handler(BaseHTTPRequestHandler):
                 raise
             finally:
                 GENERATING.pop(save_id, None)
+                if streaming:
+                    NARRATION_PREVIEWS.finish(save_id, attempt, message_id)
             result['activity'] = activity(save_id)
+        if context.get('purpose') == 'advance':
+            # Every published narration is a beat boundary: a clean point to condense.
+            schedule_summary(save_id)
         return self.respond(result)
 
     def handle_delete_save(self, save_id, payload):
         with LOCK:
             if payload.get('confirmed') is not True or payload.get('confirmation') != 'DELETE':
                 raise ValueError('Confirm deletion and type DELETE exactly')
-            if save_id in GENERATING:
+            if save_id in GENERATING or save_id in AUTO_SUMMARY:
                 raise ValueError('Wait for the AI-DM to finish before deleting this playthrough')
             with db() as conn:
                 save = conn.execute('SELECT name FROM saves WHERE id=?', (save_id,)).fetchone()
@@ -1717,6 +2433,8 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError('The playthrough name changed. Close this dialog and select it again.')
                 if conn.execute("SELECT 1 FROM scene_images WHERE save_id=? AND status='generating'", (save_id,)).fetchone():
                     raise ValueError('Wait for the scene illustration to finish before deleting this playthrough')
+                if conn.execute("SELECT 1 FROM public_questions WHERE save_id=? AND status='pending'", (save_id,)).fetchone():
+                    raise ValueError('Wait for public AI-DM answers before deleting this playthrough')
             try:
                 backup = backups.create(DATA, label='before-delete')
                 with db() as conn:
@@ -1725,7 +2443,8 @@ class Handler(BaseHTTPRequestHandler):
                     # All save-owned tables use save_id. Unknown future tables fail closed.
                     known = {'players', 'player_portraits', 'messages', 'chat_images', 'pilot_messages',
                              'sessions', 'session_events', 'checkpoints', 'summaries', 'ai_usage',
-                             'ai_requests', 'party_notes', 'revealed_assets', 'scene_images', 'combat_handoffs'}
+                             'ai_requests', 'party_notes', 'revealed_assets', 'scene_images', 'combat_handoffs',
+                             'map_tokens', 'public_questions', 'facts', 'fact_changes', 'chapters'}
                     for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").fetchall():
                         table = row['name']
                         quoted = '"' + table.replace('"', '""') + '"'
@@ -1745,7 +2464,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def handle_restore(self, name):
         with LOCK:
-            if GENERATING:
+            if GENERATING or AUTO_SUMMARY:
                 raise ValueError('Wait for the AI-DM to finish before restoring a backup')
             with db() as conn:
                 if conn.execute("SELECT 1 FROM scene_images WHERE status='generating'").fetchone():
@@ -1753,6 +2472,7 @@ class Handler(BaseHTTPRequestHandler):
             result = backups.restore(DATA, name)
             TYPING.clear()
             AI_REQUEST_LOGS.clear()
+            NARRATION_PREVIEWS.clear()
             # Bring an older backup's schema up to date, then prove the live database matches it.
             initialize()
             live = backups.inspect(DATA, DATA / backups.DATABASE)
@@ -1762,6 +2482,7 @@ class Handler(BaseHTTPRequestHandler):
         return self.respond({**result, 'live': live})
 
     def handle_advance(self, save_id, payload):
+        ensure_memory(save_id, payload)
         override = {}
 
         def begin(conn, save_id, payload):
@@ -1769,77 +2490,89 @@ class Handler(BaseHTTPRequestHandler):
             override.update(context.pop('override', {}))
             return context
 
-        def publish(conn, save_id, text):
-            return publish_advance(conn, save_id, text, override or None)
+        def publish(conn, save_id, text, *, streamed=False):
+            return publish_advance(conn, save_id, text, override or None, streamed=streamed)
 
-        return self.run_generation(save_id, begin, publish, payload)
+        return self.run_generation(save_id, begin, publish, payload, allow_preview=True)
+
+    def handle_start(self, save_id, payload):
+        start = {}
+
+        def begin(conn, save_id, payload):
+            context, details = begin_start(conn, save_id, payload)
+            start.update(details)
+            return context
+
+        def publish(conn, save_id, text, *, streamed=False):
+            return publish_advance(conn, save_id, text, start=start, streamed=streamed)
+
+        return self.run_generation(save_id, begin, publish, payload, allow_preview=True)
 
     def handle_combat_resume(self, save_id, payload, retry=False):
-        handoff_id = {}
+        # 1. Save the outcome (or claim a failed one for retry) before any AI work.
+        with LOCK, db() as conn:
+            handoff_id = claim_combat_resume(conn, save_id, payload, retry)
+            if handoff_id is None:
+                # A duplicate submission, or a retry delivered after success or while running.
+                return self.respond(snapshot(conn, save_id))
+        accepted = {}
+
+        def still_claimed(conn, state):
+            handoff = state.get('combat')
+            if not handoff or handoff['id'] != handoff_id or handoff['phase'] != 'resuming':
+                raise ValueError('This combat handoff is no longer current')
+            if save_id in GENERATING:
+                raise ValueError('The AI-DM is already responding')
 
         def begin(conn, save_id, payload):
             state = snapshot(conn, save_id)
-            player = require_player(state, payload.get('playerId'))
-            handoff = state.get('combat')
-            if not handoff or payload.get('handoffId') != handoff['id']:
-                raise ValueError('This combat handoff is no longer current')
-            session = active_session(conn, save_id)
-            if not session or not state['cartridge']['available']:
-                raise ValueError('Start a session and locate the cartridge before resuming')
-            if retry:
-                if handoff['phase'] != 'failed':
-                    # Retries delivered after success or while running are harmless.
-                    return None
-            else:
-                try:
-                    request_id = str(uuid.UUID(str(payload.get('requestId'))))
-                except ValueError as error:
-                    raise ValueError('A valid combat request ID is required') from error
-                skipped = payload.get('skip') is True
-                outcome = '' if skipped else str(payload.get('text') or '').strip()
-                override = payload.get('override') is True
-                if override and payload.get('pilot') is not True:
-                    raise ValueError('Enable Pilot Mode to override combat readiness')
-                if not skipped and (not outcome or len(outcome) > 20000):
-                    raise ValueError('Combat outcome must contain 1 to 20,000 characters, or choose Skip')
-                if handoff['request_id']:
-                    if (handoff['request_id'] == request_id and
-                        (handoff['player_id'] != player['id'] or handoff['outcome'] != outcome or
-                         bool(handoff['skipped']) != skipped or bool(handoff['override']) != override)):
-                        raise ValueError('This request was already used for a different combat outcome')
-                    return None
-                if not override and not (state['players'] and all(p['ready'] for p in state['players'])):
-                    raise ValueError('Waiting for everyone to finish combat')
-                conn.execute("""UPDATE combat_handoffs SET outcome=?,skipped=?,player_id=?,
-                    request_id=?,override=? WHERE id=?""",
-                    (outcome, int(skipped), player['id'], request_id, int(override), handoff['id']))
-                conn.execute('INSERT INTO session_events (save_id,session_id,player_id,kind,body,created_at) VALUES (?,?,?,?,?,?)',
-                    (save_id, session['id'], player['id'], 'combat_skipped' if skipped else 'combat_outcome', outcome, utc()))
-                if override:
-                    conn.execute('INSERT INTO session_events (save_id,session_id,player_id,kind,body,created_at) VALUES (?,?,?,?,?,?)',
-                        (save_id, session['id'], player['id'], 'combat_override', handoff['id'], utc()))
-                conn.execute("UPDATE saves SET mode='normal',updated_at=? WHERE id=?", (utc(), save_id))
-                conn.execute('UPDATE players SET ready=0 WHERE save_id=?', (save_id,))
-            if save_id in GENERATING:
-                raise ValueError('The AI-DM is already responding')
-            conn.execute("UPDATE combat_handoffs SET phase='resuming' WHERE id=?", (handoff['id'],))
-            conn.execute('UPDATE saves SET updated_at=? WHERE id=?', (utc(), save_id))
-            context = ai.build_context(snapshot(conn, save_id), DATA)
-            handoff_id['id'] = handoff['id']
-            accepted = context.get('combatResume') or {}
-            handoff_id['accepted_outcome'] = bool(accepted.get('outcome') and not accepted.get('skipped'))
+            still_claimed(conn, state)
+            context = ai.build_context(state, DATA)
+            resume = context.get('combatResume') or {}
+            accepted['outcome'] = bool(resume.get('outcome') and not resume.get('skipped'))
             GENERATING[save_id] = 'advance'
             return context
 
-        def publish(conn, save_id, text):
-            # Commit completion and narration together; a new handoff may start in this response.
-            conn.execute("UPDATE combat_handoffs SET phase='complete' WHERE id=?", (handoff_id['id'],))
-            result = publish_advance(conn, save_id, text,
-                                     accepted_combat_outcome=handoff_id['accepted_outcome'])
+        def publish(conn, save_id, text, *, streamed=False):
+            # Commit completion and narration together.
+            conn.execute("UPDATE combat_handoffs SET phase='complete' WHERE id=?", (handoff_id,))
+            conn.execute("UPDATE saves SET mode='normal' WHERE id=?", (save_id,))
+            result = publish_advance(conn, save_id, text, accepted_combat_outcome=accepted['outcome'],
+                                     streamed=streamed, ending_combat=True)
             message_id = result['messages'][-1]['id']
-            conn.execute('UPDATE combat_handoffs SET message_id=? WHERE id=?', (message_id, handoff_id['id']))
+            conn.execute('UPDATE combat_handoffs SET message_id=? WHERE id=?', (message_id, handoff_id))
             return snapshot(conn, save_id)
 
+        try:
+            # 2. The same memory catch-up as Advance, so older chat is not dropped.
+            ensure_memory(save_id, payload, guard=still_claimed,
+                          retry_hint='Use Retry aftermath to try again.')
+            # 3. Narrate the aftermath.
+            return self.run_generation(save_id, begin, publish, payload, allow_preview=True)
+        except Exception:
+            # The saved outcome stays; any player can Retry aftermath with it.
+            with LOCK, db() as conn:
+                fail_combat_resume(conn, save_id, {'combatResume': {'id': handoff_id}})
+            raise
+
+    def handle_combat_correction(self, save_id, payload):
+        def begin(conn, save_id, payload):
+            state = snapshot(conn, save_id)
+            handoff = state.get('combat')
+            if not handoff or handoff['id'] != payload.get('handoffId') or handoff['phase'] != 'complete':
+                raise ValueError('Choose the completed combat outcome to correct')
+            text = str(payload.get('text') or '').strip()
+            if not text or len(text) > 19000:
+                raise ValueError('Enter a correction of 1 to 19,000 characters')
+            labeled = 'Combat outcome correction (keep the original report; do not replay the aftermath): ' + text
+            context = begin_ask(conn, save_id, {**payload, 'text': labeled})
+            session = active_session(conn, save_id)
+            conn.execute('INSERT INTO session_events (save_id,session_id,player_id,kind,body,created_at) VALUES (?,?,?,?,?,?)',
+                         (save_id, session['id'], payload['playerId'], 'combat_correction', labeled, utc()))
+            # Rebuild after recording so this correction is also in operational context.
+            return ai.build_context(snapshot(conn, save_id, payload['playerId']), DATA, purpose='ask')
+        def publish(conn, save_id, text):
+            return publish_ask(conn, save_id, text, payload['playerId'])
         return self.run_generation(save_id, begin, publish, payload)
 
     def handle_ask(self, save_id, payload):
@@ -1847,6 +2580,46 @@ class Handler(BaseHTTPRequestHandler):
             return publish_ask(conn, save_id, text, payload['playerId'])
 
         return self.run_generation(save_id, begin_ask, publish, payload)
+
+    def handle_public_question(self, save_id, payload):
+        with LOCK, db() as conn:
+            state = snapshot(conn, save_id)
+            player = require_player(state, payload.get('playerId'))
+            request_id = str(uuid.UUID(str(payload.get('requestId'))))
+            existing = conn.execute('SELECT * FROM public_questions WHERE id=?', (request_id,)).fetchone()
+            body = re.sub(r'^OOC:\s*', '', str(payload.get('text') or '').strip(), flags=re.I).strip()
+            images = decode_chat_images(payload)
+            if existing:
+                message = conn.execute('SELECT body FROM messages WHERE id=?', (existing['message_id'],)).fetchone()
+                if existing['save_id'] != save_id or existing['player_id'] != player['id']:
+                    raise ValueError('This question belongs to another player')
+                # Transcript retries need only the ID. Draft retries must match the accepted content.
+                if 'text' in payload:
+                    if body != message['body'] or images != stored_chat_images(conn, existing['message_id']):
+                        raise ValueError('This request ID was already used for another question')
+            else:
+                session = active_session(conn, save_id)
+                if not session:
+                    raise ValueError('Start a session before asking a question')
+                if not body or len(body) > 20000:
+                    raise ValueError('Question must contain 1 to 20,000 characters')
+                source = next((m['id'] for m in reversed(state['messages']) if m['kind'] == 'ai'), None)
+                question_context = public_questions.context(
+                    state, body, chat_image_payloads(payload), character=player['character'])
+                inserted = conn.execute('INSERT INTO messages (save_id,session_id,player_id,kind,name,body,created_at,request_id) VALUES (?,?,?,?,?,?,?,?)',
+                    (save_id, session['id'], player['id'], 'ooc', player['character'], body, utc(), request_id))
+                insert_chat_images(conn, save_id, inserted.lastrowid, player['id'], images)
+                conn.execute('''INSERT INTO public_questions
+                    (id,save_id,player_id,message_id,session_id,beat,source_message_id,context,status)
+                    VALUES (?,?,?,?,?,?,?,?,?)''',
+                    (request_id, save_id, player['id'], inserted.lastrowid, session['id'], state['save']['beat'], source,
+                     json.dumps(question_context), 'failed'))
+            work = public_questions.claim(conn, request_id)
+            conn.execute('UPDATE saves SET updated_at=? WHERE id=?', (utc(), save_id))
+            result = snapshot(conn, save_id)
+        if work:
+            threading.Thread(target=answer_public_question, args=(save_id, request_id, *work), daemon=True).start()
+        return self.respond(result)
 
     def handle_summary_draft(self, save_id, payload):
         # Drafts are returned for Pilot review; nothing is saved until they choose to keep it.

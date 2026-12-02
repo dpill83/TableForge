@@ -155,11 +155,12 @@ class OpeningFlowTest(unittest.TestCase):
     cartridge_zip = test_flow.FlowTest.cartridge_zip
     override = test_flow.FlowTest.override
 
-    def new_save(self):
+    def new_save(self, cast=None):
         cartridge = self.cartridge_zip({
             'manifest.json': json.dumps({'format': 'tableforge-adventure', 'formatVersion': 1,
                                          'title': 'The Second Cause', 'resources': {}}),
             'module.md': MODULE, 'run-data.json': json.dumps(RUN_DATA),
+            **({'cast.json': json.dumps(cast)} if cast else {}),
             'continuity.json': json.dumps({'completedAdventures': ['The Second Cause'],
                                            'openThreads': ['FUTURE THREAD']}),
         })
@@ -189,6 +190,27 @@ class OpeningFlowTest(unittest.TestCase):
         self.assertNotIn('continuity.json (authored reference', system)
         self.assertIn('continuity.json', context['report']['opening']['withheldCompanionFiles'])
 
+    def test_opening_and_regular_narration_get_canonical_cast_pronouns(self):
+        cast = {'schemaVersion': 3, 'cast': [
+            {'name': 'Alicia', 'gender': 'nonbinary', 'pronouns': 'xe/xem', 'visualPresentation': 'masculine'},
+            {'name': 'Hidden Lantern', 'gender': 'genderless', 'pronouns': 'it/its',
+             'visualPresentation': 'nonhuman', 'role': 'SECRET LANTERN ROLE'},
+        ]}
+        state = self.new_save(cast)
+        save_id, player = state['save']['id'], state['players'][0]['id']
+        context_path = f'/api/saves/{save_id}/context'
+        establishing = self.api(context_path)['messages'][0]['content']
+        self.assertNotIn('Canonical cast identity', establishing)
+        self.advance(save_id, 'Where do we find your characters?\n[Opening: hook]')
+        hook = self.api(context_path)['messages'][0]['content']
+        self.assertIn('Canonical cast identity (private reference)', hook)
+        self.assertIn('"pronouns": "xe/xem"', hook)
+        self.assertNotIn('Hidden Lantern', hook)
+        self.assertNotIn('cast.json (authored reference', hook)
+        self.api(f'/api/saves/{save_id}/location', {'playerId': player, 'pilot': True, 'location': 1})
+        regular = self.api(context_path)['messages'][0]['content']
+        self.assertIn('"pronouns": "it/its"', regular.split('Canonical cast identity (private reference)')[1])
+
     def test_hook_can_continue_with_npc_reaction_before_any_job_offer(self):
         state = self.new_save()
         save_id, player = state['save']['id'], state['players'][0]['id']
@@ -215,6 +237,31 @@ class OpeningFlowTest(unittest.TestCase):
         self.assertEqual(unchanged['save']['beat'], 1)
         self.assertEqual(unchanged['save']['opening_stage'], 'establishing')
         self.assertEqual(unchanged['messages'], [])
+
+    def test_start_without_notes_can_retry_with_a_formatted_establishing_question(self):
+        state = self.new_save()
+        save_id = state['save']['id']
+        start_url = f'/api/saves/{save_id}/start'
+        payload = {'playerId': state['players'][0]['id'], 'beat': 1}
+        prose = 'A quiet lane stretches before you.\n\n**Where are your characters this morning?**'
+        with patch.object(ai, 'current_provider', return_value=test_flow.FakeProvider(
+                prose + '\nThe party then arrives at the mine.\n[Opening: hook]')):
+            error = self.api_error(start_url, payload)
+        self.assertIn('continued the opening', error['error'])
+        self.assertFalse(self.api(f'/api/saves/{save_id}')['started'])
+
+        provider = test_flow.FakeProvider(prose + '\n[Opening: hook]')
+        with patch.object(ai, 'current_provider', return_value=provider):
+            result = self.api(start_url, payload)
+        self.assertTrue(result['started'])
+        self.assertEqual(result['save']['opening_stage'], 'hook')
+        self.assertEqual([message['body'] for message in result['messages']], [prose])
+        self.assertEqual([event['body'] for event in result['events']
+                          if event['kind'] == 'adventure_start'], [''])
+        messages = ai.chat_messages(provider.context)
+        self.assertIn('End the public prose with that question', messages[0]['content'])
+        self.assertIn('Set the scene briefly, then ask one plain-text question', messages[-1]['content'])
+        self.assertIn('End the public narration with that question', messages[-1]['content'])
 
     def test_stage_progress_survives_restart_and_ready_cannot_accept_a_job(self):
         state = self.new_save()
@@ -251,6 +298,12 @@ class OpeningFlowTest(unittest.TestCase):
         result = self.advance(save_id, 'You step into the intake cut.\n[Opening: exploration]\n[Location: Area 1]')
         self.assertEqual(result['save']['opening_stage'], 'exploration')
         self.assertEqual(result['save']['location'], 1)
+        # Entering the site ends the prologue; the entry narration opens Chapter 2.
+        prologue, chapter = result['chapters']
+        self.assertEqual((prologue['number'], prologue['title'], prologue['closed_source']), (1, 'Prologue', 'opening'))
+        self.assertEqual((chapter['number'], chapter['ended_through']), (2, None))
+        self.assertEqual(prologue['ended_through'], result['messages'][-2]['id'])
+        self.assertLess(prologue['ended_through'], result['messages'][-1]['id'])
         self.assertNotIn('authoritative opening state', self.api(
             f'/api/saves/{save_id}/context')['messages'][0]['content'])
 
@@ -288,10 +341,9 @@ class OpeningFlowTest(unittest.TestCase):
                                 '[Opening: arrival]\n' + combat.MARKER)
         self.assertEqual(fighting['save']['opening_stage'], 'arrival')
         self.assertEqual(fighting['save']['mode'], 'combat')
-        for participant in fighting['players']:
-            fighting = self.api(f'/api/saves/{save_id}/ready', {
-                'playerId': participant['id'], 'ready': True,
-                'handoffId': fighting['combat']['id']})
+        fighting = self.api(f'/api/saves/{save_id}/combat-report', {
+            'playerId': player, 'handoffId': fighting['combat']['id'], 'action': 'claim',
+            'revision': 0, 'editorToken': 'opening-editor'})
         return save_id, fighting
 
     def test_combat_outcome_is_player_input_for_arrival_to_exploration(self):
@@ -304,7 +356,8 @@ class OpeningFlowTest(unittest.TestCase):
             try:
                 result = self.api(f'/api/saves/{save_id}/combat-outcome', {
                     'handoffId': fighting['combat']['id'], 'requestId': str(uuid.uuid4()),
-                    'playerId': fighting['players'][0]['id'], 'text': report})
+                    'playerId': fighting['players'][0]['id'], 'text': report,
+                    'revision': fighting['combat']['revision'], 'editorToken': 'opening-editor'})
             except urllib.error.HTTPError as error:
                 self.fail(error.read().decode())
         self.assertEqual(result['save']['opening_stage'], 'exploration')
@@ -314,25 +367,16 @@ class OpeningFlowTest(unittest.TestCase):
         self.assertNotIn('There are no new player contributions this beat',
                          ai.chat_messages(provider.context)[0]['content'])
 
-    def test_skipped_combat_report_cannot_authorize_site_entry(self):
+    def test_skipped_combat_report_is_rejected(self):
         save_id, fighting = self.arrival_combat()
         payload = {'handoffId': fighting['combat']['id'], 'requestId': str(uuid.uuid4()),
-                   'playerId': fighting['players'][0]['id'], 'skip': True}
-        with patch.object(ai, 'current_provider', return_value=test_flow.FakeProvider(
-                'You step into the mine.\n[Opening: exploration]\n[Location: Area 1]')):
-            error = self.api_error(f'/api/saves/{save_id}/combat-outcome', payload)
-        self.assertIn('No player entered the site', error['error'])
+                   'playerId': fighting['players'][0]['id'], 'skip': True,
+                   'revision': fighting['combat']['revision'], 'editorToken': 'opening-editor'}
+        error = self.api_error(f'/api/saves/{save_id}/combat-outcome', payload)
+        self.assertIn('skipping is unavailable', error['error'])
         unchanged = self.api(f'/api/saves/{save_id}')
         self.assertEqual(unchanged['save']['opening_stage'], 'arrival')
-        self.assertIsNone(unchanged['save']['location'])
-        self.assertEqual(unchanged['combat']['phase'], 'failed')
-        provider = test_flow.FakeProvider('The mine entrance is quiet. What do you do?\n[Opening: arrival]')
-        with patch.object(ai, 'current_provider', return_value=provider):
-            retried = self.api(f'/api/saves/{save_id}/combat-retry', payload)
-        self.assertEqual(retried['save']['opening_stage'], 'arrival')
-        self.assertEqual(retried['combat']['phase'], 'complete')
-        self.assertIn('There are no new player contributions this beat',
-                      ai.chat_messages(provider.context)[0]['content'])
+        self.assertEqual(unchanged['combat']['phase'], 'reporting')
 
 
 if __name__ == '__main__':

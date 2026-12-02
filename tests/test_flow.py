@@ -13,13 +13,14 @@ import urllib.error
 import urllib.request
 import zipfile
 import zlib
-from contextlib import closing
+from contextlib import closing, nullcontext
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
 import ai
 import metering
+import routing_settings
 import server
 import runtime_prompts
 
@@ -298,6 +299,26 @@ class FlowTest(unittest.TestCase):
         self.assertEqual(advanced['save']['beat'], 2)
         self.assertEqual([m['kind'] for m in advanced['messages']], ['player', 'player', 'ai'])
 
+    def test_sending_without_auto_ready_preserves_readiness(self):
+        save_id = self.ready_save()
+        first = self.api(f'/api/saves/{save_id}')['players'][0]['id']
+        self.api(f'/api/saves/{save_id}/ready', {'playerId': first, 'ready': False})
+        for flag in (None, False, 'true'):
+            payload = {'playerId': first, 'text': 'Another thought.'}
+            if flag is not None:
+                payload['autoReady'] = flag
+            sent = self.api(f'/api/saves/{save_id}/messages', payload)
+            self.assertFalse(sent['players'][0]['ready'])
+        payload = {'playerId': first, 'text': 'Done.', 'autoReady': True, 'requestId': str(uuid.uuid4())}
+        sent = self.api(f'/api/saves/{save_id}/messages', payload)
+        self.assertTrue(sent['players'][0]['ready'])
+        self.api(f'/api/saves/{save_id}/ready', {'playerId': first, 'ready': False})
+        retried = self.api(f'/api/saves/{save_id}/messages', payload)
+        self.assertFalse(retried['players'][0]['ready'])
+        self.api(f'/api/saves/{save_id}/ready', {'playerId': first, 'ready': True})
+        sent = self.api(f'/api/saves/{save_id}/messages', {'playerId': first, 'text': 'One detail.', 'autoReady': False})
+        self.assertTrue(sent['players'][0]['ready'])
+
     def test_sending_marks_player_ready_atomically(self):
         cartridge = self.cartridge_zip({'manifest.json': json.dumps({'format':'tableforge-adventure',
             'formatVersion':1,'title':'Test','resources':{}}),
@@ -309,12 +330,12 @@ class FlowTest(unittest.TestCase):
         rejected = self.api_error(f'/api/saves/{save_id}/messages', {'playerId': first, 'text': '  '})
         self.assertIn('Message must contain', rejected['error'])
         self.assertFalse(self.api(f'/api/saves/{save_id}')['players'][0]['ready'])
-        sent = self.api(f'/api/saves/{save_id}/messages', {'playerId': first, 'text': 'I open the door.'})
+        sent = self.api(f'/api/saves/{save_id}/messages', {'playerId': first, 'text': 'I open the door.', 'autoReady': True})
         self.assertEqual([bool(p['ready']) for p in sent['players']], [True, False])
         self.api(f'/api/saves/{save_id}/ready', {'playerId': first, 'ready': False})
-        resent = self.api(f'/api/saves/{save_id}/messages', {'playerId': first, 'text': 'Carefully.'})
+        resent = self.api(f'/api/saves/{save_id}/messages', {'playerId': first, 'text': 'Carefully.', 'autoReady': True})
         self.assertTrue(resent['players'][0]['ready'])
-        last = self.api(f'/api/saves/{save_id}/messages', {'playerId': second, 'text': 'I follow.'})
+        last = self.api(f'/api/saves/{save_id}/messages', {'playerId': second, 'text': 'I follow.', 'autoReady': True})
         self.assertTrue(all(p['ready'] for p in last['players']))
         self.assertEqual(last['save']['beat'], 1)
 
@@ -361,7 +382,7 @@ class FlowTest(unittest.TestCase):
             before = self.api(f'/api/saves/{save_id}/advance', {'beat': 1})
             first, second = [p['id'] for p in before['players']]
             self.api(f'/api/saves/{save_id}/messages',
-                     {'playerId': first, 'text': 'I keep watch.', 'beat': 2, 'requestId': str(uuid.uuid4())})
+                     {'playerId': first, 'text': 'I keep watch.', 'autoReady': True, 'beat': 2, 'requestId': str(uuid.uuid4())})
             self.api(f'/api/saves/{save_id}/ready', {'playerId': second, 'ready': True})
             self.api(f'/api/saves/{save_id}/advance', {'beat': 2})
         messages = ai.chat_messages(fake.context)
@@ -430,6 +451,9 @@ class FlowTest(unittest.TestCase):
             self.api(f'/api/saves/{save_id}/advance', {'beat': 1})
         self.assertEqual(preview['messages'], ai.chat_messages(fake.context))
 
+    # Exercises the manual summary path and omission reporting at the old 40k budget.
+    @patch.object(server, 'AUTO_SUMMARIES', False)
+    @patch.object(ai, 'TRANSCRIPT_CEILING', 40_000)
     def test_current_beat_is_never_trimmed_and_omissions_are_reported(self):
         save_id = self.ready_save()
         first, second = [p['id'] for p in self.api(f'/api/saves/{save_id}')['players']]
@@ -447,6 +471,9 @@ class FlowTest(unittest.TestCase):
             self.api(f'/api/saves/{save_id}/advance', self.override(save_id))
         self.assertEqual([m['body'] for m in fake.context['messages']], ['a' * 20000, 'b' * 20000, 'I keep watch.'])
 
+    # Exercises the manual summary path and omission reporting at the old 40k budget.
+    @patch.object(server, 'AUTO_SUMMARIES', False)
+    @patch.object(ai, 'TRANSCRIPT_CEILING', 40_000)
     def test_summary_is_drafted_reviewed_saved_and_used(self):
         save_id = self.ready_save()
         first, second = [p['id'] for p in self.api(f'/api/saves/{save_id}')['players']]
@@ -482,6 +509,349 @@ class FlowTest(unittest.TestCase):
                          len([m for m in saved['messages'] if m['id'] <= draft['throughMessageId']]))
         self.assertEqual(after['report']['transcript']['omitted'], 0)
         self.assertEqual(after['messages'][-1]['content'], 'George: Open beat.')
+
+    def summary_rows(self):
+        with closing(sqlite3.connect(self.path / 'tableforge.sqlite3')) as conn:
+            return conn.execute('SELECT player_id,through_message_id,body FROM summaries ORDER BY id').fetchall()
+
+    def play_without_memory(self, save_id, player, beats):
+        # An older save that outgrew the budget before automatic summaries existed.
+        with patch.object(server, 'AUTO_SUMMARIES', False):
+            self.play_long_history(save_id, player, beats=beats)
+
+    def wait_for_summary(self, count=1):
+        for _ in range(100):
+            if len(self.summary_rows()) >= count and not server.AUTO_SUMMARY:
+                return self.summary_rows()
+            threading.Event().wait(0.05)
+        self.fail('No automatic summary was saved')
+
+    def test_background_summary_condenses_after_narration_at_soft_limit(self):
+        save_id = self.ready_save()
+        first = self.api(f'/api/saves/{save_id}')['players'][0]['id']
+        self.play_long_history(save_id, first, beats=3)
+        rows = self.wait_for_summary()
+        self.assertIsNone(rows[0][0])
+        self.assertIn('Mock summary', rows[0][2])
+        state = self.api(f'/api/saves/{save_id}')
+        self.assertIsNone(state['summary']['player_id'])
+        report = self.api(f'/api/saves/{save_id}/context')['report']['transcript']
+        self.assertEqual(report['omitted'], 0)
+        self.assertGreater(report['summarized'], 0)
+        self.assertEqual(report['level'], 'ok')
+        with closing(sqlite3.connect(self.path / 'tableforge.sqlite3')) as conn:
+            self.assertIn('summary', [row[0] for row in conn.execute('SELECT purpose FROM ai_requests')])
+
+    def test_background_summary_waits_for_soft_limit(self):
+        save_id = self.ready_save()
+        first = self.api(f'/api/saves/{save_id}')['players'][0]['id']
+        self.play_long_history(save_id, first, beats=2)
+        self.assertIsNone(server.schedule_summary(save_id))
+        self.assertEqual(self.summary_rows(), [])
+        self.assertEqual(self.api(f'/api/saves/{save_id}/context')['report']['transcript']['level'], 'ok')
+
+    def test_advance_at_cap_summarizes_first_then_narrates_once(self):
+        save_id = self.ready_save()
+        first = self.api(f'/api/saves/{save_id}')['players'][0]['id']
+        # Reproduce a table that outgrew the cap with no summary, as at Bloodspear Hold.
+        with patch.object(server, 'schedule_summary'):
+            self.play_without_memory(save_id, first, beats=4)
+            before = self.api(f'/api/saves/{save_id}')
+            self.api(f'/api/saves/{save_id}/messages', {'playerId': first, 'text': 'We press on.'})
+            self.assertEqual(self.api(f'/api/saves/{save_id}/context')['report']['transcript']['level'], 'cap')
+            fake = FakeProvider()
+            real = ai.current_provider
+            # The summary uses the mock provider; the narration is captured.
+            with patch.object(ai, 'current_provider',
+                              side_effect=lambda *a: fake if server.GENERATING.get(save_id) == 'advance' else real()):
+                after = self.api(f'/api/saves/{save_id}/advance', self.override(save_id))
+        self.assertEqual(len([m for m in after['messages'] if m['kind'] == 'ai']),
+                         len([m for m in before['messages'] if m['kind'] == 'ai']) + 1)
+        self.assertIsNone(after['summary']['player_id'])
+        self.assertIn('Mock summary', fake.context['summary']['body'])
+        self.assertEqual(fake.context['messages'][-1]['body'], 'We press on.')
+        self.assertNotIn(save_id, server.GENERATING)
+
+    def test_failed_summary_never_drops_chat_below_ceiling(self):
+        save_id = self.ready_save()
+        first = self.api(f'/api/saves/{save_id}')['players'][0]['id']
+        with patch.object(server, 'schedule_summary'), \
+                patch.object(server, 'generate_summary', side_effect=ValueError('provider down')):
+            self.play_without_memory(save_id, first, beats=4)
+            self.api(f'/api/saves/{save_id}/messages', {'playerId': first, 'text': 'We press on.'})
+            fake = FakeProvider()
+            with patch.object(ai, 'current_provider', return_value=fake):
+                self.api(f'/api/saves/{save_id}/advance', self.override(save_id))
+        self.assertEqual(self.summary_rows(), [])
+        self.assertEqual(self.api(f'/api/saves/{save_id}/context')['report']['transcript']['omitted'], 0)
+        self.assertEqual(fake.context['messages'][-1]['body'], 'We press on.')
+        self.assertIn('0' * 15000, [m['body'] for m in fake.context['messages']])
+        self.assertNotIn(save_id, server.GENERATING)
+
+    def test_failed_summary_past_ceiling_waits_and_keeps_state(self):
+        save_id = self.ready_save()
+        first = self.api(f'/api/saves/{save_id}')['players'][0]['id']
+        with patch.object(server, 'schedule_summary'), \
+                patch.object(server, 'generate_summary', side_effect=ValueError('provider down')), \
+                patch.object(ai, 'TRANSCRIPT_CEILING', 60_000):
+            self.play_without_memory(save_id, first, beats=4)
+            before = self.api(f'/api/saves/{save_id}')
+            error = self.api_error(f'/api/saves/{save_id}/advance', self.override(save_id))
+        self.assertIn('Nothing was lost', error['error'])
+        after = self.api(f'/api/saves/{save_id}')
+        self.assertEqual(after['save']['beat'], before['save']['beat'])
+        self.assertEqual(len(after['messages']), len(before['messages']))
+        self.assertEqual([p['ready'] for p in after['players']], [p['ready'] for p in before['players']])
+        self.assertNotIn(save_id, server.GENERATING)
+
+    def test_large_backlog_takes_several_summaries_before_narration(self):
+        save_id = self.ready_save()
+        first = self.api(f'/api/saves/{save_id}')['players'][0]['id']
+        self.play_without_memory(save_id, first, beats=6)
+        # Each summary request is bounded, so this backlog needs more than one.
+        with patch.object(ai, 'SUMMARY_INPUT_CAP', 16_000), patch.object(server, 'schedule_summary'):
+            fake = FakeProvider()
+            real = ai.current_provider
+            with patch.object(ai, 'current_provider',
+                              side_effect=lambda *a: fake if server.GENERATING.get(save_id) == 'advance' else real()):
+                self.api(f'/api/saves/{save_id}/advance', self.override(save_id))
+        self.assertGreaterEqual(len(self.summary_rows()), 2)
+        self.assertEqual(self.api(f'/api/saves/{save_id}/context')['report']['transcript']['omitted'], 0)
+        self.assertIsNotNone(fake.context)
+
+    def test_partial_catch_up_never_narrates_with_chat_left_out(self):
+        save_id = self.ready_save()
+        first = self.api(f'/api/saves/{save_id}')['players'][0]['id']
+        self.play_without_memory(save_id, first, beats=6)
+        before = self.api(f'/api/saves/{save_id}')
+        with patch.object(ai, 'SUMMARY_INPUT_CAP', 16_000), patch.object(server, 'AUTO_SUMMARY_ROUNDS', 1), \
+                patch.object(ai, 'TRANSCRIPT_CEILING', 70_000), patch.object(server, 'schedule_summary'):
+            error = self.api_error(f'/api/saves/{save_id}/advance', self.override(save_id))
+        # The one summary that ran succeeded, but chat would still have been dropped.
+        self.assertEqual(len(self.summary_rows()), 1)
+        self.assertIn('Nothing was lost', error['error'])
+        self.assertEqual(self.api(f'/api/saves/{save_id}')['save']['beat'], before['save']['beat'])
+        self.assertNotIn(save_id, server.GENERATING)
+
+    def test_advance_that_would_be_rejected_does_not_summarize(self):
+        save_id = self.ready_save()
+        first = self.api(f'/api/saves/{save_id}')['players'][0]['id']
+        with patch.object(server, 'schedule_summary'):
+            self.play_without_memory(save_id, first, beats=4)
+            beat = self.api(f'/api/saves/{save_id}')['save']['beat']
+            error = self.api_error(f'/api/saves/{save_id}/advance', {'beat': beat})
+        self.assertIn('Ready', error['error'])
+        self.assertEqual(self.summary_rows(), [])
+
+    def test_automatic_summary_never_overwrites_a_newer_pilot_summary(self):
+        save_id = self.ready_save()
+        first = self.api(f'/api/saves/{save_id}')['players'][0]['id']
+        with patch.object(server, 'schedule_summary'):
+            self.play_long_history(save_id, first, beats=3)
+        state = self.api(f'/api/saves/{save_id}')
+        history, _ = ai.split_beat(state['messages'])
+
+        def pilot_wins(*args):
+            self.api(f'/api/saves/{save_id}/summaries', {'playerId': first, 'text': 'Pilot correction.',
+                                                         'basedOn': None, 'throughMessageId': history[0]['id']})
+            return 'Stale automatic summary.'
+        with patch.object(server, 'generate_summary', side_effect=pilot_wins):
+            self.assertFalse(server.summarize_now(save_id, ai.TRANSCRIPT_SOFT))
+        self.assertEqual([row[2] for row in self.summary_rows()], ['Pilot correction.'])
+        self.assertNotIn(save_id, server.AUTO_SUMMARY)
+
+    def test_automatic_summary_records_facts_for_players_and_the_ai_dm(self):
+        save_id = self.ready_save()
+        first = self.api(f'/api/saves/{save_id}')['players'][0]['id']
+        self.play_long_history(save_id, first, beats=3)
+        self.wait_for_summary()
+        state = self.api(f'/api/saves/{save_id}')
+        self.assertEqual(len(state['facts']), 1)
+        fact = state['facts'][0]
+        self.assertEqual((fact['category'], fact['status'], fact['locked']), ('hook', 'open', 0))
+        self.assertNotIn('tableforge-facts', state['summary']['body'])
+        preview = self.api(f'/api/saves/{save_id}/context')
+        self.assertIn('Established facts from play', preview['messages'][0]['content'])
+        self.assertIn(fact['body'], preview['messages'][0]['content'])
+        self.assertEqual(preview['report']['facts'], {'open': 1})
+
+    def test_facts_route_is_pilot_only_locked_and_revision_checked(self):
+        save_id = self.ready_save()
+        first, second = [p['id'] for p in self.api(f'/api/saves/{save_id}')['players']]
+        add = {'playerId': first, 'action': 'add', 'category': 'promise',
+               'body': 'Viktor owes George safe passage.', 'mutationId': 'add-1'}
+        self.assertIn('Pilot Mode', self.api_error(f'/api/saves/{save_id}/facts', add)['error'])
+        state = self.api(f'/api/saves/{save_id}/facts', {**add, 'pilot': True})
+        fact = state['facts'][0]
+        self.assertEqual((fact['locked'], fact['created_by']), (1, first))
+        edited = self.api(f'/api/saves/{save_id}/facts', {'playerId': second, 'pilot': True, 'action': 'edit',
+                                                          'id': fact['id'], 'revision': fact['revision'],
+                                                          'body': 'Viktor promised George safe passage.', 'mutationId': 'edit-1'})
+        self.assertEqual(edited['facts'][0]['updated_by'], second)
+        request = urllib.request.Request(self.base + f'/api/saves/{save_id}/facts', data=json.dumps({
+            'playerId': first, 'pilot': True, 'action': 'resolve', 'id': fact['id'],
+            'revision': fact['revision'], 'mutationId': 'resolve-1'}).encode(), headers={'Content-Type': 'application/json'})
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            urllib.request.urlopen(request)
+        self.assertEqual(caught.exception.code, 409)
+        self.assertEqual(json.loads(caught.exception.read())['code'], 'fact_conflict')
+
+    def test_facts_from_a_summary_that_lost_its_race_are_discarded(self):
+        save_id = self.ready_save()
+        first = self.api(f'/api/saves/{save_id}')['players'][0]['id']
+        with patch.object(server, 'schedule_summary'):
+            self.play_long_history(save_id, first, beats=3)
+        history, _ = ai.split_beat(self.api(f'/api/saves/{save_id}')['messages'])
+
+        def pilot_wins(*args):
+            self.api(f'/api/saves/{save_id}/summaries', {'playerId': first, 'text': 'Pilot correction.',
+                                                         'basedOn': None, 'throughMessageId': history[0]['id']})
+            return 'Stale.\n```tableforge-facts\n{"add":[{"category":"hook","text":"Stale fact."}]}\n```'
+        with patch.object(server, 'generate_summary', side_effect=pilot_wins):
+            self.assertFalse(server.summarize_now(save_id, ai.TRANSCRIPT_SOFT))
+        self.assertEqual(self.api(f'/api/saves/{save_id}')['facts'], [])
+
+    def chapter_api(self, save_id, player, **payload):
+        return self.api(f'/api/saves/{save_id}/chapters', {'playerId': player, 'pilot': True, **payload})
+
+    def wait_for_recap(self, save_id, index=0):
+        for _ in range(100):
+            listed = self.api(f'/api/saves/{save_id}')['chapters']
+            if listed[index]['recap'] and not server.AUTO_SUMMARY:
+                return listed
+            threading.Event().wait(0.05)
+        self.fail('No chapter recap was saved')
+
+    def test_pilot_ends_a_chapter_and_its_recap_replaces_its_chat(self):
+        save_id = self.ready_save()
+        first = self.api(f'/api/saves/{save_id}')['players'][0]['id']
+        with patch.object(server, 'schedule_summary'):
+            self.play_long_history(save_id, first, beats=2, size=2000)
+        self.api(f'/api/saves/{save_id}/messages', {'playerId': first, 'text': 'We head for the warrens.'})
+        state = self.api(f'/api/saves/{save_id}')
+        last_narration = [m['id'] for m in state['messages'] if m['kind'] == 'ai'][-1]
+        self.assertEqual([(c['number'], c['title']) for c in state['chapters']], [(1, 'Chapter 1')])
+        ended = self.chapter_api(save_id, first, action='end', number=1, title='The Warrens')
+        self.assertEqual([(c['number'], c['title'], c['ended_through']) for c in ended['chapters']],
+                         [(1, 'Chapter 1', last_narration), (2, 'The Warrens', None)])
+        listed = self.wait_for_recap(save_id)
+        self.assertIn('Mock recap of Chapter 1', listed[0]['recap'])
+        self.assertIsNone(listed[0]['recap_by'])
+        preview = self.api(f'/api/saves/{save_id}/context')
+        system = preview['messages'][0]['content']
+        self.assertIn('Story so far, by finished chapter', system)
+        self.assertIn('Current chapter: Chapter 2: The Warrens', system)
+        # Chapter 1's chat is covered by its recap; the open beat belongs to Chapter 2.
+        self.assertEqual([m['content'] for m in preview['messages'][1:]], ['George: We head for the warrens.'])
+        self.assertEqual(preview['report']['transcript']['summarized'],
+                         len([m for m in state['messages'] if m['id'] <= last_narration]))
+        self.assertEqual(preview['report']['chapters'], {'recapped': 1, 'pendingRecap': False})
+
+    def test_ending_a_chapter_is_pilot_only_and_guarded(self):
+        save_id = self.ready_save()
+        first = self.api(f'/api/saves/{save_id}')['players'][0]['id']
+        self.assertIn('no completed play', self.api_error(f'/api/saves/{save_id}/chapters', {
+            'playerId': first, 'pilot': True, 'action': 'end', 'number': 1})['error'])
+        with patch.object(server, 'schedule_summary'):
+            self.api(f'/api/saves/{save_id}/advance', self.override(save_id))
+            self.assertIn('Pilot Mode', self.api_error(f'/api/saves/{save_id}/chapters', {
+                'playerId': first, 'action': 'end', 'number': 1})['error'])
+            self.chapter_api(save_id, first, action='end', number=1)
+            # A second click for the same chapter must not end the next one too.
+            self.assertIn('already ended', self.api_error(f'/api/saves/{save_id}/chapters', {
+                'playerId': first, 'pilot': True, 'action': 'end', 'number': 1})['error'])
+            self.api(f'/api/saves/{save_id}/mode', {'mode': 'combat', 'playerId': first})
+            self.assertIn('Finish the fight', self.api_error(f'/api/saves/{save_id}/chapters', {
+                'playerId': first, 'pilot': True, 'action': 'end', 'number': 2})['error'])
+
+    def test_ai_dm_suggests_a_chapter_break_that_a_pilot_confirms_or_dismisses(self):
+        save_id = self.ready_save()
+        first = self.api(f'/api/saves/{save_id}')['players'][0]['id']
+        fake = FakeProvider('The chief falls and the camp goes quiet.\n[Chapter: The Long Road Home]')
+        with patch.object(server, 'schedule_summary'), patch.object(ai, 'current_provider', return_value=fake):
+            state = self.api(f'/api/saves/{save_id}/advance', self.override(save_id))
+        self.assertEqual(state['messages'][-1]['body'], 'The chief falls and the camp goes quiet.')
+        self.assertEqual(state['chapterSuggestion']['title'], 'The Long Road Home')
+        self.assertEqual(state['chapterSuggestion']['number'], 2)
+        self.assertIn('[Chapter: Short title', ai.chat_messages(fake.context)[0]['content'])
+        dismissed = self.chapter_api(save_id, first, action='dismiss')
+        self.assertIsNone(dismissed['chapterSuggestion'])
+        self.assertEqual(len(dismissed['chapters']), 1)
+        with patch.object(server, 'schedule_summary'), patch.object(ai, 'current_provider', return_value=fake):
+            self.api(f'/api/saves/{save_id}/advance', self.override(save_id))
+            accepted = self.chapter_api(save_id, first, action='end', number=1,
+                                        title='The Long Road Home', source='suggestion')
+        self.assertEqual(accepted['chapters'][-1]['title'], 'The Long Road Home')
+        self.assertEqual(accepted['chapters'][0]['closed_source'], 'suggestion')
+        self.assertIsNone(accepted['chapterSuggestion'])
+
+    def test_pilot_recap_edit_wins_over_a_late_automatic_recap(self):
+        save_id = self.ready_save()
+        first = self.api(f'/api/saves/{save_id}')['players'][0]['id']
+        with patch.object(server, 'schedule_summary'):
+            self.api(f'/api/saves/{save_id}/advance', self.override(save_id))
+            self.chapter_api(save_id, first, action='end', number=1)
+        closed = self.api(f'/api/saves/{save_id}')['chapters'][0]
+
+        def pilot_first(*args):
+            with closing(sqlite3.connect(self.path / 'tableforge.sqlite3')) as conn:
+                conn.execute("UPDATE chapters SET recap='Pilot recap.',recap_by=?,revision=revision+1 WHERE id=?",
+                             (first, closed['id']))
+                conn.commit()
+            return 'Late automatic recap.'
+        with patch.object(server, 'generate_summary', side_effect=pilot_first):
+            self.assertFalse(server.summarize_now(save_id, ai.TRANSCRIPT_SOFT))
+        listed = self.api(f'/api/saves/{save_id}')['chapters']
+        self.assertEqual(listed[0]['recap'], 'Pilot recap.')
+        edited = self.chapter_api(save_id, first, action='recap', chapterId=closed['id'],
+                                  revision=listed[0]['revision'], recap='Pilot recap, corrected.')
+        self.assertEqual(edited['chapters'][0]['recap'], 'Pilot recap, corrected.')
+        self.assertIn('changed since', self.api_error(f'/api/saves/{save_id}/chapters', {
+            'playerId': first, 'pilot': True, 'action': 'recap', 'chapterId': closed['id'],
+            'revision': listed[0]['revision'], 'recap': 'Stale.'})['error'])
+
+    @patch.object(server, 'AUTO_SUMMARIES', False)
+    def test_combat_reports_stay_verbatim_until_a_summary_covers_them(self):
+        save_id = self.ready_save()
+        first = self.api(f'/api/saves/{save_id}')['players'][0]['id']
+        self.play_long_history(save_id, first, beats=4, size=12000)
+        state = self.api(f'/api/saves/{save_id}')
+        narrations = [m for m in state['messages'] if m['kind'] == 'ai']
+        early, late = narrations[1], narrations[-1]
+        with closing(sqlite3.connect(self.path / 'tableforge.sqlite3')) as conn:
+            session = conn.execute('SELECT id FROM sessions WHERE save_id=?', (save_id,)).fetchone()[0]
+            # Seven fights: more than the old latest-five window.
+            for number in range(7):
+                stamp = early['created_at'] if number < 3 else late['created_at']
+                conn.execute("INSERT INTO session_events (save_id,session_id,player_id,kind,body,created_at) "
+                             "VALUES (?,?,?,'combat_outcome',?,?)", (save_id, session, first, f'FIGHT-{number} ended.', stamp))
+            conn.commit()
+        before = self.api(f'/api/saves/{save_id}/context')
+        self.assertEqual(before['report']['combatOutcomes'], {'total': 7, 'sent': 7, 'summarized': 0, 'omitted': 0})
+        self.assertIn('FIGHT-0 ended.', before['messages'][0]['content'])
+
+        fake = FakeProvider('Summary text.')
+        with patch.object(ai, 'current_provider', return_value=fake):
+            self.api(f'/api/saves/{save_id}/summary-draft', {'playerId': first})
+        # The summary request carries the fights in its stretch so it can fold them in.
+        self.assertIn('FIGHT-0 ended.', ai.chat_messages(fake.context)[1]['content'])
+        self.api(f'/api/saves/{save_id}/summaries', {'playerId': first, 'text': 'The first three fights went well.',
+                                                     'basedOn': None, 'throughMessageId': early['id']})
+        after = self.api(f'/api/saves/{save_id}/context')
+        self.assertEqual(after['report']['combatOutcomes'], {'total': 7, 'sent': 4, 'summarized': 3, 'omitted': 0})
+        system = after['messages'][0]['content']
+        self.assertNotIn('FIGHT-0 ended.', system)
+        self.assertIn('FIGHT-6 ended.', system)
+
+        with closing(sqlite3.connect(self.path / 'tableforge.sqlite3')) as conn:
+            conn.execute("INSERT INTO session_events (save_id,session_id,player_id,kind,body,created_at) "
+                         "VALUES (?,?,?,'combat_correction',?,?)",
+                         (save_id, session, first, 'Correction: FIGHT-0 left the boss alive.', late['created_at']))
+            conn.execute('UPDATE saves SET updated_at=? WHERE id=?', (late['created_at'], save_id))
+            conn.commit()
+        # A correction to an already-summarized fight still reaches the AI-DM.
+        corrected = self.api(f'/api/saves/{save_id}/context')['messages'][0]['content']
+        self.assertIn('Correction: FIGHT-0 left the boss alive.', corrected)
 
     FOCUSED_MODULE = """# Well Job
 Always-known premise.
@@ -536,7 +906,7 @@ Flyman block.
         from test_module_context import MODULE, ROOMS
         save_id, player = self.focused_save(MODULE, {'rooms': ROOMS})
         self.api(f'/api/saves/{save_id}/location', {'playerId': player, 'location': 5})
-        self.api(f'/api/saves/{save_id}/messages', {'playerId': player, 'text': 'I read the prompt-book.'})
+        self.api(f'/api/saves/{save_id}/messages', {'playerId': player, 'text': 'I read the prompt-book.', 'autoReady': True})
         preview = self.api(f'/api/saves/{save_id}/context')
         fake = FakeProvider('You study the book. [Location: Area 5]')
         with patch.object(ai, 'current_provider', return_value=fake):
@@ -568,7 +938,7 @@ Flyman block.
         from test_module_context import MODULE, ROOMS
         save_id, player = self.focused_save(MODULE, {'rooms': ROOMS})
         self.api(f'/api/saves/{save_id}/location', {'playerId': player, 'location': 5})
-        self.api(f'/api/saves/{save_id}/messages', {'playerId': player, 'text': 'Look around.'})
+        self.api(f'/api/saves/{save_id}/messages', {'playerId': player, 'text': 'Look around.', 'autoReady': True})
         fake = FakeProvider('The prompt-book lies open on the chair. [Location: Area 5]')
         with patch.object(ai, 'current_provider', return_value=fake):
             self.api(f'/api/saves/{save_id}/advance', {'beat': 1})
@@ -591,7 +961,7 @@ Flyman block.
         self.assertEqual([item['label'] for item in preview['report']['locations']],
                          ['Approach (not yet at the site)', 'Area 1: Gate', 'Area 2: Hall', 'Area 3: Stage'])
 
-        self.api(f'/api/saves/{save_id}/messages', {'playerId': player, 'text': 'We go in.'})
+        self.api(f'/api/saves/{save_id}/messages', {'playerId': player, 'text': 'We go in.', 'autoReady': True})
         with patch.object(ai, 'current_provider', return_value=FakeProvider('You pass the gate into the hall.\n\n[Location: Area 2]')):
             advanced = self.api(f'/api/saves/{save_id}/advance', {'beat': 1})
         self.assertEqual(advanced['messages'][-1]['body'], 'You pass the gate into the hall.')
@@ -604,7 +974,7 @@ Flyman block.
             self.assertIn(text, system)
         self.assertNotIn('Sybil hires you', system)
 
-        self.api(f'/api/saves/{save_id}/messages', {'playerId': player, 'text': 'Wait.'})
+        self.api(f'/api/saves/{save_id}/messages', {'playerId': player, 'text': 'Wait.', 'autoReady': True})
         with patch.object(ai, 'current_provider', return_value=FakeProvider('Nothing moves. [Location: Area 9]')):
             advanced = self.api(f'/api/saves/{save_id}/advance', {'beat': 2})
         self.assertEqual(advanced['messages'][-1]['body'], 'Nothing moves.')
@@ -628,7 +998,7 @@ Flyman block.
     def test_mock_ai_dm_keeps_location_and_hides_marker(self):
         save_id, player = self.focused_save()
         self.api(f'/api/saves/{save_id}/location', {'playerId': player, 'location': 1})
-        self.api(f'/api/saves/{save_id}/messages', {'playerId': player, 'text': 'Look around.'})
+        self.api(f'/api/saves/{save_id}/messages', {'playerId': player, 'text': 'Look around.', 'autoReady': True})
         advanced = self.api(f'/api/saves/{save_id}/advance', {'beat': 1})
         self.assertNotIn('[Location', advanced['messages'][-1]['body'])
         self.assertEqual(advanced['save']['location'], 1)
@@ -826,11 +1196,12 @@ Flyman block.
         self.assertEqual(combat['events'][-1]['kind'], 'combat_started')
         self.assertIn('Record a combat outcome', self.api_error(f'/api/saves/{save_id}/mode',
             {'mode': 'normal'})['error'])
-        for player in combat['players']:
-            self.api(f'/api/saves/{save_id}/ready', {'playerId': player['id'], 'ready': True,
-                                                  'handoffId': combat['combat']['id']})
+        combat = self.api(f'/api/saves/{save_id}/combat-report', {
+            'playerId': player_id, 'handoffId': combat['combat']['id'], 'action': 'claim',
+            'revision': 0, 'editorToken': 'integration-editor'})
         payload = {'playerId': player_id, 'handoffId': combat['combat']['id'],
-                   'requestId': str(uuid.uuid4())}
+                   'requestId': str(uuid.uuid4()), 'revision': combat['combat']['revision'],
+                   'editorToken': 'integration-editor'}
         self.assertIn('Combat outcome', self.api_error(f'/api/saves/{save_id}/combat-outcome',
             {**payload, 'text': '  '})['error'])
         result = self.api(f'/api/saves/{save_id}/combat-outcome',
@@ -910,6 +1281,36 @@ Flyman block.
         with self.assertRaises(urllib.error.HTTPError) as caught:
             urllib.request.urlopen(self.base + path)
         self.assertEqual(caught.exception.code, 404)
+
+    def test_player_renames_own_character_with_shared_line(self):
+        save_id = self.ready_save()
+        before = self.api(f'/api/saves/{save_id}')
+        first, second = [p['id'] for p in before['players']]
+        path = f'/api/saves/{save_id}/players/{first}/character'
+        self.assertIn('own', self.api_error(path, {'playerId': second, 'character': 'Aldric'})['error'])
+        self.assertIn('1 to 80', self.api_error(path, {'playerId': first, 'character': '   '})['error'])
+        self.assertIn('1 to 80', self.api_error(path, {'playerId': first, 'character': 'x' * 81})['error'])
+        renamed = self.api(path, {'playerId': first, 'character': '  Aldric   the Bold '})
+        self.assertEqual(renamed['players'][0]['character'], 'Aldric the Bold')
+        self.assertEqual(renamed['players'][1]['character'], 'Ethereal')
+        # Sent history keeps the name it was spoken under; play state is untouched.
+        self.assertEqual(renamed['messages'], before['messages'])
+        self.assertEqual(renamed['save']['beat'], before['save']['beat'])
+        self.assertEqual([p['ready'] for p in renamed['players']], [p['ready'] for p in before['players']])
+        lines = [e for e in renamed['events'] if e['kind'] == 'character_rename']
+        self.assertEqual([(e['player_id'], e['body']) for e in lines],
+                         [(first, 'George is now known as Aldric the Bold.')])
+        # Saving the same name again adds no second line.
+        again = self.api(path, {'playerId': first, 'character': 'Aldric the Bold'})
+        self.assertEqual(len([e for e in again['events'] if e['kind'] == 'character_rename']), 1)
+        server.initialize()
+        self.assertEqual(self.api(f'/api/saves/{save_id}')['players'][0]['character'], 'Aldric the Bold')
+        fake = FakeProvider()
+        with patch.object(ai, 'current_provider', return_value=fake):
+            self.api(f'/api/saves/{save_id}/advance', {'beat': renamed['save']['beat']})
+        self.assertEqual(fake.context['characterRenames'], ['George is now known as Aldric the Bold.'])
+        system = ai.chat_messages(fake.context)[0]['content']
+        self.assertIn('George is now known as Aldric the Bold.', system)
 
     def test_ask_uses_provider_context(self):
         fake = FakeProvider('Shenka would likely flee north.')
@@ -1020,7 +1421,7 @@ Flyman block.
         self.assertIsNotNone(row['estimated_cost_usd'])
 
     def logged_openai(self, save_id, route, *, reported='gpt-6-luna-snapshot', purpose='advance',
-                      failure=False, service_tier='default', publish_failure=False):
+                      failure=False, service_tier='default', publish_failure=False, use_host_settings=False):
         """Keep real localhost HTTP calls; stub only router and OpenAI boundaries."""
         real_urlopen = urllib.request.urlopen
         sent = []
@@ -1035,7 +1436,8 @@ Flyman block.
                 if failure:
                     raise urllib.error.URLError('PRIVATE PROVIDER ERROR secret-key')
                 completion = {'choices': [{'message': {'content': 'Narration.'}}],
-                              'usage': {'prompt_tokens': 100, 'completion_tokens': 20, 'total_tokens': 120},
+                              'usage': {'prompt_tokens': 100, 'completion_tokens': 20, 'total_tokens': 120,
+                                        'prompt_tokens_details': {'cached_tokens': 20, 'cache_write_tokens': 60}},
                               'service_tier': service_tier}
                 if reported is not None:
                     completion['model'] = reported
@@ -1046,16 +1448,17 @@ Flyman block.
                                      '' if route is None else 'http://router/route')
         path = {'advance': 'advance', 'ask': 'ask', 'summary': 'summary-draft'}[purpose]
         payload = {'playerId': first, 'pilot': True, 'override': True, 'text': 'What happens?'}
-        with patch.object(ai, 'current_provider', return_value=provider), \
-                patch('ai.urllib.request.urlopen', side_effect=opened):
+        factory = nullcontext() if use_host_settings else patch.object(ai, 'current_provider', return_value=provider)
+        with factory, patch('ai.urllib.request.urlopen', side_effect=opened):
             result = (self.api_error if failure or publish_failure else self.api)(f'/api/saves/{save_id}/{path}', payload)
         entry = self.api(f'/api/saves/{save_id}/request-log?playerId={first}&pilot=true')['entries'][-1]
         return entry, sent, result
 
     def test_request_log_routes_persist_all_models_scores_and_usage_after_restart(self):
         save_id = self.ready_save('# Private module')
-        for tier, model in [('cheap', 'gpt-6-luna'), ('standard', 'gpt-6-sol'), ('heavy', 'gpt-6-astra')]:
-            with self.subTest(tier=tier):
+        for tier, model in [('cheap', 'gpt-6-luna'), ('standard', 'gpt-6-sol'),
+                            ('standard', 'gpt-6.1-sol'), ('standard', 'gpt-6.2-sol'), ('heavy', 'gpt-6-astra')]:
+            with self.subTest(tier=tier, model=model):
                 route = {'tier': tier, 'model': model, 'reason': 'Confidence threshold cleared',
                          'reasoning_effort': 'low', 'effort_reason': 'Routine task',
                          'effort_scores': {'light': 0.8, 'normal': 0.15, 'hard': 0.05},
@@ -1080,7 +1483,10 @@ Flyman block.
                 self.assertEqual(entry['provider'], 'openai')
                 self.assertEqual(entry['status'], 'complete')
                 self.assertEqual((entry['inputTokens'], entry['outputTokens'], entry['totalTokens']), (100, 20, 120))
+                self.assertEqual((entry['cachedInputTokens'], entry['cacheWriteTokens']), (20, 60))
                 self.assertIsNotNone(entry['estimatedCostUsd'])
+                if model in ('gpt-6.1-sol', 'gpt-6.2-sol'):
+                    self.assertAlmostEqual(entry['estimatedCostUsd'], 0.000392)
                 self.assertNotIn('requestLog', result)
                 with server.db() as conn:
                     row = conn.execute('SELECT * FROM ai_requests WHERE id=?', (entry['id'],)).fetchone()
@@ -1105,6 +1511,44 @@ Flyman block.
         self.assertFalse(entry['routing']['fallback'])
         self.assertIsNotNone(entry['estimatedCostUsd'])
         self.assertEqual(len(sent), 1)
+
+    def test_table_play_policy_routes_real_opening_and_normal_advance(self):
+        save_id = self.ready_save()
+        with patch.dict(os.environ, {'TABLEFORGE_ROUTING_POLICY': 'table-play'}):
+            for expected_effort, expected_reason in [('high', 'Adventure opening'), ('medium', 'Normal narration')]:
+                with self.subTest(effort=expected_effort):
+                    entry, sent, _ = self.logged_openai(save_id, {'tier': 'heavy', 'model': 'gpt-6-astra'},
+                                                        reported='gpt-6.2-sol-snapshot')
+                    self.assertEqual(len(sent), 1)
+                    self.assertEqual((sent[0]['model'], sent[0]['reasoning_effort']), ('gpt-6.2-sol', expected_effort))
+                    self.assertEqual(entry['routing']['policy'], 'table-play')
+                    self.assertEqual(entry['routing']['reason'], expected_reason)
+                    self.assertFalse(entry['routing']['routerContacted'])
+
+    def test_live_host_routing_changes_apply_on_the_next_advance(self):
+        save_id = self.ready_save()
+        route = {'tier': 'standard', 'model': 'gpt-6.1-sol', 'reasoning_effort': 'low'}
+        env = {'TABLEFORGE_OPENAI_API_KEY': 'test-key', 'TABLEFORGE_ROUTER_URL': 'http://router/route',
+               'TABLEFORGE_AIDM_MODEL': 'gpt-6.1-sol', 'TABLEFORGE_ROUTING_POLICY': ''}
+        with patch.dict(os.environ, env):
+            routing_settings.save(server.DATA, {'tiers': {}, 'requests': {'opening': {
+                'mode': 'fixed', 'model': 'gpt-6-astra', 'effort': 'high',
+            }}})
+            opening, sent, _ = self.logged_openai(save_id, route, use_host_settings=True,
+                                                  reported='gpt-6-astra')
+            self.assertEqual((sent[0]['model'], sent[0]['reasoning_effort']), ('gpt-6-astra', 'high'))
+            self.assertEqual(opening['routing']['requestRoute'], 'Adventure opening')
+            self.assertFalse(opening['routing']['routerContacted'])
+
+            routing_settings.save(server.DATA, {'tiers': {
+                'standard': {'model': 'gpt-6.2-sol', 'effort': 'medium'},
+            }, 'requests': {}})
+            narration, sent, _ = self.logged_openai(save_id, route, use_host_settings=True,
+                                                    reported='gpt-6.2-sol-snapshot')
+            self.assertEqual((sent[0]['model'], sent[0]['reasoning_effort']), ('gpt-6.2-sol', 'medium'))
+            self.assertTrue(narration['routing']['routerContacted'])
+            self.assertEqual(narration['routing']['model'], 'gpt-6.1-sol')
+            self.assertEqual(narration['reportedModel'], 'gpt-6.2-sol-snapshot')
 
     def test_request_log_router_fallback_succeeds_and_retains_safe_reason(self):
         save_id = self.ready_save()
@@ -1366,28 +1810,28 @@ Flyman block.
         normal = self.api(f'/api/saves/{save_id}/advance', {'beat': 2})
         self.assertEqual(len([e for e in normal['events'] if e['kind'] == 'ready_override']), 1)
 
-    def test_party_notes_are_pilot_authored_and_kept_out_of_ai_context(self):
+    def test_party_notes_are_player_authored_and_kept_out_of_ai_context(self):
         save_id = self.ready_save()
         first, second = [p['id'] for p in self.api(f'/api/saves/{save_id}')['players']]
-        note = {'playerId': first, 'pilot': True, 'category': 'npc', 'title': 'Sybil Peti',
-                'body': "Cheese-factor from Gillian's Hill."}
-        self.assertIn('Pilot Mode', self.api_error(f'/api/saves/{save_id}/notes', {**note, 'pilot': False})['error'])
-        self.assertIn('Choose NPCs', self.api_error(f'/api/saves/{save_id}/notes', {**note, 'category': 'secret'})['error'])
-        self.assertIn('title', self.api_error(f'/api/saves/{save_id}/notes', {**note, 'title': ' '})['error'])
+        note = {'playerId': first, 'category': 'npc', 'title': 'Sybil Peti',
+                'body': "Cheese-factor from Gillian's Hill.", 'clientKey': 'sybil', 'mutationId': 'create-sybil'}
+        self.assertIn('Choose NPCs', self.api_error(f'/api/saves/{save_id}/notes', {**note, 'category': 'secret', 'clientKey': 'bad'})['error'])
+        self.assertIn('title', self.api_error(f'/api/saves/{save_id}/notes', {**note, 'title': ' ', 'clientKey': 'blank'})['error'])
         created = self.api(f'/api/saves/{save_id}/notes', note)
         [saved] = created['notes']
         self.assertEqual((saved['title'], saved['created_by']), ('Sybil Peti', first))
         self.assertEqual(created['players'], self.api(f'/api/saves/{save_id}')['players'])
-        edited = self.api(f'/api/saves/{save_id}/notes', {**note, 'id': saved['id'], 'playerId': second,
-                                                           'body': 'Hired the party to stop impostors.'})
+        edited = self.api(f'/api/saves/{save_id}/notes', {**note, 'id': saved['id'], 'playerId': second, 'revision': saved['revision'],
+                                                           'mutationId': 'edit-sybil', 'body': 'Hired the party to stop impostors.'})
         self.assertEqual((edited['notes'][0]['body'], edited['notes'][0]['updated_by']), ('Hired the party to stop impostors.', second))
         fake = FakeProvider()
         with patch.object(ai, 'current_provider', return_value=fake):
             self.api(f'/api/saves/{save_id}/advance', {'beat': 1})
         self.assertNotIn('impostors', json.dumps(fake.context))
-        removed = self.api(f'/api/saves/{save_id}/notes', {'playerId': first, 'pilot': True, 'id': saved['id'], 'remove': True})
+        removed = self.api(f'/api/saves/{save_id}/notes', {'playerId': first, 'id': saved['id'], 'revision': edited['notes'][0]['revision'],
+                                                            'remove': True, 'mutationId': 'delete-sybil'})
         self.assertEqual(removed['notes'], [])
-        self.assertIn('no longer exists', self.api_error(f'/api/saves/{save_id}/notes', {**note, 'id': saved['id']})['error'])
+        self.assertEqual(self.api_error(f'/api/saves/{save_id}/notes', {**note, 'id': saved['id'], 'revision': 3, 'mutationId': 'late'})['code'], 'note_conflict')
         with closing(sqlite3.connect(self.path / 'tableforge.sqlite3')) as conn:
             self.assertEqual(conn.execute('SELECT removed_by FROM party_notes').fetchone()[0], first)
 

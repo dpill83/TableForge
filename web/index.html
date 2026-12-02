@@ -35,6 +35,7 @@
           <div class="actions" style="justify-content:center">
             <button class="btn" id="browseFiles" type="button">Load ZIP</button>
           </div>
+          <div id="cartridgeUploadStatus" class="muted" role="status" aria-live="polite"></div>
         </div>
       </div>
       <input id="filesInput" class="hidden" type="file" accept=".zip,application/zip">
@@ -97,6 +98,7 @@
         <div><div class="muted" style="font-size:12px">Model</div><strong id="runtimeModel">local mock runtime</strong></div>
       </div>
       <div class="muted" style="margin-top:14px;font-size:13px">Set TABLEFORGE_OPENAI_API_KEY on the server to use OpenAI. TABLEFORGE_MODEL defaults to gpt-4o-mini. The key stays on the host.</div>
+      <div class="binding voice-setting hidden" id="titleReadAloudVoice"></div>
       <div class="binding" id="globalUsage" style="margin-top:16px">AI usage is loading…</div>
       <div class="backup-panel">
         <div class="row"><div><strong>Backups</strong><div class="muted" style="font-size:12px">Saves, transcripts, portraits, illustrations, and party notes. Cartridges are kept separately and are not copied.</div></div><button class="btn small" id="createBackup" type="button">Back up now</button></div>
@@ -159,6 +161,12 @@
 <section id="play" class="screen">
   <div class="play-shell">
     <header class="topbar">
+      <button class="top-icon-button sidebar-toggle" id="sidebarToggle" type="button" aria-controls="leftSidebar" aria-expanded="true" aria-label="Hide sidebar" title="Hide sidebar">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="3.5" y="4.5" width="17" height="15" rx="2.5"></rect>
+          <path d="M9.5 4.5v15"></path>
+        </svg>
+      </button>
       <div class="app-brand" title="TableForge">
         <span class="app-name">TableForge</span>
         <span class="app-version" id="appVersion" data-build-info>Checking version…</span>
@@ -189,31 +197,73 @@
     </header>
 
     <div id="workarea" class="workarea">
-      <button class="divider-handle left-handle" id="toggleLeft" title="Collapse left sidebar" aria-label="Collapse left sidebar">‹</button>
-      <button class="divider-handle right-handle" id="toggleRight" title="Collapse right sidebar" aria-label="Collapse right sidebar">›</button>
-      <aside id="leftSidebar" class="sidebar left">
+      <aside id="leftSidebar" class="sidebar left" aria-label="Table sidebar">
         <div class="sidebar-inner">
           <button class="nav-item active" id="showTable" type="button"><span class="nav-symbol">#</span>table</button>
+          <div id="partyList" class="party-list" aria-label="Party"></div>
 
-          <div class="section-title">Reference</div>
-          <button class="nav-item ref-open" data-ref="npcs"><span class="nav-symbol">◉</span>NPCs</button>
-          <button class="nav-item ref-open" data-ref="locations"><span class="nav-symbol">⌖</span>Locations</button>
-          <button class="nav-item ref-open" data-ref="notes"><span class="nav-symbol">≡</span>World Notes</button>
+          <details class="sidebar-section" open>
+            <summary class="section-title">Reference</summary>
+            <button class="nav-item" id="showJournal" type="button"><span class="nav-symbol">✎</span>Journal</button>
+            <button class="nav-item ref-open" data-ref="npcs"><span class="nav-symbol">◉</span>NPCs</button>
+            <button class="nav-item ref-open" data-ref="locations"><span class="nav-symbol">⌖</span>Locations</button>
+            <button class="nav-item ref-open" data-ref="notes"><span class="nav-symbol">≡</span>Notes</button>
+          </details>
 
-          <div class="section-title">Tools</div>
-          <button class="nav-item hidden" id="showCastViewer" type="button"><span class="nav-symbol">♙</span>Cast Viewer</button>
-          <button class="nav-item hidden" id="showModuleViewer" type="button"><span class="nav-symbol">▤</span>Module Viewer</button>
-          <button class="nav-item hidden" id="showSceneViewer" type="button"><span class="nav-symbol">▣</span>Scene Viewer</button>
-          <button class="nav-item ref-open" data-ref="map"><span class="nav-symbol">◇</span>Map</button>
-          <button class="nav-item" id="showTravelViewer" type="button"><span class="nav-symbol">➤</span>Travel</button>
+          <details class="sidebar-section" open>
+            <summary class="section-title">Tools</summary>
+            <button class="nav-item hidden" id="showCastViewer" type="button"><span class="nav-symbol">♙</span>Cast Viewer</button>
+            <button class="nav-item hidden" id="showModuleViewer" type="button"><span class="nav-symbol">▤</span>Module Viewer</button>
+            <button class="nav-item hidden" id="showSceneViewer" type="button"><span class="nav-symbol">▣</span>Scene Viewer</button>
+            <button class="nav-item ref-open" data-ref="map"><span class="nav-symbol">◇</span>Map</button>
+            <button class="nav-item" id="showTravelViewer" type="button"><span class="nav-symbol">➤</span>Travel</button>
+          </details>
+
+          <div id="pilotPanel" class="pilot-panel hidden">
+            <div class="section-title">Pilot Controls</div>
+            <label id="pilotLocationWrap" class="pilot-location hidden">Party location
+              <select id="pilotLocation" title="Where the party is. The AI-DM updates this; correct it if it is wrong."></select>
+            </label>
+            <button class="btn" id="askAi">Ask AI-DM privately</button>
+            <button class="btn" id="illustrateScene">Illustrate Scene</button>
+            <button class="btn" id="reviewContext">Review Context</button>
+            <button class="btn warn" id="readyOverride">Ready Override</button>
+            <button class="btn" id="pilotMap">GM Map</button>
+            <button class="btn" id="combatToggle">Enter Combat Mode</button>
+            <button class="btn hidden" id="correctCombat">Correct combat outcome</button>
+            <div id="chapterSuggestion" class="chapter-suggestion hidden" role="status"></div>
+            <button class="btn" id="endChapter">End chapter…</button>
+          </div>
         </div>
       </aside>
+      <div id="sidebarResize" class="sidebar-resize" role="separator" tabindex="0" aria-orientation="vertical" aria-controls="leftSidebar" aria-label="Resize sidebar" title="Drag to resize; drag past the minimum to hide"></div>
 
       <main id="mainChat" class="main-chat">
         <div id="feed" class="feed">
           <div id="feedInner" class="feed-inner"></div>
+          <div id="narrationPreview" class="feed-inner hidden">
+            <div class="message ai">
+              <div class="avatar">AI</div>
+              <div>
+                <div class="message-head"><strong>AI-DM</strong></div>
+                <div id="narrationPreviewBody" class="message-body markdown-body"></div>
+              </div>
+            </div>
+          </div>
+          <p id="narrationFailure" class="feed-inner narration-failure muted" role="status"></p>
+          <section id="startCard" class="start-card hidden" aria-labelledby="startTitle">
+            <div class="start-eyebrow">Ready to begin</div>
+            <h2 id="startTitle">Adventure</h2>
+            <p class="muted">When the table is set, press Start and the AI-DM will open the adventure.</p>
+            <label class="start-notes-label">Anything to add before we begin? <span class="muted">(optional)</span>
+              <textarea id="startNotes" rows="3" maxlength="20000" placeholder="e.g. We're all level 3. Keep the tone light. Our characters already know each other."></textarea>
+            </label>
+            <button class="btn primary start-btn" id="startAdventure" type="button">&#9654; Start Adventure</button>
+            <p id="startStatus" class="start-status muted" role="status" aria-live="polite"></p>
+            <details id="startPromptDetails" class="start-prompt hidden"><summary>Starting request sent to the AI-DM</summary><pre id="startPromptText"></pre></details>
+          </section>
         </div>
-        <button id="jumpLatest" class="jump-latest hidden" type="button">New messages · Jump to latest ↓</button>
+        <button id="jumpLatest" class="jump-latest hidden" type="button">Back to latest ↓</button>
         <div id="typingIndicator" class="typing-indicator" aria-live="polite"></div>
         <iframe id="castViewer" class="tool-frame hidden" title="Cast Viewer" referrerpolicy="no-referrer"></iframe>
         <iframe id="moduleViewer" class="tool-frame hidden" title="Module Reader" referrerpolicy="no-referrer"></iframe>
@@ -221,73 +271,74 @@
         <iframe id="travelViewer" class="tool-frame hidden" title="Travel" referrerpolicy="no-referrer"></iframe>
       </main>
 
-      <aside id="rightSidebar" class="sidebar right">
-        <div class="sidebar-inner">
-          <div class="section-title" style="margin-top:2px">Party</div>
-          <div id="partyList"></div>
-          <div id="usageSummary" class="usage-summary"></div>
-
-          <div id="pilotPanel" class="pilot-panel hidden">
-            <div class="section-title" style="margin:0 0 8px">Pilot Controls</div>
-            <label id="pilotLocationWrap" class="pilot-location hidden">Party location
-              <select id="pilotLocation" title="Where the party is. The AI-DM updates this; correct it if it is wrong."></select>
-            </label>
-            <button class="btn" id="askAi">Ask AI-DM</button>
-            <button class="btn" id="illustrateScene">Illustrate Scene</button>
-            <button class="btn" id="reviewContext">Review Context</button>
-            <button class="btn" id="aiRequestLog">AI Request Log</button>
-            <button class="btn warn" id="readyOverride">Ready Override</button>
-            <button class="btn" id="pilotMap">GM Map</button>
-            <button class="btn" id="combatToggle">Enter Combat Mode</button>
-            <button class="btn good hidden" id="resumeCombat">Resume AI-DM</button>
-            <button class="btn" id="endSession">End Session</button>
-          </div>
+      <section id="mapPanel" class="map-panel hidden" aria-label="Table map">
+        <div id="mapResize" class="map-resize" role="separator" aria-orientation="vertical" aria-label="Resize table map" title="Drag to resize"></div>
+        <header class="map-head">
+          <select id="mapSelect" aria-label="Shared table map"></select>
+          <button class="btn small" id="mapPlace" type="button">Place party token</button>
+          <button class="btn small" id="mapFit" type="button" title="Fit the whole map in view">Fit</button>
+          <button class="btn small" id="mapClose" type="button" title="Close the map" aria-label="Close the map">✕</button>
+        </header>
+        <div id="mapStage" class="map-stage">
+          <div id="mapLayer" class="map-layer"><img id="mapImage" alt="Shared table map" draggable="false"></div>
+          <button id="mapToken" class="map-token hidden" type="button" aria-label="Party token. Drag, or use the arrow keys, to move it for everyone."><span aria-hidden="true">◆</span></button>
+          <div id="mapEmpty" class="map-empty hidden"></div>
         </div>
-      </aside>
+        <div id="mapStatus" class="map-status" aria-live="polite"></div>
+      </section>
+
+      <footer id="composerWrap" class="composer-wrap">
+        <div id="tableStatus" class="sr-only" aria-live="polite">Waiting for table · 0 of 3 Ready</div>
+        <div id="combatStatus" class="draft-notice hidden" role="status">
+          <span id="combatExplanation"></span>
+          <button class="btn small" id="combatOutcomeOpen" type="button">Report combat outcome</button>
+          <button class="btn small hidden" id="combatTakeover" type="button">Take over outcome</button>
+          <button class="btn small warn hidden" id="combatRetry" type="button">Retry aftermath</button>
+        </div>
+        <div id="draftNotice" class="draft-notice hidden" role="status">
+          <span><strong>The story moved on while you were writing.</strong> Your message hasn't been sent — review it against the latest AI-DM reply.</span>
+          <button class="btn small warn" id="keepDraft" type="button">Keep for this beat</button>
+        </div>
+        <div class="composer-body" id="composerBody">
+          <div id="attachmentTray" class="attachment-tray hidden"></div>
+          <div class="attachment-control">
+            <button class="composer-square attachment-btn" id="attachmentBtn" type="button" title="Add attachment" aria-label="Add attachment">+</button>
+            <div id="attachmentMenu" class="attachment-menu hidden">
+              <button id="addPhotosFiles" type="button">
+                <span class="paperclip">⌕</span>
+                <span>Add photo</span>
+              </button>
+              <button id="emojiBtn" type="button"><span aria-hidden="true">☺</span><span>Emoji</span></button>
+            </div>
+            <input id="attachmentInput" class="hidden" type="file" accept="image/png,image/jpeg,image/webp" multiple title="Attach photos" aria-label="Attach photos">
+          </div>
+
+          <div class="composer-mode-control">
+            <button id="composerMode" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="Message mode: In Character">IC ▾</button>
+            <div id="composerModeMenu" class="attachment-menu hidden" role="menu" aria-label="Message mode">
+              <button id="modeIC" type="button" role="menuitemradio" aria-checked="true">✓ In Character</button>
+              <button id="modeOOC" type="button" role="menuitemradio" aria-checked="false">Out of Character</button>
+            </div>
+          </div>
+          <span class="composer-divider" aria-hidden="true"></span>
+          <div class="message-box">
+            <textarea id="composer" rows="1" aria-label="Table message" placeholder="Message #table..."></textarea>
+          </div>
+
+          <button class="composer-square send-icon-btn" id="sendBtn" type="button" title="Send message" aria-label="Send message">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M11 20V7l-5 5-1.4-1.4L12 3l7.4 7.6L18 12l-5-5v13Z"></path>
+            </svg>
+          </button>
+
+          <button class="ready-btn-large" id="readyBtn" type="button">
+            <span class="ready-check">✓</span>
+            <span class="ready-label">Ready</span>
+            <span class="auto-ready-indicator" aria-hidden="true">AUTO</span>
+          </button>
+        </div>
+      </footer>
     </div>
-
-    <footer id="composerWrap" class="composer-wrap">
-      <div id="tableStatus" class="sr-only" aria-live="polite">Waiting for table · 0 of 3 Ready</div>
-      <div id="combatStatus" class="draft-notice hidden" role="status">
-        <span id="combatExplanation"></span>
-        <button class="btn small" id="combatOutcomeOpen" type="button">Combat Outcome</button>
-        <button class="btn small warn hidden" id="combatRetry" type="button">Retry aftermath</button>
-      </div>
-      <div id="attachmentTray" class="attachment-tray hidden"></div>
-      <div id="draftNotice" class="draft-notice hidden" role="status">
-        <span><strong>The story moved on while you were writing.</strong> Your message hasn't been sent — review it against the latest AI-DM reply.</span>
-        <button class="btn small warn" id="keepDraft" type="button">Keep for this beat</button>
-      </div>
-      <div class="composer-body">
-        <div class="attachment-control">
-          <button class="composer-square attachment-btn" id="attachmentBtn" type="button" title="Add attachment" aria-label="Add attachment">+</button>
-          <div id="attachmentMenu" class="attachment-menu hidden">
-            <button id="addPhotosFiles" type="button">
-              <span class="paperclip">⌕</span>
-              <span>Add photo</span>
-            </button>
-          </div>
-          <input id="attachmentInput" class="hidden" type="file" accept="image/png,image/jpeg,image/webp" title="Attach a photo" aria-label="Attach a photo">
-        </div>
-
-        <div class="message-box">
-          <textarea id="composer" placeholder="Message #table..."></textarea>
-          <button class="emoji-btn" id="emojiBtn" type="button" title="Emoji" aria-label="Emoji">☺</button>
-        </div>
-
-        <button class="composer-square send-icon-btn" id="sendBtn" type="button" title="Send message" aria-label="Send message">
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M3 5.5 21 12 3 18.5l3.2-5.1L14 12l-7.8-1.4L3 5.5Z"></path>
-          </svg>
-        </button>
-
-        <button class="ready-btn-large" id="readyBtn" type="button">
-          <span class="ready-check">✓</span>
-          <span class="ready-label">Ready</span>
-          <span class="auto-ready-indicator" aria-hidden="true">AUTO</span>
-        </button>
-      </div>
-    </footer>
   </div>
 </section>
 
@@ -298,6 +349,10 @@
 <script src="/js/markdown.js" defer></script>
 <script src="/js/request-log.js" defer></script>
 <script src="/js/message-actions.js" defer></script>
+<script src="/js/read-aloud.js" defer></script>
+<script src="/js/notes.js" defer></script>
+<script src="/js/table-map.js" defer></script>
+<script src="/js/layout.js" defer></script>
 <script src="/js/app.js" defer></script>
 </body>
 </html>

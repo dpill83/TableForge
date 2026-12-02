@@ -12,7 +12,7 @@ Requires Python 3.10 or newer. From this repository:
 python3 server.py
 ```
 
-Open [http://127.0.0.1:8765](http://127.0.0.1:8765) in a browser. On Windows, `py server.py` also works. Use **New Adventure → Load ZIP** to select one cartridge containing `manifest.json`, `module.md`, and `run-data.json`. Review the files and bindings, add players, begin, choose your identity, and send a message. Sending marks that player Ready; players can still Ready without sending or Unready before generation. When everyone is Ready, the table advances in normal play. Without `TABLEFORGE_OPENAI_API_KEY`, the server uses a local mock AI-DM. Set `TABLEFORGE_OPENAI_API_KEY` on the host to use OpenAI; `TABLEFORGE_AIDM_MODEL` defaults to `gpt-4o-mini`. The key stays on the server. **Load Adventure** restores the saved transcript and Ready state after restart. Data is stored in `data/` and excluded from Git.
+Open [http://127.0.0.1:8765](http://127.0.0.1:8765) in a browser. On Windows, `py server.py` also works. Use **New Adventure → Load ZIP** to select one cartridge containing `manifest.json`, `module.md`, and `run-data.json`. ZIP uploads support up to 90 MB compressed and 512 MB unpacked, with at most 500 entries. Uploads send the original ZIP bytes and allow five minutes to complete. Review the files and bindings, add players, begin, choose your identity, and send a message. Sending preserves your current Ready state by default. Click **Ready / Unready** to toggle readiness without sending, regardless of AUTO. Hold the button for 0.8 seconds to toggle AUTO on or off without changing current readiness: AUTO makes subsequent sends also mark you Ready. AUTO is remembered in this browser for that player and save, pauses during combat, and never readies you merely because a new AI-DM beat starts. Players can still Ready without sending or Unready before generation. When everyone is Ready, the table advances in normal play. Without `TABLEFORGE_OPENAI_API_KEY`, the server uses a local mock AI-DM. Set `TABLEFORGE_OPENAI_API_KEY` on the host to use OpenAI; `TABLEFORGE_AIDM_MODEL` defaults to `gpt-4o-mini`. The key stays on the server. **Load Adventure** restores the saved transcript and Ready state after restart. Data is stored in `data/` and excluded from Git.
 
 New Adventure requires `manifest.json` with a title and reads its resource paths. It detects known filenames for undeclared roles, lists every file in the ZIP, and lets each resource selector correct a missing or mistaken path. Missing required resources and invalid selections block Begin Adventure. The selected bindings are saved with that playthrough, leaving the cartridge and other saves unchanged. Previously created saves can still locate their original pre-manifest cartridges.
 
@@ -63,6 +63,27 @@ Variables already set in the launching terminal take precedence over `.env`, inc
 
 The `.env` file is plain text, excluded from Git, and outside the browser-served `web/` directory. Keep it private. The loader supports `KEY=value`, optional quotes, and comments; values are literal, so Windows paths work without escaping backslashes. Do not paste PowerShell assignment commands into `.env`.
 
+### Optional table play routing
+
+Set `TABLEFORGE_ROUTING_POLICY=table-play` and restart TableForge to select the model and reasoning effort by request type:
+
+- Normal narration and private Pilot Ask use GPT-6.2 Sol at `medium`.
+- The first narration, guided opening stages, and combat aftermath (including retries) use GPT-6.2 Sol at `high`.
+- Public OOC questions use GPT-6.2 Sol at `low`.
+- Campaign summaries use GPT-6 Luna at `medium`.
+
+For requests that inherit the server policy, Table play takes priority over environment model and effort defaults and the LAN router. The Pilot AI Request Log shows the selected route and the effort sent to OpenAI. Clear `TABLEFORGE_ROUTING_POLICY` to use the configured default model or the LAN router for inherited requests.
+
+### Customize AI routing
+
+Run `python configure_ai_routing.py` on the TableForge host. The terminal editor uses the same `.env` and data directory as the server. For Kilo, use the [deployed routing editor](deploy/kilo/README.md#edit-ai-routing).
+
+In the full-screen editor, use the arrow keys and Enter to select a row, type to filter the model list, and press Escape to go back. The numbered menu is available with `--plain` and on terminals without curses support.
+
+- **Laya tiers** let you set a model and effort for Cheap, Standard, and Heavy as used by TableForge. Laya still supplies the tier. Choose **Follow Laya and server defaults** to keep automatic effort, or **OpenAI model default** to omit the effort parameter.
+- **Request types** cover normal narration, adventure opening, combat aftermath, public OOC, private Pilot Ask, and campaign summaries. Each can inherit the server policy, explicitly use Laya, or use a fixed model and effort. An explicit request effort takes priority over the tier's effort.
+- Search the model IDs available to the server's OpenAI key. Saving newly selected model/effort combinations runs short, token-billed Chat Completions checks. The editor saves host-wide settings in the data directory. The next AI request reads them automatically. Expand the **AI Request Log** entry to see the actual model, effort, and routing decision.
+
 ### Optional LAN model routing
 
 Set `TABLEFORGE_ROUTER_URL=http://10.0.0.22:8001/route` in `.env` and restart to route OpenAI text requests. An unset or blank value preserves the configured model and existing behavior. The router receives `POST {"prompt":"..."}` containing a task description capped at 2,400 characters: purpose (`advance`, `ask`, or `summary`), bounded recent player/Pilot requests, and brief relevant reply/combat context. It receives no cartridge, full transcript, API key, or generation prompt. These snippets can contain private Pilot information, so use a trusted router.
@@ -73,7 +94,7 @@ for older routers. Allowed values are `low`, `medium`, `high`, and `xhigh`.
 A valid router `reasoning_effort` takes precedence over tier configuration, then the
 default. TableForge router failures use only the configured default effort. Blank
 settings and older router replies preserve the provider-default request behavior.
-Effort is sent only for known GPT-6 Luna, GPT-6 Sol, GPT-6.1 Sol, and GPT-6 Astra
+Effort is sent only for known GPT-6 Luna, GPT-6 Sol, GPT-6.1 Sol, GPT-6.2 Sol, and GPT-6 Astra
 models (including their snapshots); other models keep their existing payload and
 show an explanatory note. Invalid router effort is ignored with a sanitized note.
 The AI Request Log shows requested effort in compact rows and separately records
@@ -101,15 +122,17 @@ Both fallback layers use the existing routing JSON column; no additional databas
 
 For local network testing, launch with `python3 server.py --host 0.0.0.0` and use the host computer's LAN address. This initial server has no login or access control, so only expose it on a trusted network.
 
-The current build provides real cartridge validation, SQLite saves, messages, Ready, Load Adventure, AI-DM advance (mock or OpenAI), and basic Pilot/Combat controls. In Pilot Mode, **Ask AI-DM** opens a saved operational conversation that does not appear in the public chat or change Ready. **End Session** records a checkpoint and closes the current session. Continue on an ended save starts the next session when a player joins; an open save resumes the same session after a restart. **Combat Mode** activates on an explicit AI-DM handoff signal or manual Pilot entry. The composer pauses and Ready becomes **Combat Finished**. When everyone finishes, everyone receives a dismissible optional outcome dialog; any player can send one report or skip it to request aftermath narration. Pilot **Resume AI-DM** can bypass waiting. Reports are saved and visible in shared history; failed aftermath offers **Retry aftermath**, including after a restart. If a cartridge is missing, Load Adventure offers **Locate ZIP** or **Locate Folder** and checks its contents against the original before restoring access. Other file attachments, spoiler-safe references and map rendering are still pending. The visual shell follows the approved Play Screen prototype; the older standalone prototypes remain in `prototypes/`.
+The current build provides real cartridge validation, SQLite saves, messages, Ready, Load Adventure, AI-DM advance (mock or OpenAI), and basic Pilot/Combat controls. In Pilot Mode, **Ask AI-DM** opens a saved operational conversation that does not appear in the public chat or change Ready. **End Session** records a checkpoint and closes the current session. Continue on an ended save starts the next session when a player joins; an open save resumes the same session after a restart. **Combat Mode** activates on an explicit AI-DM handoff signal or manual Pilot entry. The composer and suggested replies pause while humans resolve combat. Any player may **Report combat outcome** to become the single reporter; everyone else sees who is reporting and may **Take over outcome**. The shared draft autosaves with visible status and survives refresh. Close hides it; Return to combat releases reporting and preserves the draft. **Send outcome & Continue** requires a nonblank outcome; there are no Finished votes, Skip, or Pilot waiting overrides. Failed or stalled aftermath offers **Retry aftermath** to anyone, including after restart, and cannot publish twice. Chat unlocks after successful aftermath publication. Pilot **Correct combat outcome** preserves the original report and sends a labeled correction without replaying aftermath. If a cartridge is missing, Load Adventure offers **Locate ZIP** or **Locate Folder** and checks its contents against the original before restoring access. Other file attachments, spoiler-safe references and map rendering are still pending. The visual shell follows the approved Play Screen prototype; the older standalone prototypes remain in `prototypes/`.
 
 In Pilot Mode, **Module Viewer** opens AdventureForge's Module Reader inside TableForge and loads `run-data.json` and `module.md` from the current save's cartridge bindings. Reader progress is stored in the browser for that save.
 
 Each player can click their portrait in the Party list to open the editor, then click its square preview to choose an image. Drag to position it and zoom before saving a square crop. PNG, JPEG, and WebP source images up to 20 MB are supported; the saved crop is a 320 × 320 image. The same preview can be clicked again to replace the image, and the editor can remove a saved portrait. Portraits are stored with the playthrough in `data/tableforge.sqlite3` (or the configured `TABLEFORGE_DATA` directory), and appear in the join screen, Party list, and table chat.
 
-Players can attach one PNG, JPEG, or WebP image (up to 20 MB) from the composer **+** control. The picture is stored with the playthrough and shown in the table feed. A caption is optional. Image-only shares stay on the table; the AI-DM sees caption text only.
+The same editor lets each player rename their own character mid-adventure, such as when a mystery character's identity is revealed. A rename updates the Party list and future messages and adds a shared chat line ("Mysterious Stranger is now known as Aldric."). Earlier messages keep the name they were sent under. The AI-DM receives the rename lines with its context, so it treats both names as the same character.
 
-The Play Screen sidebar shows reported OpenAI tokens and an estimated USD cost for the current session and playthrough. Options shows totals across saved adventures. Tracking begins with requests made after this update; earlier API activity cannot be reconstructed from the save. Estimates use standard text prices dated 2026-09-25 in `metering.py`. Models without a known rate still show tokens, with cost marked unavailable. The OpenAI billing dashboard remains the source of truth for charges.
+Players can attach up to 4 PNG, JPEG, or WebP images per message (20 MB each, 40 MB in total) from the composer **+** control, which accepts several files at once, or by pasting images into the composer (Ctrl+V / Cmd+V). Each pending image has its own remove button. Pasting text works as usual. Pictures are stored with the playthrough and shown in the table feed, as a small gallery when a message has more than one. OOC questions send their images to the AI-DM. A caption is optional. Image-only shares stay on the table; the AI-DM sees caption text only.
+
+The in-game Options dialog shows reported OpenAI tokens and an estimated USD cost for the current session and playthrough. Title-screen Options shows totals across saved adventures. Tracking begins with requests made after this update; earlier API activity cannot be reconstructed from the save. Estimates use standard text prices dated 2026-09-25 in `metering.py`. Models without a known rate still show tokens, with cost marked unavailable. The OpenAI billing dashboard remains the source of truth for charges.
 
 ### Illustrate Scene (experimental)
 
@@ -123,7 +146,7 @@ Generation uses the selected public narration, visual direction, player-characte
 
 Image bytes and request metadata are stored with the save in `tableforge.sqlite3`, following the existing portrait storage approach. Shared images and unreviewed drafts survive reloads and server restarts. Discard removes the image bytes while retaining request metadata and usage. Pilot Mode remains a UI safety measure for the trusted table, not an authentication boundary. Any trusted player in Pilot Mode can review a draft.
 
-Image requests and estimated costs appear separately from text usage in the sidebar and Options. The Flare estimate uses reported text input and image output tokens at the [model's rates](https://developers.openai.com/api/docs/models/gpt-image-2.5-flare), dated 2026-09-25. Unknown models, missing usage, and failed or interrupted requests show cost unavailable. Discarding an image does not refund its generation. Requests can take up to a few minutes; failures and interrupted requests are never automatically retried. Check provider usage before explicitly retrying an uncertain request.
+Image requests and estimated costs appear separately from text usage in Options. The Flare estimate uses reported text input and image output tokens at the [model's rates](https://developers.openai.com/api/docs/models/gpt-image-2.5-flare), dated 2026-09-25. Unknown models, missing usage, and failed or interrupted requests show cost unavailable. Discarding an image does not refund its generation. Requests can take up to a few minutes; failures and interrupted requests are never automatically retried. Check provider usage before explicitly retrying an uncertain request.
 
 ### Drafts, retries, and Ready Override
 
@@ -162,7 +185,9 @@ tool remains available for host-side administration.
 
 ### Party knowledge
 
-**NPCs**, **Locations**, and **World Notes** in the left sidebar show only what Pilots have written down as known to the party. Nothing is read from the cartridge, and these notes are not sent to the AI-DM. In Pilot Mode, add, edit, or remove entries; removed entries stay in the save history.
+**Notes** in the left sidebar are shared notes for the table. Every joined player can add, edit, and delete titled notes without Pilot Mode. Titles and text auto-save after a short pause, with Saving…, Saved, or Couldn’t save feedback and the last editor and time. Pending drafts survive closing the editor and page reloads in the same browser tab; temporary connection failures retry automatically. Conflicting edits keep the local draft and show the saved version, allowing the draft to be saved as a separate note. Deletion requires confirmation and keeps the removed entry in save history. Existing World Notes remain in their original playthroughs.
+
+**NPCs** and **Locations** work the same way: every joined player can add, edit, and delete entries without Pilot Mode, with the same auto-save, draft retention, and conflict handling. NPCs, Locations, and Notes read nothing from the cartridge and are excluded from AI-DM requests and summaries. Editing Notes does not change Ready state or advance narration.
 
 ### Backups
 
@@ -171,6 +196,10 @@ tool remains available for host-side administration.
 Ask AI-DM is a private conversation for the selected player profile. It shows player names (for example, Dan) and local timestamps; hover over a timestamp for the full date and time. Each question and reply is saved to that player's thread. The AI sees the shared adventure/table context and only that player's Ask history. Asking does not advance the table or change Ready.
 
 Ordinary save responses exclude Ask history. Pilot Mode loads the selected player's thread, and AI Request Log shows only their Ask requests and temporary payloads. Existing shared Ask history remains in the database and backups but is excluded from new private threads; old AI replies are not assigned to players by inference. Privacy follows the selected player profile in TableForge's trusted-group model; choosing another profile selects its thread, and the host's whole-save backups retain all threads.
+
+Set `TABLEFORGE_STREAM_NARRATION=1` before starting the server to see live AI-DM narration during adventure openings, regular advances, and combat aftermath. TableForge saves each message after validation. The mock provider supplies a delayed response when no OpenAI key is configured. The flag is off by default.
+
+With [Kokoro Read Aloud enabled](deploy/kilo/README.md#enable-kokoro-read-aloud), join the table and click the speaker next to Copy on any saved AI-DM narration. The same button pauses and resumes. Use the square button to stop or select a different message to switch. Each player starts playback on their own browser. Set **Read Aloud Voice** in **Options** for this browser, or use **Table default** to follow the host's setting. Playback reads the narration through the closing question and skips the suggested choices below it. Kokoro starts on demand and keeps recent completed audio in memory for replay.
 
 Run the HTTP workflow tests with `python3 -m unittest discover -s tests -v`.
 Run frontend tests with `node --test tests/*.cjs` and syntax checks with `node --check web/js/app.js` and `node --check web/js/request-log.js`.
@@ -408,11 +437,12 @@ TableForge is not intended to become a full VTT by default.
 
 During combat:
 
-- readiness resets and Ready becomes Combat Finished / Undo Finished
+- readiness resets; Ready and suggested replies pause during combat
 - normal composer, Send, attachments, and auto-ready pause; drafts remain available for later review
-- all Finished offers everyone an optional outcome dialog; it does not generate narration by itself
-- any player may submit a report or skip it to resume narration once
-- Pilot Mode may ask the AI-DM questions in the separate operational conversation or override waiting
+- any player may claim the shared outcome draft; others see the reporter and can take over
+- drafts autosave per encounter; Close hides reporting, Return to combat releases it
+- the reporter submits a required nonblank outcome to resume narration once
+- Pilot Mode may ask separate operational questions and correct outcomes afterward
 - accepted reports appear in shared history, and failed aftermath can be retried
 
 The AI-DM then narrates the aftermath and normal play resumes.
@@ -428,14 +458,12 @@ The intended play-screen design is:
 The main shell includes:
 
 ```text
-Top bar
-Left sidebar
-Main shared conversation
-Right sidebar
-Bottom composer / Ready bar
+Top bar (with the sidebar toggle at the upper left)
+Left sidebar | Main shared conversation
+             | Bottom composer / Ready bar
 ```
 
-All major regions should be collapsible.
+There is one resizable, collapsible left sidebar and no right sidebar.
 
 ### Main Area
 
@@ -453,17 +481,16 @@ Players should not manually manage scene IDs or reply targets.
 
 ### Left Sidebar
 
-Keep this light.
-
-Initial concepts:
+Keep this light. Drag its right divider to resize it; drag past the minimum or use the upper-left toggle to hide it. Width and collapsed state are remembered per browser.
 
 ```text
 # table
+[party rows with Ready/combat state]
 
 Reference
 - NPCs
 - Locations
-- World Notes
+- Notes
 
 Tools
 - Cast Viewer
@@ -471,20 +498,11 @@ Tools
 - Map
 
 + Add
+
+Pilot Controls (only while Pilot Mode is on)
 ```
 
 Do not add multiple Discord-like channels without a real use case.
-
-### Right Sidebar
-
-Shared table information such as:
-
-- party members
-- connection state
-- Ready state
-- quick reference controls
-
-When Pilot Mode is enabled, Pilot controls appear here as an additional section.
 
 ### Bottom Bar
 
@@ -536,9 +554,9 @@ Built from `cast.json`, `cast.md`, transcript knowledge, and save-state discover
 
 Derived from `run-data.json`, `module.md`, `scenes.json`, or future dedicated location data.
 
-### World Notes
+### Notes
 
-Derived from authored module information and what the party has actually learned.
+Shared, player-written notes for loot, clues, plans, and reminders. Everyone at the table can add and edit; Notes are kept in the playthrough save and are not sent to the AI-DM.
 
 ### Module Viewer
 
@@ -620,8 +638,7 @@ Exit
 
 - collapsible app shell
 - shared AI-DM feed
-- reference/tools sidebar
-- party/Pilot sidebar
+- single sidebar: party, reference/tools, Pilot controls
 - composer
 - Ready system
 

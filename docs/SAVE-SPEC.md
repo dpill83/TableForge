@@ -271,6 +271,8 @@ Character portraits may originate from the cartridge but may be overridden by th
 
 The override belongs in save/profile data, not the cartridge.
 
+A player may rename their own character during play. The save updates the player's current character name and appends a `character_rename` session event ("Old is now known as New."). Existing messages keep the name stored when they were sent, preserving append-only history. Rename events are included in AI-DM narration, Pilot ask, and public-question context and in chat exports.
+
 ---
 
 ## 10. Shared Transcript
@@ -416,6 +418,13 @@ Metadata is saved atomically with narration and survives whole-database backups.
 Older messages acquire null metadata through the additive schema migration and
 retain their original text. Choice clicks edit only the local draft; Send records
 the final edited contribution through the existing player-message path.
+
+The first AI-DM narration is published together with one append-only
+`adventure_start` session event: the player who pressed Start Adventure, plus
+their optional start notes (possibly empty). Non-empty notes stay in future AI
+context. Saves created before Start Adventure existed have no such event and are
+unaffected. Save API responses include `started`, and `startPrompt` (the default
+start request) until the first narration is published.
 
 AI-DM outputs should be saved before or when published.
 
@@ -638,6 +647,12 @@ When revealed:
 
 Pilot access may remain available separately.
 
+The current implementation records reveals in `revealed_assets`. The shared
+table map adds `saves.table_map_asset_id` (the map everyone is viewing, or
+NULL) and `map_tokens` (one party-token position per revealed map, stored as
+0..1 image coordinates with who moved it and when). Both reference revealed
+assets only; see `MINIMAL-VTT-EXPLORATION.md`.
+
 ---
 
 ## 21. World Notes
@@ -702,9 +717,15 @@ Do not require players to manage these manually during ordinary play.
 
 TableForge does not need to store every combat turn.
 
-It preserves meaningful outcomes reported back to the AI-DM as append-only combat_outcome events; combat_skipped and combat_override events record intentional skips and Pilot overrides. These events appear in shared history without being duplicated as player contributions.
+Reports are append-only combat_outcome events. Later Pilot corrections are append-only combat_correction events, also included in public history and future AI context. Historical combat_skipped/combat_override events remain readable; new combats cannot skip outcomes or override readiness.
 
-SQLite combat_handoffs records associate each handoff with its save/session, phase (fighting, outcome_pending, resuming, failed, complete), accepted report or skip, submitting player, request identity, override flag, and resulting narration ID. Save snapshots expose the latest handoff as combat. The combat-outcome endpoint accepts handoffId, requestId, playerId, text or skip, and optional pilot/override flags. combat-retry accepts handoffId and playerId. Both use the existing generation pipeline. Ready requests in Combat Mode also carry handoffId, preventing delayed exploration or earlier-combat Ready requests from marking a new combat finished. Startup recovers interrupted narration to failed and migrates existing combat saves to fighting without changing transcript or events.
+SQLite combat_handoffs associates an encounter with its save/session, phase (fighting, reporting, resuming, failed, complete), reporter_id, editor_token, server draft, revision, accepted outcome, submitting player, request identity, and resulting narration ID. Legacy skipped/override columns remain for compatibility. Migration converts old outcome_pending records to fighting, preserves reports/events, and recovers interrupted resuming records to failed.
+
+POST combat-report accepts handoffId, playerId, editorToken, revision, action (claim, takeover, draft, return), and text for draft/return. Claims and takeovers increment revision atomically. Draft/return and combat-outcome require current reporter ownership plus the expected revision. A return clears ownership and preserves text. POST combat-outcome also takes requestId and the latest nonblank text; it saves that exact report before generation. POST combat-retry accepts handoffId and any valid playerId, uses the accepted outcome, and is harmless while already running or complete. Ready is rejected during combat.
+
+POST combat-correction requires a completed handoffId, playerId, pilot=true, and nonblank text. It preserves the original report, saves a labeled public correction, and sends it through the operational AI conversation. Corrections survive acknowledgment failure and do not change the public beat.
+
+Mode remains combat until successful aftermath publication. Accepted report/completion identities prevent duplicate aftermath publication; the generation deadline and startup recovery leave failed requests retryable.
 
 Possible data:
 
@@ -1200,6 +1221,14 @@ Implementation should preserve flexibility around these questions.
 ---
 
 ## 43. Core Invariants
+
+Public OOC exchanges are saved as `messages.kind = ooc` questions with a related
+`public_questions` record holding the original session, beat, source narration,
+immutable public context, status and answer. The request ID deduplicates retries.
+Each answer stays with its question even after narration advances. A worker token
+fences timed-out/interrupted attempts; restart marks pending questions retryable.
+Attached images use the existing save-owned attachment storage. Private Pilot
+exchanges remain in their player-owned thread and never enter public narration or OOC context.
 
 Unless explicitly changed later:
 
