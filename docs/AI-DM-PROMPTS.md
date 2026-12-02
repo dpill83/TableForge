@@ -43,7 +43,7 @@ future exports; there is no separate TableForge Stage 3 version constant to upda
 ## TableForge integration
 
 The console owns only the small versioned
-[`tableforge-integration-v1.md`](../prompts/tableforge-integration-v1.md) adapter.
+[`tableforge-integration-v3.md`](../prompts/tableforge-integration-v3.md) adapter.
 It precedes the complete cartridge prompt and explicitly overrides conflicting
 runtime assumptions while preserving Stage 3's narration and pacing philosophy:
 
