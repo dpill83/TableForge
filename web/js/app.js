@@ -1663,7 +1663,7 @@
     }
     $('pilotToggle').textContent='Pilot Mode: '+(state.pilot?'On':'Off');
     $('pilotPanel').classList.toggle('hidden',!state.pilot);
-    for(const tool of toolFrames) $(tool.button).classList.toggle('hidden',!state.pilot);
+    for(const tool of toolFrames) $(tool.button).classList.toggle('hidden',!state.pilot&&!tool.public);
     $('startPromptDetails').classList.toggle('hidden',!state.pilot);
     refreshContextFlag();
     if(!state.pilot){
@@ -2245,11 +2245,12 @@
       const params=new URLSearchParams({saveId:state.save?.save.id||'',playerId:state.identity||''});
       return `/scene-viewer/index.html?${params}`;
     },button:'showSceneViewer'},
-    {id:'moduleViewer',url:'/adventureforge-reader/index.html',button:'showModuleViewer'}
+    {id:'moduleViewer',url:'/adventureforge-reader/index.html',button:'showModuleViewer'},
+    {id:'travelViewer',url:'https://adventure-forge.pages.dev/travel',button:'showTravelViewer',public:true}
   ];
   const showTool=buttonId=>{
     const open=toolFrames.find(tool=>tool.button===buttonId)||null;
-    if(open&&(!state.pilot||!state.save||!state.identity)){
+    if(open&&!open.public&&(!state.pilot||!state.save||!state.identity)){
       if(!state.pilot){
         const title=open.id==='sceneViewer'?'Scene Viewer':open.id==='moduleViewer'?'Module Viewer':'Cast Viewer';
         modal(`<h3>${title}</h3><p>Enable Pilot Mode to inspect cartridge content, which may contain adventure spoilers.</p><div class="actions"><button class="btn" data-close>Close</button></div>`);
