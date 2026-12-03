@@ -1,5 +1,6 @@
 """Maps added during play live in the save and stay hidden until revealed."""
 import base64
+import json
 import unittest
 import urllib.error
 import urllib.request
@@ -101,6 +102,13 @@ class AddedMapTest(unittest.TestCase):
         self.assertIn(added['assetId'], state['tableMap']['tokens'])
         self.api(f'{self.path}/maps/{added["assetId"]}/remove', {'playerId': self.first, 'pilot': True})
         self.assertEqual(self.api(self.path)['tableMap'], {'assetId': None, 'tokens': {}})
+
+    def test_hidden_map_name_never_reaches_public_state(self):
+        self.prepare()
+        added = self.api(self.path + '/maps', self.upload(name='Secret lich vault'))
+        self.assertNotIn('Secret lich vault', json.dumps(self.api(self.path)))
+        self.api(f'{self.path}/maps/{added["assetId"]}/remove', {'playerId': self.first, 'pilot': True})
+        self.assertNotIn('Secret lich vault', json.dumps(self.api(self.path)))
 
     def test_remove_then_add_again_starts_hidden(self):
         self.prepare()

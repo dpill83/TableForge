@@ -1495,14 +1495,17 @@ def answer_public_question(save_id, request_id, token, context, session_id):
 
 
 def record_map_event(conn, save_id, player_id, kind, map_id, stamp):
-    row = conn.execute('SELECT name FROM added_maps WHERE id=?', (map_id,)).fetchone()
+    # Every client receives session events, so a map is named only once it is revealed.
+    detail = {'assetId': map_id}
+    if kind == 'asset_revealed':
+        detail['path'] = conn.execute('SELECT name FROM added_maps WHERE id=?', (map_id,)).fetchone()['name']
     # Maps can be prepared between sessions, when there is no session to log against.
     session = active_session(conn, save_id)
     if session:
         conn.execute('INSERT INTO session_events (save_id,session_id,player_id,kind,body,created_at) '
                      'VALUES (?,?,?,?,?,?)',
                      (save_id, session['id'], player_id, kind,
-                      json.dumps({'assetId': map_id, 'path': row['name']}), stamp))
+                      json.dumps(detail), stamp))
     conn.execute('UPDATE saves SET updated_at=? WHERE id=?', (stamp, save_id))
 
 
