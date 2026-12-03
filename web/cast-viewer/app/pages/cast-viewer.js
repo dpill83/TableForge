@@ -3,6 +3,7 @@
 import { copyToClipboard, flashCopied } from '../utility/clipboard.js';
 import { escapeHTML } from '../utility/escape.js';
 import { normalizeCharacter } from './cast-normalize.js';
+import { wirePortraitDrawer } from './cast-portrait-drawer.js';
 import {
     buildStatblockPrompt,
     shouldShowStatblockPrompt,
@@ -21,6 +22,7 @@ const TIER_ORDER = /** @type {Record<CastTier, number>} */ ({
     minor: 2,
     monster: 3,
 });
+const SORT_STORAGE_KEY = 'adventureForgeCastSortOrder';
 
 const $ = (id) => document.getElementById(id);
 
@@ -30,16 +32,26 @@ let data = null;
 const revealed = {};
 /** @type {Record<number, boolean>} */
 const blockOpen = {};
+let monstersFirst = false;
+
+try {
+    monstersFirst = localStorage.getItem(SORT_STORAGE_KEY) === 'monsters-first';
+} catch {
+    // The viewer still works when storage is unavailable.
+}
 
 const dom = {
     loader: /** @type {HTMLElement} */ ($('loader')),
-    styleBar: /** @type {HTMLElement} */ ($('styleBar')),
-    styleVal: /** @type {HTMLElement} */ ($('styleVal')),
-    copyMode: /** @type {HTMLElement} */ ($('copyMode')),
     castHost: /** @type {HTMLElement} */ ($('cast')),
-    styleToggle: /** @type {HTMLInputElement} */ ($('styleToggle')),
+    sortButton: /** @type {HTMLButtonElement} */ ($('castSort')),
     foot: /** @type {HTMLElement} */ ($('foot')),
 };
+
+const portraits = wirePortraitDrawer(
+    /** @type {HTMLDetailsElement} */ ($('portraitDrawer')),
+    dom.castHost,
+    index => revealed[index] === true,
+);
 
 wireJsonFileLoader({
     loader: dom.loader,
@@ -49,6 +61,7 @@ wireJsonFileLoader({
     pasteArea: /** @type {HTMLTextAreaElement} */ ($('pasteArea')),
 }, loadCast);
 
+// TableForge opens the viewer with the active save's mounted cartridge.
 const cartridge = new URLSearchParams(window.location.search);
 const saveId = cartridge.get('saveId');
 const playerId = cartridge.get('playerId');
@@ -66,11 +79,30 @@ if (saveId && playerId) {
         });
 }
 
-dom.styleToggle.addEventListener('change', () => {
-    $('copyModeLabel').textContent = dom.styleToggle.checked
-        ? 'Copy includes the art-style line'
-        : 'Copy is the prompt only';
+updateSortButton();
+dom.sortButton.addEventListener('click', () => {
+    monstersFirst = !monstersFirst;
+    updateSortButton();
+
+    const { firstElementChild, lastElementChild } = dom.castHost;
+    if (firstElementChild && firstElementChild !== lastElementChild) {
+        dom.castHost.append(firstElementChild);
+    }
+
+    try {
+        localStorage.setItem(SORT_STORAGE_KEY, monstersFirst ? 'monsters-first' : 'bbeg-first');
+    } catch {
+        // Keep the selected order for this page when storage is unavailable.
+    }
 });
+
+function updateSortButton() {
+    $('castSortIcon').textContent = monstersFirst ? '↑' : '↓';
+    $('castSortLabel').textContent = monstersFirst ? 'Monsters first' : 'BBEG first';
+    dom.sortButton.title = monstersFirst
+        ? 'Reverse cast order to show the BBEG first'
+        : 'Reverse cast order to show monsters first';
+}
 
 /**
  * @param {string} text
@@ -118,6 +150,8 @@ function loadCast(text) {
         delete blockOpen[+key];
     }
 
+    dom.castHost.replaceChildren();
+    portraits.load(data);
     render();
 }
 
@@ -142,27 +176,23 @@ function render() {
         : 'Every named character below. The villain is sealed until you reveal it — safe to keep open during prep.';
     dom.loader.style.display = 'none';
 
-    if (data.style) {
-        dom.styleVal.textContent = data.style;
-        dom.styleBar.classList.add('show');
+    const sections = [
+        { label: 'People', entries: people },
+        { label: 'Monsters', entries: monsters },
+    ];
+    if (monstersFirst) {
+        sections.reverse();
     }
 
-    dom.copyMode.classList.add('show');
-    dom.castHost.replaceChildren();
-
-    if (people.length) {
-        dom.castHost.appendChild(buildSectionHeading('People'));
-
-        for (const { member, index } of people) {
-            dom.castHost.appendChild(buildCharacterCard(member, index));
-        }
-    }
-
-    if (monsters.length) {
-        dom.castHost.appendChild(buildSectionHeading('Monsters'));
-
-        for (const { member, index } of monsters) {
-            dom.castHost.appendChild(buildCharacterCard(member, index));
+    for (const { label, entries } of sections) {
+        if (entries.length) {
+            const group = document.createElement('section');
+            group.className = 'cast-group';
+            group.appendChild(buildSectionHeading(label));
+            for (const { member, index } of entries) {
+                group.appendChild(buildCharacterCard(member, index));
+            }
+            dom.castHost.appendChild(group);
         }
     }
 
@@ -187,10 +217,6 @@ function buildSectionHeading(label) {
     heading.className = 'cast-section';
     heading.textContent = label;
     return heading;
-}
-
-function styleLine() {
-    return dom.styleToggle.checked && data?.style ? `${data.style}\n\n` : '';
 }
 
 /**
@@ -224,6 +250,7 @@ function buildCharacterCard(member, index) {
  */
 function refreshCharacterCard(member, index, card) {
     card.replaceWith(buildCharacterCard(member, index));
+    portraits.syncMembers();
 }
 
 /**
@@ -293,6 +320,18 @@ function buildCharacterBody(member, index, card) {
         body.appendChild(role);
     }
 
+    const identity = [
+        member.gender && `Gender: ${member.gender}`,
+        member.pronouns && `Pronouns: ${member.pronouns}`,
+        member.visualPresentation && `Presentation: ${member.visualPresentation}`,
+    ].filter(Boolean);
+    if (identity.length) {
+        const details = document.createElement('p');
+        details.className = 'cast-identity';
+        details.textContent = identity.join(' · ');
+        body.appendChild(details);
+    }
+
     if (member.look) {
         const look = document.createElement('div');
         look.className = 'look';
@@ -317,9 +356,7 @@ function buildCharacterBody(member, index, card) {
         body.appendChild(buildStatblockPromptBlock(member));
     }
 
-    if (member.portraitPrompt) {
-        body.appendChild(buildPortraitBlock(member.portraitPrompt, member.kind === 'monster'));
-    }
+    body.appendChild(portraits.buildCardPrompt(index));
 
     return body;
 }
@@ -420,40 +457,6 @@ function buildStatblockPromptBlock(member) {
         actions.appendChild(copyBlock);
     }
 
-    wrap.appendChild(actions);
-
-    return wrap;
-}
-
-/**
- * @param {string} portraitPrompt
- * @param {boolean} isMonster
- */
-function buildPortraitBlock(portraitPrompt, isMonster) {
-    const wrap = document.createElement('div');
-    wrap.className = 'portrait';
-    wrap.innerHTML = isMonster
-        ? '<p class="sec-lab portrait"><span class="dot"></span>Token prompt</p>'
-        : '<p class="sec-lab portrait"><span class="dot"></span>Portrait prompt</p>';
-
-    const prompt = document.createElement('div');
-    prompt.className = 'prompt';
-    prompt.textContent = portraitPrompt;
-    wrap.appendChild(prompt);
-
-    const actions = document.createElement('div');
-    actions.className = 'prompt-actions';
-
-    const btn = document.createElement('button');
-    btn.className = 'copy-btn';
-    btn.textContent = isMonster ? 'Copy token prompt' : 'Copy portrait prompt';
-    btn.addEventListener('click', () => {
-        copyToClipboard(styleLine() + portraitPrompt)
-            .then(() => flashCopied(btn, true))
-            .catch(() => flashCopied(btn, false));
-    });
-
-    actions.appendChild(btn);
     wrap.appendChild(actions);
 
     return wrap;

@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Cast Viewer — TableForge</title>
+<link rel="stylesheet" href="./app/pages/cast-portrait.css">
 <style>
   :root {
     --void: #0b0d0f;
@@ -37,9 +38,13 @@
   .wrap { max-width: 800px; margin: 0 auto; padding: 0 18px; }
 
   header.mast { padding: 48px 0 28px; border-bottom: 1px solid var(--soot); margin-bottom: 8px; }
+  .mast-tools {
+    display: flex; align-items: center; justify-content: space-between;
+    flex-wrap: wrap; gap: 8px 16px; margin-bottom: 8px;
+  }
   .eyebrow {
     font-family: var(--mono); font-size: 11px; letter-spacing: 3px;
-    text-transform: uppercase; color: var(--ice); margin: 0 0 14px;
+    text-transform: uppercase; color: var(--ice); margin: 0;
   }
   h1.title {
     font-family: var(--serif); font-weight: 600;
@@ -54,7 +59,7 @@
     text-transform: uppercase; color: var(--ice); margin: 28px 0 4px;
     padding-bottom: 8px; border-bottom: 1px solid var(--soot);
   }
-  .cast-section:first-child { margin-top: 8px; }
+  .cast-group:first-child .cast-section { margin-top: 8px; }
 
   /* Loader */
   .loader {
@@ -73,6 +78,11 @@
   }
   .btn:hover { border-color: var(--ice); color: #fff; }
   .btn.primary { background: var(--ice); color: var(--void); border-color: var(--ice); font-weight: 600; }
+  .btn.cast-sort {
+    display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 8px 12px;
+  }
+  .cast-sort:focus-visible { outline: 2px solid var(--ice); outline-offset: 2px; }
+  .cast-sort-icon { color: var(--ice); font-size: 16px; }
   textarea.paste {
     width: 100%; margin-top: 12px; background: var(--void); border: 1px solid var(--smoke);
     border-radius: 7px; color: var(--bone); font-family: var(--mono); font-size: 12px;
@@ -80,33 +90,8 @@
   }
   textarea.paste.show { display: block; }
 
-  /* Style bar */
-  .stylebar {
-    display: none; margin: 20px 0 4px; padding: 14px 16px; background: var(--ash);
-    border: 1px solid var(--soot); border-left: 3px solid var(--ice); border-radius: 8px;
-  }
-  .stylebar.show { display: block; }
-  .stylebar .lab {
-    font-family: var(--mono); font-size: 10.5px; letter-spacing: 1.5px;
-    text-transform: uppercase; color: var(--ice); margin: 0 0 6px;
-  }
-  .stylebar .val { font-size: 13px; color: var(--bone-dim); font-style: italic; }
-
-  /* Copy toggle */
-  .copymode {
-    display: none; align-items: center; gap: 10px; margin: 12px 0 24px;
-    font-size: 13px; color: var(--bone-dim);
-  }
-  .copymode.show { display: flex; }
-  .switch { position: relative; width: 42px; height: 22px; flex-shrink: 0; }
-  .switch input { display: none; }
-  .switch .track { position: absolute; inset: 0; background: var(--soot); border-radius: 22px; transition: background 0.15s; }
-  .switch .knob { position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; background: var(--bone-dim); border-radius: 50%; transition: transform 0.15s, background 0.15s; }
-  .switch input:checked + .track { background: var(--ice); }
-  .switch input:checked + .track .knob { transform: translateX(20px); background: var(--void); }
-
   /* Cast cards */
-  .cast { display: flex; flex-direction: column; gap: 16px; }
+  .cast, .cast-group { display: flex; flex-direction: column; gap: 16px; }
   .char {
     border: 1px solid var(--soot); border-radius: 12px; background: var(--ash);
     overflow: hidden; transition: border-color 0.2s;
@@ -158,6 +143,7 @@
   }
   .reseal:hover { border-color: var(--villain); color: var(--villain); }
   .role { font-size: 13px; color: var(--bone-dim); font-style: italic; margin: 0 0 14px; }
+  .cast-identity { font-size: 12px; color: var(--bone-dim); margin: 0 0 10px; overflow-wrap: anywhere; }
   .appears {
     font-family: var(--mono); font-size: 11.5px; color: var(--ice);
     margin: 0 0 14px;
@@ -234,7 +220,14 @@
 <div class="wrap">
 
   <header class="mast">
-    <p class="eyebrow">Cast Viewer</p>
+    <div class="mast-tools">
+      <p class="eyebrow">Cast Viewer</p>
+      <button class="btn cast-sort" id="castSort" type="button" aria-controls="cast"
+          title="Reverse cast order to show monsters first">
+        <span class="cast-sort-icon" id="castSortIcon" aria-hidden="true">↓</span>
+        <span id="castSortLabel">BBEG first</span>
+      </button>
+    </div>
     <h1 class="title" id="advTitle"><span class="empty">No cast loaded</span></h1>
     <p class="lede" id="advLede">Load a cast file to see every named character and monster — look, stats, and a portrait or token prompt to copy. The villain stays sealed until you choose to reveal it, so it's safe to have open during prep.</p>
   </header>
@@ -249,18 +242,75 @@
     <textarea class="paste" id="pasteArea" placeholder="Paste the cast JSON here, then click Choose file → Load pasted text..."></textarea>
   </div>
 
-  <div class="stylebar" id="styleBar">
-    <p class="lab">Art style — prepended to portrait / token prompts when the toggle is on</p>
-    <p class="val" id="styleVal"></p>
-  </div>
-
-  <label class="copymode" id="copyMode">
-    <span class="switch">
-      <input type="checkbox" id="styleToggle" checked>
-      <span class="track"><span class="knob"></span></span>
-    </span>
-    <span id="copyModeLabel">Copy includes the art-style line</span>
-  </label>
+  <details class="portrait-drawer" id="portraitDrawer" hidden>
+    <summary>Portrait Customization</summary>
+    <div class="portrait-controls">
+      <svg class="portrait-svg-defs" aria-hidden="true">
+        <defs>
+          <g id="portraitSilhouette">
+            <path class="portrait-figure" d="M43 27h14l2 8 16 6 8 32-7 5-10-24 1 27-4 25-1 25 7 5H54l-4-42-4 42H31l7-5-1-25-4-25 1-27-10 24-7-5 8-32 16-6z"/>
+            <path class="portrait-detail" d="M41 51l9 9 9-9M50 60v17M35 75h30"/>
+            <path class="portrait-figure" d="M36 16c0-8 5-13 14-13s14 5 14 13l-2 9-5 6H43l-5-6z"/>
+            <path class="portrait-detail" d="M40 17h6m8 0h6m-12 8h4"/>
+          </g>
+          <path id="portraitSurroundings" d="M-200 137h500M-200 115l65-11 38 10 62-33 31 27 34-16 26 20 40-43 42 45 37-24 43 16 82-25"/>
+        </defs>
+      </svg>
+      <div class="portrait-scope">
+        <label for="portraitScope">Settings for</label>
+        <select id="portraitScope" aria-describedby="portraitScopeStatus"></select>
+        <p class="portrait-hint" id="portraitScopeStatus" role="status"></p>
+      </div>
+      <label class="portrait-motif" id="portraitMotifLabel">
+        <input type="checkbox" id="portraitMotifToggle" checked>
+        <span>Include adventure visual motif <span class="portrait-hint" id="portraitMotifText"></span></span>
+      </label>
+      <div class="portrait-framing-layout">
+        <div class="portrait-framing-options">
+          <fieldset>
+            <legend>Aspect ratio</legend>
+            <div class="portrait-choices" id="portraitRatios"></div>
+          </fieldset>
+          <fieldset>
+            <legend>Shot type</legend>
+            <label class="portrait-original-shot" id="portraitOriginalShotLabel">
+              <input type="radio" name="portrait-shot" value="original">
+              Use original cast framing
+            </label>
+            <div class="portrait-choices" id="portraitShots"></div>
+          </fieldset>
+        </div>
+        <figure class="portrait-composition">
+          <figcaption>Composition preview</figcaption>
+          <div class="portrait-preview-area">
+            <svg id="portraitComposition" aria-hidden="true" viewBox="0 0 49 49">
+              <g class="portrait-scenery"><use href="#portraitSurroundings"/></g>
+              <use href="#portraitSilhouette"/>
+            </svg>
+          </div>
+          <p class="portrait-hint" id="portraitCompositionCaption"></p>
+        </figure>
+      </div>
+      <fieldset>
+        <legend>Style adjectives <span class="portrait-hint">(optional)</span></legend>
+        <div class="portrait-chips" id="portraitChips"></div>
+        <div class="portrait-chips" id="portraitCustomChips"></div>
+        <form class="portrait-adjective-form" id="portraitAdjectiveForm">
+          <input id="portraitAdjective" type="text" maxlength="60" placeholder="Custom adjective" aria-label="Custom adjective">
+          <button type="submit" class="btn">Add</button>
+        </form>
+      </fieldset>
+      <label class="portrait-field" for="portraitDirection">Additional direction <span class="portrait-hint">(optional)</span></label>
+      <textarea id="portraitDirection" rows="3" placeholder="Pose, lighting, expression, background, or atmosphere"></textarea>
+      <label class="portrait-field" id="portraitPromptLabel" for="portraitPrompt">Prompt preview</label>
+      <textarea id="portraitPrompt" rows="8" readonly></textarea>
+      <div class="prompt-actions">
+        <button id="portraitCopy" class="copy-btn" type="button">Copy Prompt</button>
+        <button id="portraitResetMember" class="btn" type="button" hidden>Reset member to adventure defaults</button>
+        <button id="portraitResetAll" class="btn" type="button">Reset all portrait settings</button>
+      </div>
+    </div>
+  </details>
 
   <div class="cast" id="cast"></div>
 
