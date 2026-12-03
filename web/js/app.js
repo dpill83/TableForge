@@ -161,7 +161,7 @@
   };
   // Backups copy the whole save database on the host; restore always backs up the current data first.
   const byteLabel = n => n<1024*1024?`${Math.max(1,Math.round(n/1024))} KB`:`${(n/1024/1024).toFixed(1)} MB`;
-  const backupCounts = c => [[c.saves,'save'],[c.messages,'message'],[c.portraits,'portrait'],[c.images,'illustration'],[c.attachments,'attachment'],[c.notes,'party note']].map(([n,word])=>`${tokenLabel(n)} ${word}${n===1?'':'s'}`).join(' · ');
+  const backupCounts = c => [[c.saves,'save'],[c.messages,'message'],[c.portraits,'portrait'],[c.images,'illustration'],[c.attachments,'attachment'],[c.maps||0,'added map'],[c.notes,'party note']].map(([n,word])=>`${tokenLabel(n)} ${word}${n===1?'':'s'}`).join(' · ');
   const showBackups = async () => {
     const list=$('backupList');
     let result;
@@ -599,7 +599,7 @@
   // Shared table map: a panel beside chat. Pan and zoom stay on this screen;
   // the chosen map and the party token are shared through the save.
   const mapUi={assets:[],assetsFor:null,triedFor:null,loading:null,loadError:'',queued:null,sending:false,pending:false,timer:null,status:'',error:false,selectKey:'',restoredFor:null,revealsFor:null};
-  const mapAssetName=asset=>asset.path.split('/').at(-1);
+  const mapAssetName=asset=>asset.name||asset.path.split('/').at(-1);
   const mapOpen=()=>!$('mapPanel').classList.contains('hidden');
   const setMapOpen=open=>{
     if(open!==mapOpen())feedAnchor.prepare();
@@ -666,8 +666,8 @@
     const s=state.save;if(!s||!state.identity||!mapOpen())return;
     const shared=s.tableMap||{assetId:null},key=`${s.save.id}|${state.identity}`;
     const missing=!!shared.assetId&&!(mapUi.assetsFor===key&&mapUi.assets.some(asset=>asset.id===shared.assetId))&&mapUi.triedFor!==shared.assetId;
-    // A Pilot revealing another map adds a session event; refresh the list then.
-    const reveals=(s.events||[]).filter(event=>event.kind==='asset_revealed').map(event=>event.id).join(',');
+    // A Pilot revealing or removing a map adds a session event; refresh the list then.
+    const reveals=(s.events||[]).filter(event=>event.kind==='asset_revealed'||event.kind==='map_removed').map(event=>event.id).join(',');
     if(refresh||mapUi.assetsFor!==key||missing||mapUi.revealsFor!==reveals){
       if(missing)mapUi.triedFor=shared.assetId;
       mapUi.loading??=request(`saves/${s.save.id}/assets?playerId=${encodeURIComponent(state.identity)}`)
@@ -813,7 +813,7 @@
     $('partyList').querySelector('.portrait-button')?.addEventListener('click',openPortraitEditor);
     $('illustrateScene').disabled=!state.identity||!s.messages.some(m=>m.kind==='ai');
     // Rebuild the feed only when its content changes, so Ready/typing updates keep the reading position.
-    const feed=$('feed'),feedKey=JSON.stringify([s.save.id,state.identity,canRead,s.messages.map(m=>[m.id,m.body.length,m.ooc,m.choices,m.image_id,!!s.images?.some(i=>i.id===m.image_id),s.attachments?.filter(a=>a.messageId===m.id).map(a=>a.id).join()]),s.players.map(p=>[p.id,p.character,p.portraitUrl]),s.events.filter(e=>['adventure_start','combat_outcome','combat_skipped','combat_override','combat_correction','character_rename'].includes(e.kind))]);
+    const feed=$('feed'),feedKey=JSON.stringify([s.save.id,state.identity,canRead,s.messages.map(m=>[m.id,m.body.length,m.ooc,m.choices,m.image_id,!!s.images?.some(i=>i.id===m.image_id),s.attachments?.filter(a=>a.messageId===m.id).map(a=>`${a.id}:${!!a.inMaps}`).join()]),state.pilot,s.players.map(p=>[p.id,p.character,p.portraitUrl]),s.events.filter(e=>['adventure_start','combat_outcome','combat_skipped','combat_override','combat_correction','character_rename'].includes(e.kind))]);
     const feedChanged=feedKey!==state.feedKey,sameSave=state.feedSaveId===s.save.id,previousIds=new Set(state.feedKey?[...$('feedInner').children].map(el=>el.id):[]);
     const followLatest=state.followLatest!==false;
     if(feedChanged){
@@ -907,6 +907,15 @@
           holder.append(chatImageThumbnail(`/api/saves/${encodeURIComponent(s.save.id)}/attachments/${encodeURIComponent(attachment.id)}`,alt));
         });
         row.querySelector('.message-body').prepend(holder);
+        if(state.pilot&&s.mapAdditions)attachments.forEach((attachment,index)=>{
+          const which=attachments.length>1?` image ${index+1}`:'';
+          const promote=document.createElement('button');
+          promote.type='button';promote.className='btn small add-to-maps';
+          promote.textContent=attachment.inMaps?`In Maps${which&&':'+which}`:`Add${which} to Maps`;
+          promote.disabled=!!attachment.inMaps;
+          promote.onclick=()=>promoteToMap(attachment.id,m.body);
+          row.querySelector('.message-actions').append(promote);
+        });
       }
       row.querySelector('.copy-message').onclick=async event=>{
         const button=event.currentTarget;
@@ -1709,6 +1718,8 @@
       $('moduleViewer').src='about:blank';
       $('moduleViewer').dataset.ready='false';
     }
+    // Pilot-only message actions follow the toggle without waiting for new table activity.
+    render();
   };
   let sceneDialog=null;
   const imageDialogActive = dialog => sceneDialog===dialog&&!!$('sceneImageDialog')&&state.pilot&&state.identity===dialog.playerId&&state.save?.save.id===dialog.saveId;
@@ -1996,21 +2007,65 @@
     const poll=()=>{if(dialog.isConnected&&state.pilot){refresh().finally(()=>setTimeout(poll,900));}};
     setTimeout(poll,900);
   };
+  const promoteToMap=(attachmentId,caption)=>{
+    if(!state.save||!state.identity||!state.pilot)return;
+    const saveId=state.save.save.id,suggested=String(caption||'').trim().split('\n')[0].slice(0,80)||'Map';
+    modal('<h3>Add to Maps</h3><p class="muted">The party has already seen this image in chat, so it appears in everyone\'s Maps right away.</p><form id="promoteMapForm"><label>Map name<input id="promoteMapName" maxlength="80" required></label><p id="promoteMapError" class="binding-issue" role="alert"></p><div class="actions"><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" type="submit">Add to Maps</button></div></form>');
+    const form=$('promoteMapForm'),input=$('promoteMapName'),error=$('promoteMapError');
+    input.value=suggested;input.select();
+    form.onsubmit=async event=>{
+      event.preventDefault();
+      const submit=form.querySelector('[type="submit"]');submit.disabled=true;error.textContent='';
+      try{
+        await request(`saves/${saveId}/maps`,{playerId:state.identity,pilot:true,name:input.value,attachmentId});
+        if(form.isConnected)$('modalRoot').replaceChildren();
+        if(state.save?.save.id===saveId){state.save=await request('saves/'+saveId);render();}
+      }catch(failure){error.textContent=failure.message;submit.disabled=false;}
+    };
+  };
   const openMaps=async()=>{
     if(!state.save||!state.identity)return;
-    const pilot=state.pilot;
+    const pilot=state.pilot,saveId=state.save.save.id;
     let result;
-    try{result=await request(`saves/${state.save.save.id}/assets?playerId=${encodeURIComponent(state.identity)}${pilot?'&pilot=true':''}`);}
+    try{result=await request(`saves/${saveId}/assets?playerId=${encodeURIComponent(state.identity)}${pilot?'&pilot=true':''}`);}
     catch(error){return notify(error);}
-    const items=result.assets.map(asset=>`<section class="note-card" data-asset="${esc(asset.id)}"><div class="row"><strong>${esc(asset.path.split('/').at(-1))}</strong><span>${asset.revealed?'Revealed':pilot?'Pilot only':''}</span></div><img src="${esc(asset.url)}" alt="${esc(asset.path.split('/').at(-1))}" style="display:block;max-width:100%;max-height:65vh;margin:12px auto">${pilot&&!asset.revealed?'<div class="actions"><button class="btn primary reveal-asset">Reveal to players</button></div>':''}${asset.revealed?'<div class="actions"><button class="btn table-map-asset">Show on table map</button></div>':''}</section>`).join('');
-    modal(`<h3>${pilot?'Cartridge Maps':'Maps'}</h3><p class="muted">${pilot?'Cartridge images stay hidden until a Pilot reveals them.':'Only maps revealed to the party appear here.'}</p><div class="note-list">${items||`<p>${pilot?'This cartridge has no packaged image assets.':'No maps have been revealed to the party.'}</p>`}</div><div class="actions"><button class="btn" data-close>Close</button></div>`,'wide');
+    const items=result.assets.map(asset=>{
+      const name=mapAssetName(asset);
+      const actions=pilot?[asset.revealed?'':'<button class="btn primary reveal-asset">Reveal to players</button>',asset.added?'<button class="btn remove-map">Remove</button>':''].join(''):'';
+      const show=asset.revealed?'<button class="btn table-map-asset">Show on table map</button>':'';
+      return `<section class="note-card" data-asset="${esc(asset.id)}" data-name="${esc(name)}"><div class="row"><strong>${esc(name)}</strong><span>${asset.revealed?'Revealed':pilot?'Pilot only':''}</span></div>${asset.added?`<div class="muted">Added during play by ${esc(asset.addedBy)} · ${esc(new Date(asset.addedAt).toLocaleString())}</div>`:''}<img src="${esc(asset.url)}" alt="${esc(name)}" style="display:block;max-width:100%;max-height:65vh;margin:12px auto">${actions||show?`<div class="actions">${actions}${show}</div>`:''}</section>`;
+    }).join('');
+    const addForm=!pilot?'':!result.canAddMaps?'<p class="muted">Restart the TableForge server to add maps during play.</p>':'<form id="addMapForm" class="note-card"><strong>Add a map to this playthrough</strong><p class="muted">PNG, JPEG, or WebP up to 20 MB. It stays hidden until you reveal it, and the cartridge is not changed.</p><label>Image<input id="addMapFile" type="file" accept="image/png,image/jpeg,image/webp" required></label><label>Map name<input id="addMapName" maxlength="80" required></label><p id="addMapError" class="binding-issue" role="alert"></p><div class="actions"><button class="btn primary" type="submit">Add map</button></div></form>';
+    modal(`<h3>Maps</h3><p class="muted">${pilot?'Maps stay hidden from players until a Pilot reveals them.':'Only maps revealed to the party appear here.'}</p><div class="note-list">${items||`<p>${pilot?'This playthrough has no maps yet.':'No maps have been revealed to the party.'}</p>`}${addForm}</div><div class="actions"><button class="btn" data-close>Close</button></div>`,'wide');
+    const form=$('addMapForm');
+    if(form){
+      const file=$('addMapFile'),name=$('addMapName'),error=$('addMapError');
+      file.onchange=()=>{if(file.files[0]&&!name.value.trim())name.value=file.files[0].name.replace(/\.[^.]+$/,'').slice(0,80);};
+      form.onsubmit=async event=>{
+        event.preventDefault();
+        const chosen=file.files[0],submit=form.querySelector('[type="submit"]');
+        error.textContent='';
+        if(!chosen||!['image/png','image/jpeg','image/webp'].includes(chosen.type)||chosen.size>20*1024*1024){error.textContent='Choose a PNG, JPEG, or WebP image up to 20 MB.';return;}
+        submit.disabled=true;submit.textContent='Adding…';
+        try{
+          await request(`saves/${saveId}/maps`,{playerId:state.identity,pilot:true,name:name.value,image:{mime:chosen.type,data:await bytes64(chosen)}});
+          if(form.isConnected)await openMaps();
+        }catch(failure){error.textContent=failure.message;submit.disabled=false;submit.textContent='Add map';}
+      };
+    }
     $('modalRoot').querySelectorAll('.table-map-asset').forEach(button=>button.onclick=()=>{
       const assetId=button.closest('[data-asset]').dataset.asset;$('modalRoot').replaceChildren();showOnTableMap(assetId);
     });
     $('modalRoot').querySelectorAll('.reveal-asset').forEach(button=>button.onclick=async()=>{
       const assetId=button.closest('[data-asset]').dataset.asset;
-      if(!confirm('Reveal this cartridge image to every player in this save?'))return;
-      try{await request(`saves/${state.save.save.id}/assets/${assetId}/reveal`,{playerId:state.identity,pilot:true});await openMaps();}
+      if(!confirm('Reveal this map to every player in this save?'))return;
+      try{await request(`saves/${saveId}/assets/${assetId}/reveal`,{playerId:state.identity,pilot:true});await openMaps();}
+      catch(error){notify(error);}
+    });
+    $('modalRoot').querySelectorAll('.remove-map').forEach(button=>button.onclick=async()=>{
+      const card=button.closest('[data-asset]');
+      if(!confirm(`Remove "${card.dataset.name}" from Maps for everyone?`))return;
+      try{await request(`saves/${saveId}/maps/${card.dataset.asset}/remove`,{playerId:state.identity,pilot:true});await openMaps();}
       catch(error){notify(error);}
     });
   };

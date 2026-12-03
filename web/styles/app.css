@@ -796,6 +796,7 @@ body.sidebar-dragging iframe{pointer-events:none}
 .status-strong{color:#d6dbe0}
 
 /* overlays */
+#addMapForm label,#promoteMapForm label{display:grid;gap:6px;margin:10px 0}
 .scene-image{display:block;max-width:100%;width:600px;height:auto;border-radius:10px;margin:12px 0;border:1px solid var(--border)}
 .chat-image-thumbnail,.chat-image-viewer button{display:block;padding:0;border:0;background:none;cursor:zoom-in}
 .chat-image-thumbnail{max-width:100%}

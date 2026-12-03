@@ -655,6 +655,12 @@ assets only; see `MINIMAL-VTT-EXPLORATION.md`.
 
 ---
 
+### Maps added during play
+
+A Pilot may add a map to a save without changing the cartridge, by uploading an image or promoting one already shared in chat. Uploads stay hidden until revealed; chat images are revealed immediately. The image bytes live in the save database (`added_maps`), so backups include them. Removing a map hides it and keeps the stored row.
+
+---
+
 ## 21. World Notes
 
 World Notes may be saved as structured discovered entries.

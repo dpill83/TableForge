@@ -39,6 +39,7 @@ import public_questions
 import read_aloud
 import facts
 import chapters
+import save_maps
 from local_config import load_env
 
 ROOT = Path(__file__).resolve().parent
@@ -368,6 +369,7 @@ def initialize():
 
         combat.initialize(conn, utc())
         table_map.initialize(conn)
+        save_maps.initialize(conn)
 
 
 def package_manifest(files):
@@ -687,6 +689,7 @@ def snapshot(conn, save_id, pilot_player_id=None):
         player['portraitUrl'] = (f'/api/saves/{save_id}/players/{player["id"]}/portrait?v={quote(portraits[player["id"]], safe="")}'
                                  if player['id'] in portraits else None)
     messages = [dict(row) for row in conn.execute('SELECT * FROM messages WHERE save_id=? ORDER BY id', (save_id,))]
+    shared_maps = save_maps.shared_attachments(conn, save_id)
     questions = public_questions.visible(conn, save_id)
     for message in messages:
         message['choices'] = json.loads(message.pop('choices_json') or 'null')
@@ -712,7 +715,9 @@ def snapshot(conn, save_id, pilot_player_id=None):
             'SELECT id,category,title,body,created_by,created_at,updated_by,updated_at,revision,client_key FROM party_notes '
             'WHERE save_id=? AND removed_at IS NULL ORDER BY category, title COLLATE NOCASE, id', (save_id,))],
         'activity': activity(save_id),
-        'attachments': [{'id': row['id'], 'messageId': row['message_id'], 'mime': row['mime'], 'position': row['position']}
+        'mapAdditions': True,
+        'attachments': [{'id': row['id'], 'messageId': row['message_id'], 'mime': row['mime'], 'position': row['position'],
+                         'inMaps': row['id'] in shared_maps}
                         for row in conn.execute(
                             'SELECT id,message_id,mime,position FROM chat_images WHERE save_id=? ORDER BY message_id,position',
                             (save_id,))],
@@ -1489,6 +1494,49 @@ def answer_public_question(save_id, request_id, token, context, session_id):
                          (utc(), 'Public question failed; retry is available', audit_id))
 
 
+def record_map_event(conn, save_id, player_id, kind, map_id, stamp):
+    # Every client receives session events, so a map is named only once it is revealed.
+    detail = {'assetId': map_id}
+    if kind == 'asset_revealed':
+        detail['path'] = conn.execute('SELECT name FROM added_maps WHERE id=?', (map_id,)).fetchone()['name']
+    # Maps can be prepared between sessions, when there is no session to log against.
+    session = active_session(conn, save_id)
+    if session:
+        conn.execute('INSERT INTO session_events (save_id,session_id,player_id,kind,body,created_at) '
+                     'VALUES (?,?,?,?,?,?)',
+                     (save_id, session['id'], player_id, kind,
+                      json.dumps(detail), stamp))
+    conn.execute('UPDATE saves SET updated_at=? WHERE id=?', (stamp, save_id))
+
+
+def add_map(conn, save_id, payload):
+    """Add an uploaded image, or one already shared in chat, to this save's Maps."""
+    player = require_player(snapshot(conn, save_id), payload.get('playerId'))
+    if payload.get('pilot') is not True:
+        raise ValueError('Enable Pilot Mode to add a map')
+    name = save_maps.clean_name(payload.get('name'))
+    attachment_id = payload.get('attachmentId')
+    if attachment_id is not None:
+        row = conn.execute('SELECT mime,image FROM chat_images WHERE save_id=? AND id=?',
+                           (save_id, str(attachment_id))).fetchone()
+        if not row:
+            raise ValueError('Choose an image shared in this chat')
+        mime, data = row['mime'], row['image']
+        attachment_id = str(attachment_id)
+    else:
+        images = decode_chat_images(payload)
+        if len(images) != 1:
+            raise ValueError('Choose a PNG, JPEG, or WebP image up to 20 MB')
+        mime, data = images[0]
+    stamp = utc()
+    map_id, changed, revealed = save_maps.add(conn, save_id, player['id'], name, mime, data, stamp, attachment_id)
+    if changed:
+        record_map_event(conn, save_id, player['id'], 'map_added', map_id, stamp)
+    if revealed:
+        record_map_event(conn, save_id, player['id'], 'asset_revealed', map_id, stamp)
+    return {'assetId': map_id, 'added': changed}
+
+
 class Handler(BaseHTTPRequestHandler):
     def respond(self, value, code=200):
         body = json.dumps(value).encode()
@@ -1886,7 +1934,12 @@ class Handler(BaseHTTPRequestHandler):
                     state = snapshot(conn, save_id)
                     player = require_player(state, payload.get('playerId'))
                     if payload.get('pilot') is not True:
-                        raise ValueError('Enable Pilot Mode to reveal a cartridge asset')
+                        raise ValueError('Enable Pilot Mode to reveal a map')
+                    if asset_id.startswith(save_maps.PREFIX):
+                        stamp = utc()
+                        if save_maps.reveal(conn, save_id, asset_id, player['id'], stamp):
+                            record_map_event(conn, save_id, player['id'], 'asset_revealed', asset_id, stamp)
+                        return self.respond({'revealed': True, 'assetId': asset_id})
                     assets = {asset['id']: asset for asset in package_assets(stored_cartridge_files(state['cartridge']['id']))}
                     asset = assets.get(asset_id)
                     if not asset:
@@ -1903,6 +1956,17 @@ class Handler(BaseHTTPRequestHandler):
                                       json.dumps({'assetId': asset_id, 'path': asset['path']}), stamp))
                         conn.execute('UPDATE saves SET updated_at=? WHERE id=?', (stamp, save_id))
                     return self.respond({'revealed': True, 'assetId': asset_id})
+                if len(parts) == 4 and parts[:2] == ['api', 'saves'] and parts[3] == 'maps':
+                    return self.respond(add_map(conn, parts[2], payload))
+                if len(parts) == 6 and parts[:2] == ['api', 'saves'] and parts[3] == 'maps' and parts[5] == 'remove':
+                    save_id, map_id = parts[2], parts[4]
+                    player = require_player(snapshot(conn, save_id), payload.get('playerId'))
+                    if payload.get('pilot') is not True:
+                        raise ValueError('Enable Pilot Mode to remove a map')
+                    stamp = utc()
+                    save_maps.remove(conn, save_id, map_id, player['id'], stamp)
+                    record_map_event(conn, save_id, player['id'], 'map_removed', map_id, stamp)
+                    return self.respond({'removed': True, 'assetId': map_id})
                 if len(parts) != 4 or parts[:2] != ['api', 'saves']:
                     return self.send_error(404)
                 save_id, action = parts[2:]
@@ -2131,15 +2195,20 @@ class Handler(BaseHTTPRequestHandler):
             assets = package_assets(files)
             revealed = {row['asset_id'] for row in conn.execute(
                 'SELECT asset_id FROM revealed_assets WHERE save_id=?', (save_id,))}
+            for item in save_maps.listing(conn, save_id):
+                assets.append({'id': item['id'], 'path': item['name'], 'name': item['name'],
+                               'mediaType': item['mime'], 'added': True,
+                               'addedBy': item['added_by_character'], 'addedAt': item['added_at']})
             if len(parts) == 4:
                 visible = assets if pilot else [asset for asset in assets if asset['id'] in revealed]
-                return self.respond({'assets': [{**asset, 'revealed': asset['id'] in revealed,
+                return self.respond({'canAddMaps': True, 'assets': [{**asset, 'revealed': asset['id'] in revealed,
                     'url': f'/api/saves/{save_id}/assets/{asset["id"]}?playerId={quote(player_id)}'
                            + ('&pilot=true' if pilot else '')} for asset in visible]})
             asset = next((item for item in assets if item['id'] == parts[4]), None)
             if not asset or (not pilot and asset['id'] not in revealed):
                 return self.send_error(404)
-            image = files[asset['path']]
+            image = (save_maps.find(conn, save_id, asset['id'])['image'] if asset.get('added')
+                     else files[asset['path']])
             media_type = asset['mediaType']
         self.send_response(200)
         self.send_header('Content-Type', media_type)
@@ -2493,7 +2562,7 @@ class Handler(BaseHTTPRequestHandler):
                     known = {'players', 'player_portraits', 'messages', 'chat_images', 'pilot_messages',
                              'sessions', 'session_events', 'checkpoints', 'summaries', 'ai_usage',
                              'ai_requests', 'party_notes', 'revealed_assets', 'scene_images', 'combat_handoffs',
-                             'map_tokens', 'public_questions', 'facts', 'fact_changes', 'chapters'}
+                             'map_tokens', 'public_questions', 'facts', 'fact_changes', 'chapters', 'added_maps'}
                     for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").fetchall():
                         table = row['name']
                         quoted = '"' + table.replace('"', '""') + '"'
