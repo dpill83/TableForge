@@ -433,7 +433,7 @@ The table collectively handles:
 - tactics
 - monster behavior
 
-TableForge is not intended to become a full VTT by default.
+TableForge is not intended to become a full VTT. A shared map and, later, a turn-order list may show what the table decides, but TableForge does not run combat mechanics (see D-025 in `docs/DECISIONS.md`).
 
 During combat:
 
@@ -595,10 +595,9 @@ Player-facing map visibility depends on whether the map has actually been acquir
 
 Unless later requirements change, TableForge is **not** intended to become:
 
-- a VTT
+- a full VTT (the shared map and turn order are limited by D-025)
 - a character-sheet manager
 - a dice roller
-- an initiative tracker
 - an encounter builder
 - a rules compendium
 - a replacement for AdventureForge

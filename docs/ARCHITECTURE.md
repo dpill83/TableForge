@@ -974,7 +974,7 @@ Effects:
 - pause public contributions, suggested replies, and auto-ready while preserving drafts
 - let any player claim one shared, persistent outcome draft
 
-TableForge does not model initiative or individual combat turns.
+Combat state does not model initiative or individual turns. A planned turn-order list (D-025) is a visual aid stored with the encounter and does not affect the handoff phases.
 
 ---
 
@@ -1397,7 +1397,7 @@ Do not begin with:
 - cloud accounts
 - cloud sync
 - internet hosting
-- VTT features
+- VTT features beyond D-025
 - full D&D rules engine
 - microservices
 - event buses
@@ -1472,7 +1472,7 @@ Unless explicitly changed:
 9. The server prevents duplicate/conflicting AI advancement.
 10. Player-facing references are spoiler-safe.
 11. Combat remains human-operated by default.
-12. TableForge should remain usable without becoming a VTT.
+12. TableForge should remain usable without becoming a full VTT.
 13. The architecture should support LAN browser clients.
 14. Provider-specific implementation details should remain behind an abstraction.
 15. Build the simplest architecture that supports the agreed play workflow.

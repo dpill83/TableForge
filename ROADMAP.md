@@ -21,7 +21,7 @@ TableForge uses a game-console model:
 
 The cartridge remains separate from the save.
 
-TableForge should not become a full VTT unless later playtesting proves that specific VTT-like features are needed.
+TableForge should not become a full VTT. Playtesting has shown a need for limited shared-map and turn-order support (see D-025 and `docs/MINIMAL-VTT-EXPLORATION.md`).
 
 ---
 
@@ -489,14 +489,23 @@ Keep combat human-controlled while preserving AI-DM support.
 
 ### Do not build by default
 
-- [ ] no initiative tracker
 - [ ] no dice engine
 - [ ] no character sheet
 - [ ] no automated monster turns
-- [ ] no VTT battlefield
 - [ ] no automatic HP system
+- [ ] no movement or rules enforcement, line of sight, or lighting
 
 These are non-goals unless future playtesting creates a specific need.
+
+### Shared combat map (requested; see `docs/MINIMAL-VTT-EXPLORATION.md`)
+
+- [x] shared map with one movable party token
+- [ ] step 1: general map objects and faster map updates
+- [ ] step 2: marker tokens, party deployment, combat layout
+- [ ] step 3: turn-order list linked to tokens
+- [ ] step 4: grid calibration, ruler, area-of-effect templates
+- [ ] step 5: manual fog of war
+- [ ] step 6: AdventureForge image room outlines and player-safe maps
 
 ### Exit criteria
 

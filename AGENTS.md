@@ -396,9 +396,19 @@ When the AI-DM calls initiative, an explicit runtime signal activates Combat Mod
 
 Humans run combat.
 
-TableForge should not become a full VTT by default.
+TableForge should not become a full VTT.
 
-Do not add initiative tracking, automated monster turns, character-sheet management, dice engines, HP automation, or tactical automation unless specifically requested later.
+The group has requested enough shared-map support to stop leaving TableForge for combat (D-025). The rule is:
+
+> **The map may show what humans decide. It never decides anything.**
+
+Allowed: shared tokens and markers, area-of-effect templates, grid calibration and a ruler, manual fog of war, pings, and a turn-order list whose numbers players type in.
+
+Do not add HP tracking or automation, dice engines, character-sheet management, automated monster turns, movement or rules enforcement, line of sight or lighting, or tactical automation unless specifically requested later.
+
+Map objects and turn order never change Ready, beats, or messages, and are not sent to the AI-DM.
+
+Planned, not yet built: during combat the shared map may take the main area while chat moves to a narrow, collapsible column, and each browser can switch back. Chat history stays readable. See `docs/MINIMAL-VTT-EXPLORATION.md` for the plan and current status.
 
 During combat, humans resolve the fight in person. IC composing, IC Send/attachments, suggested replies, normal Ready, and auto-ready are paused; chat history remains readable and unsent drafts are preserved. The composer may switch to OOC for public questions, including attachments, without changing combat reporting or resuming play.
 
@@ -514,10 +524,9 @@ TableForge runs them.
 
 Unless explicitly requested, do not turn TableForge into:
 
-- a VTT
+- a full VTT (the shared map and turn order are limited by D-025)
 - a character-sheet manager
 - a dice roller
-- an initiative tracker
 - an encounter builder
 - a rules compendium
 - a replacement for AdventureForge

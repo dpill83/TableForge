@@ -524,7 +524,7 @@ Humans may collectively handle:
 - battlefield tactics
 - monster distribution among players
 
-TableForge is not intended to become a full VTT or automated combat engine merely because combat occurs.
+TableForge is not intended to become a full VTT or automated combat engine. A shared map and turn-order list may record what the humans decide (D-025).
 
 ---
 
@@ -704,9 +704,9 @@ Combat always requires explicit human handoff back to the AI-DM.
 
 The transcript, Pilot messages, state, images, attachments, and other useful information should be retained whenever practical.
 
-### TableForge should not become a VTT by default
+### TableForge should not become a full VTT
 
-Combat remains human-operated unless later playtesting demonstrates a clear need for additional tooling.
+Combat remains human-operated. Map tooling is limited to showing what the table decides (D-025).
 
 ### The AI provider is not the permanent save system
 

@@ -772,7 +772,7 @@ Do not use confirmation for normal all-Ready auto-advance.
 
 # 21. Combat Mode
 
-An explicit AI-DM handoff signal or manual Pilot entry activates Combat Mode. Humans run combat; TableForge does not track turns, HP, dice, or tactical mechanics.
+An explicit AI-DM handoff signal or manual Pilot entry activates Combat Mode. Humans run combat; TableForge does not track HP or dice or enforce tactical mechanics. A shared combat map layout and a player-entered turn-order list are planned (D-025, `MINIMAL-VTT-EXPLORATION.md`); neither is built yet.
 
 IC composing, IC Send/attachments, and normal Force Advance are disabled. Preserve
 unsent IC drafts. Players can switch to OOC to ask public questions and attach
@@ -1194,6 +1194,6 @@ Unless explicitly changed later:
 8. There is one left sidebar and no right sidebar; its navigation stays small.
 9. Multiple channels are not required at launch.
 10. Cartridge secrets must not leak into player-facing reference views.
-11. Combat does not turn TableForge into a VTT.
+11. Combat does not turn TableForge into a full VTT; the map shows only what humans decide.
 12. All major Play Screen regions should be collapsible.
 13. The Play Screen prioritizes readability over decoration.
