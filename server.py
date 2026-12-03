@@ -1506,6 +1506,7 @@ def record_map_event(conn, save_id, player_id, kind, map_id, stamp):
                      'VALUES (?,?,?,?,?,?)',
                      (save_id, session['id'], player_id, kind,
                       json.dumps(detail), stamp))
+    table_map.touch(conn, save_id)
     conn.execute('UPDATE saves SET updated_at=? WHERE id=?', (stamp, save_id))
 
 
@@ -1954,6 +1955,7 @@ class Handler(BaseHTTPRequestHandler):
                                      'VALUES (?,?,?,?,?,?)',
                                      (save_id, session['id'], player['id'], 'asset_revealed',
                                       json.dumps({'assetId': asset_id, 'path': asset['path']}), stamp))
+                        table_map.touch(conn, save_id)
                         conn.execute('UPDATE saves SET updated_at=? WHERE id=?', (stamp, save_id))
                     return self.respond({'revealed': True, 'assetId': asset_id})
                 if len(parts) == 4 and parts[:2] == ['api', 'saves'] and parts[3] == 'maps':
@@ -2562,7 +2564,8 @@ class Handler(BaseHTTPRequestHandler):
                     known = {'players', 'player_portraits', 'messages', 'chat_images', 'pilot_messages',
                              'sessions', 'session_events', 'checkpoints', 'summaries', 'ai_usage',
                              'ai_requests', 'party_notes', 'revealed_assets', 'scene_images', 'combat_handoffs',
-                             'map_tokens', 'public_questions', 'facts', 'fact_changes', 'chapters', 'added_maps'}
+                             'map_tokens', 'map_objects', 'public_questions', 'facts', 'fact_changes', 'chapters',
+                             'added_maps'}
                     for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").fetchall():
                         table = row['name']
                         quoted = '"' + table.replace('"', '""') + '"'

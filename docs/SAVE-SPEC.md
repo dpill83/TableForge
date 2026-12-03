@@ -648,10 +648,18 @@ When revealed:
 Pilot access may remain available separately.
 
 The current implementation records reveals in `revealed_assets`. The shared
-table map adds `saves.table_map_asset_id` (the map everyone is viewing, or
-NULL) and `map_tokens` (one party-token position per revealed map, stored as
-0..1 image coordinates with who moved it and when). Both reference revealed
-assets only; see `MINIMAL-VTT-EXPLORATION.md`.
+table map adds:
+
+- `saves.table_map_asset_id`: the map everyone is viewing, or NULL
+- `saves.map_revision`: advances in the same transaction as every map change
+- `map_objects`: one row per object per map, keyed by save, map, and object id,
+  with its kind, 0..1 image coordinates, display properties (JSON), who created
+  and last updated it, and removal attribution. Removal keeps the row.
+
+The party marker is the object with id `party`. Older saves kept it in
+`map_tokens`; startup copies those rows once and leaves that table unread, so
+restored older backups migrate the same way. Only objects on revealed maps are
+sent to players. See `MINIMAL-VTT-EXPLORATION.md`.
 
 ---
 
