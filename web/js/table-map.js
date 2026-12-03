@@ -25,6 +25,57 @@
     return {...zoomed,x:zoomed.x+to.x-from.x,y:zoomed.y+to.y-from.y};
   };
 
+  // Choose between two reports of the shared map. Revisions only compare within an
+  // epoch; a new epoch means the server restarted or a backup was restored.
+  const newerMap=(held,incoming)=>
+    held&&incoming.epoch===held.epoch&&incoming.revision<held.revision?held:incoming;
+
+  // Keeps the shared map current while it is on screen: a server event stream,
+  // with polling whenever the stream is not delivering.
+  class MapLink {
+    constructor({openStream,fetchState,onState,onGone,now=()=>Date.now(),retryMs=15000}){
+      Object.assign(this,{openStream,fetchState,onState,onGone,now,retryMs});this.saveId=null;this.drop();
+    }
+    drop(){this.source?.close();this.source=null;this.live=false;this.polling=false;this.retryAt=0;}
+    // Name the save to follow, or null when the map is not on screen.
+    watch(saveId){
+      if(saveId===this.saveId)return;
+      this.drop();this.saveId=saveId;
+      if(saveId)this.connect();
+    }
+    connect(){
+      const saveId=this.saveId,source=this.openStream(saveId);
+      if(!source){this.retryAt=Infinity;return;}
+      this.source=source;
+      const current=()=>this.source===source;
+      source.onmessage=message=>{
+        if(!current())return;
+        const state=JSON.parse(message.data);
+        if(!state){this.drop();this.retryAt=Infinity;this.onGone(saveId);return;}
+        this.live=true;this.onState(saveId,state);
+      };
+      source.onerror=()=>{
+        if(!current())return;
+        this.live=false;
+        // The browser retries a dropped stream itself, but not a refused one (state 2).
+        if(source.readyState===2){source.close();this.source=null;this.retryAt=this.now()+this.retryMs;}
+      };
+    }
+    // Called about once a second.
+    async tick(){
+      const saveId=this.saveId;if(!saveId)return;
+      if(!this.source&&this.now()>=this.retryAt)this.connect();
+      if(this.live||this.polling)return;
+      this.polling=true;
+      try{
+        const state=await this.fetchState(saveId);
+        if(this.saveId===saveId&&!this.live)this.onState(saveId,state);
+      }catch(error){
+        if(this.saveId===saveId&&error.code==='save_unavailable')this.onGone(saveId);
+      }finally{if(this.saveId===saveId)this.polling=false;}
+    }
+  }
+
   class TableMapView {
     constructor({stage,layer,image,token,onMove,onViewChange=()=>{}}){
       Object.assign(this,{stage,layer,image,token,onMove,onViewChange});
@@ -118,6 +169,6 @@
       this.paint();this.onMove({...this.position},before);
     }
   }
-  const api={TableMapView,fitView,toImage,toStage,zoomAt,pinchView};
+  const api={TableMapView,MapLink,newerMap,fitView,toImage,toStage,zoomAt,pinchView};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.TableForgeMap=api;
 })(typeof window==='undefined'?globalThis:window);

@@ -1,6 +1,6 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {fitView,toImage,toStage,zoomAt,pinchView}=require('../web/js/table-map.js');
+const {MapLink,newerMap,fitView,toImage,toStage,zoomAt,pinchView}=require('../web/js/table-map.js');
 
 const close=(actual,expected)=>assert.ok(Math.abs(actual-expected)<1e-9,`${actual} != ${expected}`);
 
@@ -43,4 +43,63 @@ test('pinching keeps the map point between the fingers under them as they move',
   // At the zoom limit the point still follows the fingers.
   const capped=pinchView({scale:4,x:0,y:0},{x:100,y:100,distance:50},{x:120,y:90,distance:100},0.5,4);
   close(capped.scale,4);close(capped.x,20);close(capped.y,-10);
+});
+
+test('an older revision never replaces a newer one from the same server run',()=>{
+  const held={epoch:'a',revision:5};
+  assert.equal(newerMap(held,{epoch:'a',revision:4}),held);
+  assert.equal(newerMap(held,{epoch:'a',revision:6}).revision,6);
+  assert.equal(newerMap(null,held),held);
+  // A restart or restore starts a new epoch, where revisions can go backwards.
+  assert.equal(newerMap(held,{epoch:'b',revision:1}).revision,1);
+});
+
+const linkHarness=()=>{
+  const log={sources:[],states:[],gone:[],fetches:0,time:0,fetchError:null};
+  log.link=new MapLink({
+    openStream:saveId=>{const source={saveId,readyState:0,closed:false,close(){this.closed=true;}};log.sources.push(source);return source;},
+    fetchState:async()=>{log.fetches++;if(log.fetchError)throw log.fetchError;return {revision:log.fetches};},
+    onState:(saveId,state)=>log.states.push([saveId,state.revision]),
+    onGone:saveId=>log.gone.push(saveId),now:()=>log.time,retryMs:100});
+  return log;
+};
+const send=(source,state)=>source.onmessage({data:JSON.stringify(state)});
+
+test('polling covers a stream until it delivers, and again when it drops',async()=>{
+  const log=linkHarness();log.link.watch('s1');
+  await log.link.tick();
+  assert.deepEqual(log.states,[['s1',1]]);
+  send(log.sources[0],{revision:7});
+  await log.link.tick();
+  assert.equal(log.fetches,1);
+  log.sources[0].onerror();
+  await log.link.tick();
+  assert.equal(log.fetches,2);
+  assert.equal(log.sources.length,1,'the browser reconnects a dropped stream itself');
+});
+
+test('a refused stream is retried later',async()=>{
+  const log=linkHarness();log.link.watch('s1');
+  log.sources[0].readyState=2;log.sources[0].onerror();
+  await log.link.tick();
+  assert.equal(log.sources.length,1);
+  log.time=100;await log.link.tick();
+  assert.equal(log.sources.length,2);
+});
+
+test('leaving the map closes the stream and ignores anything late',()=>{
+  const log=linkHarness();log.link.watch('s1');log.link.watch('s1');log.link.watch(null);
+  assert.equal(log.sources.length,1);
+  assert.ok(log.sources[0].closed);
+  send(log.sources[0],{revision:3});
+  assert.deepEqual(log.states,[]);
+});
+
+test('a deleted save stops the link',async()=>{
+  const log=linkHarness();log.link.watch('s1');
+  send(log.sources[0],null);
+  assert.deepEqual(log.gone,['s1']);
+  log.fetchError=Object.assign(Error('gone'),{code:'save_unavailable'});
+  log.link.watch('s2');await log.link.tick();
+  assert.deepEqual(log.gone,['s1','s2']);
 });

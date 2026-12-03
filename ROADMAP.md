@@ -500,7 +500,7 @@ These are non-goals unless future playtesting creates a specific need.
 ### Shared combat map (requested; see `docs/MINIMAL-VTT-EXPLORATION.md`)
 
 - [x] shared map with one movable party token
-- [ ] step 1: general map objects and faster map updates
+- [x] step 1: general map objects and faster map updates
 - [ ] step 2: marker tokens, party deployment, combat layout
 - [ ] step 3: turn-order list linked to tokens
 - [ ] step 4: grid calibration, ruler, area-of-effect templates

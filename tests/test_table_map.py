@@ -1,10 +1,13 @@
 """Shared table map: reveal-gated map choice and the objects on each map."""
 import json
 import unittest
+import urllib.error
+import urllib.request
 
 import ai
 import backups
 import server
+import table_map
 import test_flow
 
 
@@ -38,7 +41,8 @@ class TableMapTest(unittest.TestCase):
         save_id, first, second, upper, lower = self.mapped_save()
         path = f'/api/saves/{save_id}/table-map'
         self.assertEqual(self.api(f'/api/saves/{save_id}')['tableMap'],
-                         {'assetId': None, 'revision': 0, 'objects': {}, 'tokens': {}})
+                         {'assetId': None, 'epoch': table_map.CHANGES.epoch, 'revision': 0,
+                          'objects': {}, 'tokens': {}})
         # Unrevealed cartridge images cannot be shared or marked, even by a Pilot.
         for op in ({'op': 'select'}, {'op': 'move', 'x': 0.5, 'y': 0.5}):
             self.assertIn('revealed', self.api_error(path, {'playerId': first, 'assetId': upper, 'pilot': True, **op})['error'])
@@ -60,8 +64,8 @@ class TableMapTest(unittest.TestCase):
         moved = self.api(path, {'playerId': first, 'assetId': upper, 'op': 'move', 'x': 0.25, 'y': 0.75})
         self.assertEqual({k: moved['tableMap']['tokens'][upper][k] for k in ('x', 'y', 'movedBy')},
                          {'x': 0.25, 'y': 0.75, 'movedBy': first})
-        # Polling clients notice the change; play state is untouched.
-        self.assertNotEqual(moved['save']['updated_at'], before['save']['updated_at'])
+        # Moving a token is not a table change, so pages do not reload the chat for it.
+        self.assertEqual(moved['save']['updated_at'], before['save']['updated_at'])
         for key in ('messages', 'players', 'checkpoint'):
             self.assertEqual(moved[key], before[key])
         self.assertEqual(moved['save']['beat'], before['save']['beat'])
@@ -190,6 +194,79 @@ class TableMapTest(unittest.TestCase):
         with server.db() as conn:
             for table in ('map_tokens', 'map_objects'):
                 self.assertIsNone(conn.execute(f'SELECT 1 FROM {table} WHERE save_id=?', (save_id,)).fetchone())
+
+    def shared(self):
+        """A save with one revealed, selected map."""
+        save_id, first, _, upper, _ = self.mapped_save()
+        self.reveal(save_id, first, upper)
+        self.api(f'/api/saves/{save_id}/table-map', {'playerId': first, 'assetId': upper, 'op': 'select'})
+        move = {'playerId': first, 'assetId': upper, 'op': 'move', 'reply': 'map', 'x': 0.5, 'y': 0.5}
+        return save_id, first, upper, move
+
+    def stream(self, save_id):
+        response = urllib.request.urlopen(f'{self.base}/api/saves/{save_id}/map-events', timeout=5)
+        self.addCleanup(response.close)
+        self.assertEqual(response.headers.get_content_type(), 'text/event-stream')
+        return response
+
+    def frame(self, response):
+        while True:
+            line = response.readline()
+            self.assertTrue(line, 'The map stream ended early')
+            if line.startswith(b'data: '):
+                return json.loads(line[6:])
+
+    def test_map_state_can_be_read_alone_and_actions_can_reply_with_it(self):
+        save_id, _, upper, move = self.shared()
+        before = self.api(f'/api/saves/{save_id}')
+        replied = self.api(f'/api/saves/{save_id}/table-map', move)
+        self.assertEqual(replied, self.api(f'/api/saves/{save_id}/map'))
+        self.assertEqual((replied['revision'], replied['tokens'][upper]['x']), (before['tableMap']['revision'] + 1, 0.5))
+        self.assertEqual(self.api(f'/api/saves/{save_id}')['save']['updated_at'], before['save']['updated_at'])
+        # A page loaded before live updates still gets the snapshot it expects.
+        legacy = {key: value for key, value in move.items() if key != 'reply'}
+        self.assertIn('messages', self.api(f'/api/saves/{save_id}/table-map', legacy))
+        self.assertEqual(self.api_error('/api/saves/missing/map')['code'], 'save_unavailable')
+
+    def test_stream_sends_the_map_then_each_change(self):
+        save_id, first, upper, move = self.shared()
+        watching = self.stream(save_id)
+        start = self.frame(watching)
+        self.assertEqual(start, self.api(f'/api/saves/{save_id}/map'))
+        # Table activity that leaves the map alone sends nothing.
+        self.api(f'/api/saves/{save_id}/ready', {'playerId': first, 'ready': True})
+        self.api(f'/api/saves/{save_id}/table-map', move)
+        changed = self.frame(watching)
+        self.assertEqual((changed['revision'], changed['tokens'][upper]['x']), (start['revision'] + 1, 0.5))
+
+    def test_restore_and_deletion_reach_live_viewers(self):
+        save_id, _, upper, move = self.shared()
+        backup = backups.create(server.DATA, label='before-move')
+        self.api(f'/api/saves/{save_id}/table-map', move)
+        watching = self.stream(save_id)
+        moved = self.frame(watching)
+        self.api(f'/api/backups/{backup["name"]}/restore', {})
+        restored = self.frame(watching)
+        self.assertNotEqual(restored['epoch'], moved['epoch'])
+        self.assertLess(restored['revision'], moved['revision'])
+        self.assertEqual(restored['tokens'], {})
+        self.api(f'/api/saves/{save_id}/delete', {'confirmed': True, 'confirmation': 'DELETE', 'name': 'Our game'})
+        self.assertIsNone(self.frame(watching))
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            self.stream(save_id)
+        self.assertEqual(caught.exception.code, 404)
+        caught.exception.close()
+
+    def test_stream_refuses_viewers_over_the_limit(self):
+        save_id, *_ = self.shared()
+        full, table_map.CHANGES.listeners = table_map.CHANGES.listeners, 48
+        try:
+            with self.assertRaises(urllib.error.HTTPError) as caught:
+                self.stream(save_id)
+        finally:
+            table_map.CHANGES.listeners = full
+        self.assertEqual(caught.exception.code, 503)
+        caught.exception.close()
 
 
 if __name__ == '__main__':
