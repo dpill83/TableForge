@@ -3,6 +3,9 @@
 /** @typedef {'npc' | 'monster'} CastKind */
 /** @typedef {'villain' | 'lieutenant' | 'minor' | 'monster'} CastTier */
 
+export const CAST_IDENTITY_FIELDS = /** @type {const} */ (['gender', 'pronouns', 'visualPresentation']);
+export const CAST_IDENTITY_SCHEMA_VERSION = 3;
+
 /**
  * @typedef {object} CastCombat
  * @prop {string} [summary]
@@ -17,6 +20,9 @@
  * @prop {string} [role]
  * @prop {CastTier} tier
  * @prop {boolean} isVillain
+ * @prop {string} [gender]
+ * @prop {string} [pronouns]
+ * @prop {string} [visualPresentation]
  * @prop {string} [look]
  * @prop {number[]} [appearsIn]
  * @prop {CastCombat} [combat]
@@ -51,6 +57,10 @@ export function normalizeCharacter(raw) {
     );
     const combat = normalizeCombat(character, combatRaw);
     const appearsIn = normalizeAppearsIn(character.appearsIn, character.appears_in);
+    const identity = Object.fromEntries(CAST_IDENTITY_FIELDS.flatMap((field) => {
+        const value = pickString(character[field])?.trim();
+        return value ? [[field, value]] : [];
+    }));
 
     return {
         name,
@@ -60,6 +70,7 @@ export function normalizeCharacter(raw) {
         isVillain: kind === 'monster'
             ? false
             : character.isVillain === true || tier === 'villain',
+        ...identity,
         ...(look ? { look } : {}),
         ...(appearsIn.length ? { appearsIn } : {}),
         ...(combat ? { combat } : {}),
