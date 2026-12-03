@@ -767,6 +767,39 @@
   const readAloud=TableForgeReadAloud.create(()=>new Audio(),updateReadAloud);
   window.addEventListener('pagehide',readAloud.stop);
   let readAloudScope=null;
+  const openChatImage=(src,alt)=>{
+    const dialog=document.createElement('dialog');
+    dialog.className='chat-image-viewer';
+    dialog.setAttribute('aria-label',alt);
+    dialog.innerHTML='<div class="chat-image-scroll"><div class="chat-image-stage"><button type="button" aria-label="Zoom image" aria-pressed="false"><img></button></div></div>';
+    const stage=dialog.querySelector('.chat-image-stage');
+    const zoom=dialog.querySelector('button'),img=dialog.querySelector('img');
+    img.alt=alt;img.src=src;
+    zoom.addEventListener('click',()=>{
+      const width=img.getBoundingClientRect().width;
+      if(!img.naturalWidth||!width)return;
+      const zoomed=zoom.getAttribute('aria-pressed')==='false';
+      img.style.width=zoomed?`${width*2}px`:'';
+      zoom.setAttribute('aria-pressed',String(zoomed));
+      if(zoomed)zoom.scrollIntoView({block:'center',inline:'center'});
+    });
+    dialog.addEventListener('click',event=>{
+      if(event.target===dialog||event.target===stage)dialog.close();
+    });
+    dialog.addEventListener('close',()=>dialog.remove());
+    $('modalRoot').append(dialog);
+    dialog.showModal();
+  };
+  const chatImageThumbnail=(src,alt)=>{
+    const button=document.createElement('button');
+    button.type='button';button.className='chat-image-thumbnail';button.title='Enlarge image';
+    const img=document.createElement('img');
+    img.src=src;img.alt=alt;img.className='scene-image';img.loading='lazy';
+    img.addEventListener('load',()=>{if(state.followLatest!==false)$('feed').scrollTop=$('feed').scrollHeight;});
+    button.addEventListener('click',()=>openChatImage(img.src,img.alt));
+    button.append(img);
+    return button;
+  };
   const render=()=>{
     const s=state.save;if(!s)return;
     const canRead=!!s.activity?.readAloud&&s.players.some(p=>p.id===state.identity);
@@ -858,13 +891,8 @@
       if(m.kind==='image'){
         const record=s.images?.find(i=>i.id===m.image_id);
         if(record){
-          const link=document.createElement('a');
-          link.href=`/api/saves/${encodeURIComponent(s.save.id)}/images/${encodeURIComponent(record.id)}`;
-          link.target='_blank';link.rel='noopener';
-          const img=document.createElement('img');img.src=link.href;img.alt='Scene illustration';
-          img.className='scene-image';img.loading='lazy';link.append(img);
-          img.addEventListener('load',()=>{if(state.followLatest!==false)$('feed').scrollTop=$('feed').scrollHeight;});
-          row.querySelector('.message-body').prepend(link);
+          const thumbnail=chatImageThumbnail(`/api/saves/${encodeURIComponent(s.save.id)}/images/${encodeURIComponent(record.id)}`,'Scene illustration');
+          row.querySelector('.message-body').prepend(thumbnail);
           const source=document.createElement('button');source.className='btn small';source.textContent='View source narration';
           source.onclick=()=>openSceneSource(record.source_message_id);
           row.querySelector('.message-actions').append(source);
@@ -875,14 +903,8 @@
       if(attachments.length){
         const holder=document.createElement('div');holder.className=attachments.length>1?'attachment-gallery':'attachment-single';
         attachments.forEach((attachment,index)=>{
-          const link=document.createElement('a');
-          link.href=`/api/saves/${encodeURIComponent(s.save.id)}/attachments/${encodeURIComponent(attachment.id)}`;
-          link.target='_blank';link.rel='noopener';
-          const img=document.createElement('img');img.src=link.href;
-          img.alt=(m.body.trim()||'Attached image')+(attachments.length>1?` (${index+1} of ${attachments.length})`:'');
-          img.className='scene-image';img.loading='lazy';link.append(img);
-          img.addEventListener('load',()=>{if(state.followLatest!==false)$('feed').scrollTop=$('feed').scrollHeight;});
-          holder.append(link);
+          const alt=(m.body.trim()||'Attached image')+(attachments.length>1?` (${index+1} of ${attachments.length})`:'');
+          holder.append(chatImageThumbnail(`/api/saves/${encodeURIComponent(s.save.id)}/attachments/${encodeURIComponent(attachment.id)}`,alt));
         });
         row.querySelector('.message-body').prepend(holder);
       }
