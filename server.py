@@ -374,6 +374,20 @@ def initialize():
         save_maps.initialize(conn)
 
 
+def uploaded_image(payload, noun):
+    """The type and bytes of a small PNG, JPEG or WebP sent as base64."""
+    mime, encoded = payload.get('mime'), payload.get('data')
+    if mime not in PORTRAIT_SIGNATURES or not isinstance(encoded, str) or len(encoded) > ((MAX_PORTRAIT_BYTES + 2) // 3) * 4:
+        raise ValueError('Choose a PNG, JPEG, or WebP image up to 5 MB')
+    try:
+        image = base64.b64decode(encoded, validate=True)
+    except (binascii.Error, ValueError) as error:
+        raise ValueError(f'{noun} image data is invalid') from error
+    if not image or len(image) > MAX_PORTRAIT_BYTES or not PORTRAIT_SIGNATURES[mime](image):
+        raise ValueError(f'{noun} image data is invalid')
+    return mime, image
+
+
 def package_manifest(files):
     candidates = [name for name in files if Path(name.replace('\\', '/')).name.lower() == 'manifest.json']
     if not candidates:
@@ -1751,6 +1765,22 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_header('X-Content-Type-Options', 'nosniff')
                     self.end_headers()
                     return self.wfile.write(image)
+            if len(parts) == 4 and parts[:2] == ['api', 'saves'] and parts[3] == 'token-images':
+                with LOCK, db() as conn:
+                    return self.respond({'images': table_map.image_ids(conn, parts[2])})
+            if len(parts) == 5 and parts[:2] == ['api', 'saves'] and parts[3] == 'token-images':
+                with LOCK, db() as conn:
+                    picture = table_map.find_image(conn, parts[2], parts[4])
+                if not picture:
+                    return self.send_error(404)
+                self.send_response(200)
+                self.send_header('Content-Type', picture['mime'])
+                self.send_header('Content-Length', str(len(picture['image'])))
+                # The address names these exact bytes, so a browser may keep them.
+                self.send_header('Cache-Control', 'private, max-age=31536000, immutable')
+                self.send_header('X-Content-Type-Options', 'nosniff')
+                self.end_headers()
+                return self.wfile.write(picture['image'])
             if len(parts) == 5 and parts[:2] == ['api', 'saves'] and parts[3] == 'attachments':
                 return self.get_attachment(parts[2], parts[4])
             if path == '/api/runtime':
@@ -1905,6 +1935,14 @@ class Handler(BaseHTTPRequestHandler):
             if len(parts) == 4 and parts[:2] == ['api', 'backups'] and parts[3] == 'restore':
                 return self.handle_restore(parts[2])
             with LOCK, db() as conn:
+                if len(parts) == 4 and parts[:2] == ['api', 'saves'] and parts[3] == 'token-images':
+                    # Art for creature tokens: like the map, any player's, at any time.
+                    save_id = parts[2]
+                    if not conn.execute('SELECT 1 FROM players WHERE id=? AND save_id=?',
+                                        (payload.get('playerId'), save_id)).fetchone():
+                        raise ValueError('Choose a player in this save')
+                    mime, image = uploaded_image(payload, 'Token')
+                    return self.respond({'id': table_map.add_image(conn, save_id, payload['playerId'], mime, image, utc())})
                 if len(parts) == 6 and parts[:2] == ['api', 'saves'] and parts[3] == 'players' and parts[5] == 'portrait':
                     save_id, player_id = parts[2], parts[4]
                     if not conn.execute('SELECT 1 FROM players WHERE id=? AND save_id=?', (player_id, save_id)).fetchone():
@@ -1912,15 +1950,7 @@ class Handler(BaseHTTPRequestHandler):
                     if payload.get('remove') is True:
                         conn.execute('DELETE FROM player_portraits WHERE player_id=? AND save_id=?', (player_id, save_id))
                     else:
-                        mime, encoded = payload.get('mime'), payload.get('data')
-                        if mime not in PORTRAIT_SIGNATURES or not isinstance(encoded, str) or len(encoded) > ((MAX_PORTRAIT_BYTES + 2) // 3) * 4:
-                            raise ValueError('Choose a PNG, JPEG, or WebP image up to 5 MB')
-                        try:
-                            image = base64.b64decode(encoded, validate=True)
-                        except (binascii.Error, ValueError) as error:
-                            raise ValueError('Portrait image data is invalid') from error
-                        if not image or len(image) > MAX_PORTRAIT_BYTES or not PORTRAIT_SIGNATURES[mime](image):
-                            raise ValueError('Portrait image data is invalid')
+                        mime, image = uploaded_image(payload, 'Portrait')
                         conn.execute('''INSERT INTO player_portraits (player_id,save_id,mime,image,updated_at)
                                         VALUES (?,?,?,?,?) ON CONFLICT(player_id) DO UPDATE SET
                                         mime=excluded.mime,image=excluded.image,updated_at=excluded.updated_at''',
@@ -2639,7 +2669,7 @@ class Handler(BaseHTTPRequestHandler):
                     known = {'players', 'player_portraits', 'messages', 'chat_images', 'pilot_messages',
                              'sessions', 'session_events', 'checkpoints', 'summaries', 'ai_usage',
                              'ai_requests', 'party_notes', 'revealed_assets', 'scene_images', 'combat_handoffs',
-                             'map_tokens', 'map_objects', 'turn_orders', 'character_status', 'public_questions', 'facts', 'fact_changes', 'chapters',
+                             'map_tokens', 'map_objects', 'turn_orders', 'character_status', 'token_images', 'public_questions', 'facts', 'fact_changes', 'chapters',
                              'added_maps'}
                     for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").fetchall():
                         table = row['name']

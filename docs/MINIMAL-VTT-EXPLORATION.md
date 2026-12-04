@@ -491,8 +491,12 @@ After the first table use:
 ## Outline of later steps
 - **Fog of war:** Pilot-Mode reveal and re-hide of rectangles and polygons. A
   browser overlay is honor-system; see "Spoiler handling" above.
-- **Uploaded tokens (unscheduled):** add several images at once, crop each round
-  in the browser, and store them in the save without duplicates.
+- **Uploaded tokens (built December 4, 2026, one at a time):** **Add token** and
+  **Edit** offer **Upload image** and the game's earlier uploads. The browser
+  crops a square to 512 pixels; art with a clear corner is shown as it is, and
+  solid art is cut to a circle. Anyone may upload, and every player can see the
+  earlier uploads in the token form, placed or not. Not built: adding several at
+  once, deleting an upload, and pictures in the turn order.
 - **Pings (unscheduled):** a short-lived "look here" marker, after step 1.
 - **AdventureForge export:** room outlines and grid size in image pixels, plus a
   player version of each map without labels or secrets.

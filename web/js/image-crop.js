@@ -1,0 +1,103 @@
+/* A square crop of a chosen picture: drag or use the arrow keys to position it,
+   zoom with a slider, and click to choose another. Transparency is kept. */
+(function(root){
+  const TYPES=['image/png','image/jpeg','image/webp'];
+  // Art with a clear corner brings its own outline. Solid art would show as a square.
+  const cornersSolid=(pixels,width,height)=>[0,width-1,width*(height-1),width*height-1]
+    .every(index=>pixels[index*4+3]===255);
+  // Keep the crop inside the picture: its scale, and the point at the middle.
+  const framed=(size,image,zoom,center)=>{
+    const scale=Math.max(size/image.width,size/image.height)*zoom,half=size/(2*scale);
+    const held=(value,length)=>Math.max(half,Math.min(length-half,value));
+    return {scale,x:held(center.x,image.width),y:held(center.y,image.height)};
+  };
+
+  class SquareCrop {
+    constructor({canvas,zoom,onChoose,onLoad=()=>{},label='Crop preview'}){
+      Object.assign(this,{canvas,zoomInput:zoom,onChoose,onLoad,label});
+      this.context=canvas.getContext('2d');
+      this.image=null;this.center={x:0,y:0};this.zoom=1;this.pointer=null;this.dragged=false;this.version=0;
+      this.listen();this.draw();
+    }
+    listen(){
+      const {canvas}=this;
+      canvas.onclick=()=>{if(!this.dragged)this.onChoose();this.dragged=false;};
+      canvas.onkeydown=event=>{
+        if(event.key==='Enter'||event.key===' '){event.preventDefault();this.onChoose();return;}
+        const way={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[event.key];
+        if(!this.image||!way)return;
+        event.preventDefault();
+        const step=event.shiftKey?32:8;
+        this.shift(way[0]*step,way[1]*step);
+      };
+      this.zoomInput.oninput=()=>{this.zoom=Number(this.zoomInput.value);this.draw();};
+      canvas.onpointerdown=event=>{
+        if(!this.image)return;
+        this.pointer={id:event.pointerId,x:event.clientX,y:event.clientY,startX:event.clientX,startY:event.clientY};
+        this.dragged=false;
+        canvas.setPointerCapture(event.pointerId);canvas.classList.add('dragging');
+      };
+      canvas.onpointermove=event=>{
+        const pointer=this.pointer;
+        if(!pointer||pointer.id!==event.pointerId||!this.image)return;
+        if(Math.hypot(event.clientX-pointer.startX,event.clientY-pointer.startY)>4)this.dragged=true;
+        const shown=canvas.width/canvas.getBoundingClientRect().width;
+        this.shift((pointer.x-event.clientX)*shown,(pointer.y-event.clientY)*shown);
+        pointer.x=event.clientX;pointer.y=event.clientY;
+      };
+      const stop=()=>{this.pointer=null;canvas.classList.remove('dragging');};
+      canvas.onpointerup=stop;canvas.onpointercancel=()=>{stop();this.dragged=false;};
+    }
+    // Move the middle of the crop by this many canvas pixels.
+    shift(x,y){
+      const {scale}=framed(this.canvas.width,this.image,this.zoom,this.center);
+      this.center={x:this.center.x+x/scale,y:this.center.y+y/scale};this.draw();
+    }
+    draw(){
+      const {canvas,context,image}=this;
+      context.clearRect(0,0,canvas.width,canvas.height);
+      if(!image){
+        context.fillStyle='#9ca8b5';context.font='14px sans-serif';context.textAlign='center';
+        context.fillText('Choose an image to preview',canvas.width/2,canvas.height/2);
+        return;
+      }
+      const {scale,x,y}=framed(canvas.width,image,this.zoom,this.center);
+      this.center={x,y};
+      context.drawImage(image,canvas.width/2-x*scale,canvas.height/2-y*scale,image.width*scale,image.height*scale);
+    }
+    // Show a file or an address. A later choice, or leaving the form, wins.
+    async load(source){
+      const version=++this.version;
+      const blob=source instanceof Blob?source:await fetch(source).then(response=>{
+        if(!response.ok)throw Error('Could not load the current image.');
+        return response.blob();
+      });
+      const loaded=await createImageBitmap(blob);
+      if(version!==this.version||!this.canvas.isConnected){loaded.close();return;}
+      this.image?.close();this.image=loaded;
+      this.center={x:loaded.width/2,y:loaded.height/2};this.zoom=1;this.zoomInput.value='1';
+      this.canvas.classList.remove('empty');
+      this.canvas.setAttribute('aria-label',`${this.label}. Click or press Enter to choose another image; drag or use arrow keys to position it.`);
+      this.draw();this.onLoad();
+    }
+    // With `round`, solid art is cut to a circle; art with its own outline is left alone.
+    async blob({round=false}={}){
+      let source=this.canvas;
+      const {width,height}=source;
+      if(round&&cornersSolid(this.context.getImageData(0,0,width,height).data,width,height)){
+        source=this.canvas.ownerDocument.createElement('canvas');
+        source.width=width;source.height=height;
+        const context=source.getContext('2d');
+        context.beginPath();context.arc(width/2,height/2,width/2,0,Math.PI*2);context.clip();
+        context.drawImage(this.canvas,0,0);
+      }
+      const made=await new Promise(resolve=>source.toBlob(resolve,'image/webp',0.9));
+      if(!made)throw Error('Could not prepare the image.');
+      return made;
+    }
+    close(){this.version++;this.image?.close();this.image=null;}
+  }
+
+  const api={TYPES,cornersSolid,framed,SquareCrop};
+  if(typeof module==='object'&&module.exports)module.exports=api;else root.TableForgeCrop=api;
+})(typeof window==='undefined'?globalThis:window);

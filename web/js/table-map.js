@@ -165,7 +165,7 @@
         if(item.locked&&this.dragging(item))this.cancelDrag();
         if(!this.dragging(item))item.position={x:marker.x,y:marker.y};
         item.element.className=`map-marker${marker.kind==='shape'?' map-shape-handle':''}`;
-        for(const [name,on] of [['dead',!!props.dead],['locked',item.locked],['selected',this.selected===item.id],['dragging',this.dragging(item)]])
+        for(const [name,on] of [['art',!!props.art],['dead',!!props.dead],['locked',item.locked],['selected',this.selected===item.id],['dragging',this.dragging(item)]])
           item.element.classList.toggle(name,on);
         const words=markWords(props);
         item.marks.textContent=markBadges(props).join(' ');item.element.title=words;
@@ -173,7 +173,10 @@
         item.face.style.background=COLORS[props.color]||COLORS.gold;
         // A portrait covers the color; the label still names the token.
         item.face.style.backgroundImage=props.image?`url("${props.image}")`:'';
-        item.face.style.backgroundSize='cover';item.face.style.backgroundPosition='center';
+        item.face.style.backgroundSize=props.art?'contain':'cover';item.face.style.backgroundPosition='center';
+        item.face.style.backgroundRepeat='no-repeat';
+        // Uploaded art is shown as it is, clear parts and all.
+        if(props.art)item.face.style.backgroundColor='transparent';
         item.face.textContent=props.image?'':symbolText(props);item.label.textContent=props.label||'';
         if(marker.kind==='shape')item.element.title=marker.name;
       }

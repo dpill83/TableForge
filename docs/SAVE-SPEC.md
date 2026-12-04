@@ -676,6 +676,12 @@ and one corner as fractions of the image width, and the feet a square covers. An
 area is a `shape` object whose position is its start, with `shape` (circle, cone,
 line or square), `feet`, `angle` and `color` in its properties.
 
+Pictures uploaded for creature tokens are kept in `token_images`, one row per
+save and image, named by the SHA-256 of its bytes, so the same picture is stored
+once. A marker's `image` property names one, or is empty. Backups include them,
+deleting the playthrough removes them, and the cartridge is not changed. There
+is no way to delete a single picture yet; a save holds up to 100.
+
 Conditions and death are hand-set marks: in a marker's properties
 (`conditions`, `dead`), and for characters in `character_status`, one row per
 save and player, so they do not depend on a map.

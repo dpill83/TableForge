@@ -6,6 +6,7 @@ they do not depend on any viewer's zoom or screen size. Each map keeps its own
 objects, and each object is stored separately. The last committed move wins.
 """
 from contextlib import contextmanager
+import hashlib
 import json
 import math
 import re
@@ -35,6 +36,9 @@ CONDITIONS = ('blinded', 'charmed', 'concentrating', 'deafened', 'frightened', '
 # What the table has marked on a creature, rather than how its token is drawn.
 STATUS = ('conditions', 'dead')
 MAX_OBJECTS = 200
+# Uploaded creature art, kept in the save. An image's id is a digest of its bytes.
+MAX_IMAGES = 100
+IMAGE_ID = re.compile(r'[0-9a-f]{64}')
 # Positions may run a quarter of the image past each edge, to park waiting pieces.
 LOWEST, HIGHEST = -0.25, 1.25
 # Width of one space as a fraction of the image width, until maps have a calibrated grid.
@@ -106,6 +110,11 @@ def initialize(conn):
         updated_by TEXT, updated_at TEXT NOT NULL,
         PRIMARY KEY(save_id, player_id),
         FOREIGN KEY(save_id) REFERENCES saves(id))''')
+    conn.execute('''CREATE TABLE IF NOT EXISTS token_images (
+        save_id TEXT NOT NULL, id TEXT NOT NULL, mime TEXT NOT NULL, image BLOB NOT NULL,
+        uploaded_by TEXT, uploaded_at TEXT NOT NULL,
+        PRIMARY KEY(save_id, id),
+        FOREIGN KEY(save_id) REFERENCES saves(id))''')
     columns = {row['name'] for row in conn.execute('PRAGMA table_info(saves)')}
     if 'table_map_asset_id' not in columns:
         # NULL: no shared map chosen yet. Older saves start that way.
@@ -172,7 +181,7 @@ def _coordinate(value):
 
 def _props(raw):
     """Validate the supplied marker fields; fields left out are not changed."""
-    if not isinstance(raw, dict) or set(raw) - set(NEW_MARKER) - set(STATUS):
+    if not isinstance(raw, dict) or set(raw) - set(NEW_MARKER) - set(STATUS) - {'image'}:
         raise ValueError('Unknown token detail')
     props = dict(raw)
     if 'label' in props:
@@ -204,7 +213,38 @@ def _props(raw):
         props['conditions'] = [item for item in CONDITIONS if item in chosen]
     if 'dead' in props and type(props['dead']) is not bool:
         raise ValueError('A creature is either marked dead or not')
+    # '' means no picture: the token shows its color and symbol.
+    if 'image' in props and props['image'] != '' and not (
+            isinstance(props['image'], str) and IMAGE_ID.fullmatch(props['image'])):
+        raise ValueError('Choose an uploaded token image')
     return props
+
+
+def add_image(conn, save_id, player_id, mime, data, stamp):
+    """Keep one copy of an uploaded picture and name it. The server has checked its type."""
+    image_id = hashlib.sha256(data).hexdigest()
+    if not find_image(conn, save_id, image_id):
+        if conn.execute('SELECT COUNT(*) FROM token_images WHERE save_id=?', (save_id,)).fetchone()[0] >= MAX_IMAGES:
+            raise ValueError(f'A game holds up to {MAX_IMAGES} token images')
+        conn.execute('INSERT INTO token_images (save_id,id,mime,image,uploaded_by,uploaded_at) VALUES (?,?,?,?,?,?)',
+                     (save_id, image_id, mime, data, player_id, stamp))
+    return image_id
+
+
+def find_image(conn, save_id, image_id):
+    return conn.execute('SELECT mime,image FROM token_images WHERE save_id=? AND id=?',
+                        (save_id, image_id)).fetchone()
+
+
+def image_ids(conn, save_id):
+    """This game's uploaded pictures, newest first."""
+    return [row['id'] for row in conn.execute(
+        'SELECT id FROM token_images WHERE save_id=? ORDER BY rowid DESC', (save_id,))]
+
+
+def _require_image(conn, save_id, props):
+    if props.get('image') and not find_image(conn, save_id, props['image']):
+        raise ValueError('Choose an uploaded token image')
 
 
 def _new_id(value):
@@ -350,6 +390,7 @@ def _create(conn, save_id, asset_id, player_id, payload, stamp):
         return
     x, y = _coordinate(payload.get('x')), _coordinate(payload.get('y'))
     props = {**NEW_MARKER, **_props(payload.get('props', {}))}
+    _require_image(conn, save_id, props)
     _require_room(conn, save_id, asset_id)
     _insert(conn, save_id, asset_id, object_id, MARKER, x, y, props, player_id, stamp)
     touch(conn, save_id)
@@ -392,6 +433,7 @@ def _edit(conn, save_id, asset_id, player_id, payload, stamp):
         marks = {key: changes.pop(key) for key in STATUS if key in changes}
         if marks:
             mark_character(conn, save_id, json.loads(row['props'])['playerId'], marks, player_id, stamp)
+    _require_image(conn, save_id, changes)
     mark_token(conn, row, changes, player_id, stamp)
 
 
