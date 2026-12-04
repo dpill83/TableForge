@@ -72,7 +72,7 @@ if (saveId && playerId) {
             const result = await response.json();
             if (!response.ok) throw new Error(result.error || `Request failed (${response.status})`);
             if (result.text === null) throw new Error('This cartridge has no cast.json bound to the save.');
-            loadCast(result.text);
+            loadCast(result.text, Array.isArray(result.statBlocks) ? result.statBlocks : []);
         })
         .catch((error) => {
             dom.loader.replaceChildren(document.createTextNode(error.message || 'Unable to load cast.json from the cartridge.'));
@@ -106,10 +106,11 @@ function updateSortButton() {
 
 /**
  * @param {string} text
+ * @param {import('./cast-normalize.js').RunStatBlock[]} statBlocks
  *
  * @returns {CastData | null}
  */
-function parseCastFile(text) {
+function parseCastFile(text, statBlocks) {
     let parsed;
 
     try {
@@ -128,13 +129,16 @@ function parseCastFile(text) {
 
     return {
         .../** @type {CastData} */ (parsed),
-        cast: cast.map(normalizeCharacter),
+        cast: cast.map(member => normalizeCharacter(member, statBlocks)),
     };
 }
 
-/** @param {string} text */
-function loadCast(text) {
-    const parsed = parseCastFile(text);
+/**
+ * @param {string} text
+ * @param {import('./cast-normalize.js').RunStatBlock[]} [statBlocks]
+ */
+function loadCast(text, statBlocks = []) {
+    const parsed = parseCastFile(text, statBlocks);
 
     if (!parsed) {
         return;
@@ -382,7 +386,9 @@ function buildCombatBlock(combat, index) {
     if (combat.statBlockRef) {
         const ref = document.createElement('div');
         ref.className = 'statref';
-        ref.textContent = `Full block: ${combat.statBlockRef}`;
+        ref.textContent = combat.fullStatBlock
+            ? `Full block: ${combat.statBlockRef}`
+            : `Full stat block unavailable (${combat.statBlockRef})`;
         wrap.appendChild(ref);
     }
 
