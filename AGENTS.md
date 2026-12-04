@@ -540,6 +540,20 @@ Design for that style.
 
 ---
 
+## Versioning
+
+`build_info.py` counts the app version from Git history; do not type version numbers by hand.
+
+When a change adds a new user-facing capability, put this line on its own in one of its commit messages:
+
+```text
+Release: feature
+```
+
+That raises the minor version. Leave it off fixes, tweaks, refactors and documentation, which raise the patch version. Keep merging pull requests with merge commits; if one is squashed, keep the line in the squash message.
+
+---
+
 ## Development Principles
 
 1. Prefer the simplest implementation that supports the agreed workflow.

@@ -6,25 +6,43 @@ import unittest
 import urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 import build_info
 import server
 
 
 class BuildInfoTest(unittest.TestCase):
-    def test_version_follows_git_history(self):
+    def test_version_counts_features_and_other_changes(self):
+        base = build_info.BASE_COMMIT
+
+        def version(head, *commits):
+            log = ''.join(f'{sha}\x1f{parents}\x1f{message}\x1e\n' for sha, parents, message in commits)
+            return build_info.count_version(head, log)
+
+        major, minor = build_info.MAJOR, build_info.BASE_MINOR
+        fix = ('fix', base, 'Fix a typo')
+        # A merge is one change, marked by any commit it brought in.
+        work = ('work', 'fix', 'Add a tool\n\nRelease: feature\n')
+        merge = ('merge', 'fix work', 'Merge pull request')
+        later = ('later', 'merge', 'Mention Release: feature in passing')
+        self.assertEqual(version(base), f'{major}.{minor}.0')
+        self.assertEqual(version('fix', fix), f'{major}.{minor}.1')
+        self.assertEqual(version('merge', merge, work, fix), f'{major}.{minor + 1}.0')
+        self.assertEqual(version('later', later, merge, work, fix), f'{major}.{minor + 1}.1')
+        self.assertIsNone(version('elsewhere'))
+
+    def test_version_without_usable_git_history(self):
+        unknown = str(build_info.MAJOR)
         with tempfile.TemporaryDirectory() as folder, patch.object(build_info, 'ROOT', Path(folder)):
-            with patch.object(build_info.subprocess, 'run') as run:
-                self.assertEqual(build_info.release_version(), build_info.RELEASE)
-                run.assert_not_called()
+            with patch.object(build_info, 'git') as git:
+                self.assertEqual(build_info.release_version(), unknown)
+                git.assert_not_called()
                 (Path(folder) / '.git').mkdir()
-                run.side_effect = [Mock(stdout='false'), Mock(stdout='321')]
-                self.assertEqual(build_info.release_version(), f'{build_info.RELEASE}.321')
-                run.side_effect = [Mock(stdout='true'), Mock(stdout='1')]
-                self.assertEqual(build_info.release_version(), build_info.RELEASE)
-                run.side_effect = FileNotFoundError('git')
-                self.assertEqual(build_info.release_version(), build_info.RELEASE)
+                git.return_value = 'true'
+                self.assertEqual(build_info.release_version(), unknown)
+                git.side_effect = FileNotFoundError('git')
+                self.assertEqual(build_info.release_version(), unknown)
 
     def test_changes_and_cross_platform_line_endings(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(build_info, 'ROOT', Path(folder)):
