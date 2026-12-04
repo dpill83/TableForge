@@ -43,13 +43,15 @@
   const serializePrefs=prefs=>JSON.stringify({width:Math.round(prefs.width),collapsed:!!prefs.collapsed});
 
   /* Which of chat or the table map holds the center. `held` is this browser's
-     choice so far; `encounter` names the unfinished fight, or is null. The view
-     changes by itself only when a fight starts or ends, so a choice made by
-     hand survives refreshes until then. With follow off it never changes. */
+     choice so far; `encounter` names the unfinished fight, or is null. A fight
+     starting leaves the view alone unless this browser asked to `follow` it,
+     so the message that called for initiative can be read. A fight ending
+     returns to chat for the aftermath. */
   const combatView=(held,{encounter,follow})=>{
     if(!held)return {encounter,view:encounter&&follow?'map':'chat'};
     if(held.encounter===encounter)return held;
-    return {encounter,view:follow?(encounter?'map':'chat'):held.view};
+    if(!encounter)return {encounter,view:'chat'};
+    return follow?{encounter,view:'map'}:{...held,encounter};
   };
   const parseView=raw=>{
     try{

@@ -573,7 +573,7 @@ Loads map assets from the cartridge.
 
 Player-facing map visibility depends on whether the map has actually been acquired/revealed in the save.
 
-Players share a table map with a party token, added markers, and **Deploy party** / **Gather party**. After **Set grid**, they can measure with a ruler and draw shared circle, cone, line and square areas sized in feet. When a fight starts the map takes the center of the screen and chat moves aside until the aftermath arrives; **Tools → Map** and **Chat** switch at any time, and **Follow combat** in Options turns the automatic switch off.
+Players share a table map with a party token, added markers, and **Deploy party** / **Gather party**. After **Set grid**, they can measure with a ruler and draw shared circle, cone, line and square areas sized in feet. A fight starting leaves chat on screen; **Tools → Map** and **Chat** switch at any time, and the screen returns to chat when the aftermath arrives. **Open map when combat starts** in Options switches to the map automatically.
 
 ---
 

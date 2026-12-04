@@ -427,6 +427,11 @@ After the first table use:
   as duplicates of the two sidebar items. On narrow screens the sidebar overlay
   closes after **# table** or **Tools → Map**; other items leave it open.
 
+- A fight starting no longer switches the view: the map covered the call to
+  initiative before it could be read. **Follow combat** became **Open map when
+  combat starts**, off unless a browser turns it on. The return to chat after
+  the aftermath now happens either way.
+
 ### Token names and the selection bar (December 4, 2026)
 
 - A turn linked to a map token shares that token's name and color: editing

@@ -1186,7 +1186,7 @@
   // Called with every snapshot. Only a fight starting or ending moves the view.
   const syncCombatLayout=()=>{
     if(!state.save)return;
-    const next=TableForgeLayout.combatView(layoutUi.held,{encounter:encounterNow(),follow:flag(FOLLOW_KEY,true)});
+    const next=TableForgeLayout.combatView(layoutUi.held,{encounter:encounterNow(),follow:flag(FOLLOW_KEY,false)});
     if(next!==layoutUi.held)holdView(next);
     applyLayout();
   };
@@ -1207,7 +1207,7 @@
   // Searching is reading chat, so bring it back if it is put away.
   $('messageSearch').addEventListener('input',()=>{if($('messageSearch').value.trim()&&layoutUi.active&&layoutUi.collapsed)setChatCollapsed(false);});
   const renderFollowOption=()=>{
-    $('followCombat').checked=flag(FOLLOW_KEY,true);
+    $('followCombat').checked=flag(FOLLOW_KEY,false);
     $('followCombat').onchange=()=>keepFlag(FOLLOW_KEY,$('followCombat').checked);
   };
   $('layoutNoticeClose').onclick=()=>{layoutUi.dismissed=true;applyLayout();};
@@ -2181,7 +2181,7 @@
       modal(`<div id="optionsDialog"><h3>Options</h3><p>${esc(runtimeLabel(info))} · Local saves · TableForge</p>
         <h4>Preferences</h4>
         <div class="binding voice-setting hidden" id="tableReadAloudVoice"></div>
-        <div class="binding"><label class="context-option" for="followCombat"><input id="followCombat" type="checkbox"><span><strong>Follow combat</strong><span>When a fight starts, give the table map the center of this screen. Return to chat after the aftermath arrives.</span></span></label></div>
+        <div class="binding"><label class="context-option" for="followCombat"><input id="followCombat" type="checkbox"><span><strong>Open map when combat starts</strong><span>When a fight starts, give the table map the center of this screen. The screen returns to chat after the aftermath arrives.</span></span></label></div>
         <div class="binding notification-setting"><label class="context-option" for="aiMessageNotifications"><input id="aiMessageNotifications" data-ai-notification-toggle type="checkbox"><span><strong>AI-DM message notifications</strong><span>Play a sound and show a browser notification when a new AI-DM message arrives while TableForge is in a background tab.</span></span></label><div data-ai-notification-status class="muted" role="status" aria-live="polite">Notifications are off.</div></div>
         ${state.save?`<h4>Session</h4>
           <p>${esc(state.save.save.name)} · Session ${state.save.sessions.at(-1)?.number||1}</p>
