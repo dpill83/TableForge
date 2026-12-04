@@ -84,3 +84,36 @@ test('an arrow press on the far end changes a shape by a whole square',()=>{
   press('ArrowLeft');press('ArrowLeft');assert.equal(shape.props.feet,5);
   press('ArrowDown');assert.deepEqual([shape.props.feet,shape.props.angle],[5,45],'a sideways press turns it');
 });
+
+test('grid lines are off until shown, and follow the squares across the map',()=>{
+  const view={x:0,y:0,scale:1},stage={w:1200,h:800};
+  assert.equal(shapes.gridLines(grid,size,view,stage),null);
+  const drawn=shapes.gridLines({...grid,lines:{show:true}},size,view,stage);
+  // 1000 by 500 with 50 pixel squares: 21 upright lines and 11 level ones, both edges included.
+  assert.equal(drawn.upright.d.split('M').length-1,21);
+  assert.equal(drawn.level.d.split('M').length-1,11);
+  assert.ok(drawn.upright.d.startsWith('M0 0V500M50 0V500'));
+  assert.deepEqual([drawn.color,drawn.opacity,drawn.width,drawn.dash,drawn.round],['black',0.5,1,null,false]);
+});
+
+test('only the grid lines on screen are drawn',()=>{
+  // Zoomed in four times and panned: squares are 200 pixels, the stage 400 by 300.
+  const drawn=shapes.gridLines({...grid,x:0.01,lines:{show:true}},size,{x:-1000,y:-500,scale:4},{w:400,h:300});
+  assert.equal(drawn.upright.d,'M40 0V300M240 0V300');
+  assert.equal(drawn.level.d,'M0 100H400M0 300H400');
+  assert.equal(shapes.gridLines({...grid,lines:{show:true}},size,{x:2000,y:0,scale:1},{w:400,h:300}),null);
+});
+
+test('dashes and dots repeat the same way in every square',()=>{
+  const stage={w:400,h:300},view={x:-30,y:-20,scale:1};
+  const dashed=shapes.gridLines({...grid,lines:{show:true,style:'dashed'}},size,view,stage);
+  assert.deepEqual(dashed.dash,[6.25,6.25]);
+  // Strokes start 20 and 30 pixels past a corner; a dash is centered on each corner.
+  assert.equal(dashed.upright.offset,23.13);
+  assert.equal(dashed.level.offset,33.13);
+  const dotted=shapes.gridLines({...grid,lines:{show:true,style:'dotted'}},size,view,stage);
+  assert.deepEqual([dotted.dash,dotted.round,dotted.upright.offset],[[0,6.25],true,20]);
+  // Thick strokes on the same squares space out instead of running together.
+  const thick=style=>shapes.gridLines({...grid,lines:{show:true,style,width:5}},size,view,stage).dash;
+  assert.deepEqual([thick('dashed'),thick('dotted')],[[12.5,12.5],[0,12.5]]);
+});

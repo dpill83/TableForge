@@ -635,7 +635,7 @@
   const sidebar=TableForgeLayout.createSidebar({workarea:$('workarea'),sidebar:$('leftSidebar'),toggle:$('sidebarToggle'),divider:$('sidebarResize'),storage,beforeWidthChange:()=>feedAnchor.prepare()});
   // Shared table map, shown in the map view. Pan and zoom stay on this screen;
   // the chosen map and the party token are shared through the save.
-  const mapUi={assets:[],assetsFor:null,triedFor:null,loading:null,loadError:'',moves:new Map(),sending:null,edits:new Map(),editing:null,editTimer:null,undo:null,previewScale:null,timer:null,status:'',error:false,selectKey:'',restoredFor:null,revealsFor:null,live:null,seen:new WeakSet()};
+  const mapUi={assets:[],assetsFor:null,triedFor:null,loading:null,loadError:'',moves:new Map(),sending:null,edits:new Map(),editing:null,editTimer:null,linesOpen:false,lineJobs:new Map(),lineSending:null,lineTimer:null,linePreview:null,undo:null,previewScale:null,timer:null,status:'',error:false,selectKey:'',restoredFor:null,revealsFor:null,live:null,seen:new WeakSet()};
   // The shared map arrives in save snapshots, action replies, and live updates,
   // in any order. Each report is weighed once against the newest one held.
   const applyMap=(saveId,incoming,live=false)=>{
@@ -655,7 +655,7 @@
   const showMapPanel=()=>{$('mapPanel').classList.toggle('hidden',!layoutUi.active);sidebar.refresh();};
   const restoreTableMap=()=>{
     const saveId=state.save?.save.id;if(!saveId||mapUi.restoredFor===saveId)return;
-    mapUi.restoredFor=saveId;mapUi.assets=[];mapUi.assetsFor=null;mapUi.triedFor=null;mapUi.revealsFor=null;mapUi.status='';mapUi.live=null;mapUi.seen=new WeakSet();mapUi.moves.clear();mapUi.edits.clear();mapUi.undo=null;mapUi.previewScale=null;setMapTool(null);mapUi.assetShown=null;mapView.setImage(null);
+    mapUi.restoredFor=saveId;mapUi.assets=[];mapUi.assetsFor=null;mapUi.triedFor=null;mapUi.revealsFor=null;mapUi.status='';mapUi.live=null;mapUi.seen=new WeakSet();mapUi.moves.clear();mapUi.edits.clear();mapUi.lineJobs.clear();mapUi.linesOpen=false;mapUi.linePreview=null;mapUi.undo=null;mapUi.previewScale=null;setMapTool(null);mapUi.assetShown=null;mapView.setImage(null);
     let held=null;
     try{held=TableForgeLayout.parseView(localStorage.getItem(viewKey(saveId)));}catch{/* Starts in chat. */}
     Object.assign(layoutUi,{held,active:false,collapsed:true,seenId:latestMessageId(),dismissed:false});
@@ -767,7 +767,45 @@
     const grid=mapGridNow();
     return grid&&mapShapes().some(shape=>shape.id===id)?TableForgeShapes.snapAnchor(point,grid,imageSize()):point;
   };
-  // Areas are drawn under the tokens; the ruler and the grid box over them.
+  const LINE_COLORS={white:'#ffffff',...TableForgeMap.COLORS};
+  // A map's grid lines as this screen should show them: with its changes still on the way.
+  const shownLines=grid=>{
+    const assetId=sharedMap().assetId;
+    return {...TableForgeShapes.linesOf(grid),
+      ...(mapUi.lineSending?.assetId===assetId?mapUi.lineSending.lines:{}),...mapUi.lineJobs.get(assetId)?.lines,
+      ...(mapUi.linePreview?.assetId===assetId?mapUi.linePreview.lines:{})};
+  };
+  const changeLines=lines=>{
+    const saveId=state.save?.save.id,assetId=sharedMap().assetId;
+    if(!saveId||!assetId||!state.identity||!mapGridNow())return;
+    // Quick changes are batched, and the last value of each wins.
+    const job=mapUi.lineJobs.get(assetId)||{saveId,assetId,playerId:state.identity,lines:{}};
+    Object.assign(job.lines,lines);mapUi.lineJobs.set(assetId,job);mapUi.linePreview=null;
+    clearTimeout(mapUi.lineTimer);mapUi.lineTimer=setTimeout(sendLines,150);
+    renderTableMap();
+  };
+  const sendLines=async()=>{
+    if(mapUi.lineSending)return;
+    const job=mapUi.lineJobs.values().next().value;if(!job)return;
+    mapUi.lineJobs.delete(job.assetId);mapUi.lineSending=job;
+    try{
+      const next=await request(`saves/${job.saveId}/table-map`,{playerId:job.playerId,op:'lines',reply:'map',assetId:job.assetId,lines:job.lines});
+      if(state.save?.save.id===job.saveId){applyMap(job.saveId,next);mapUi.status='';mapUi.error=false;}
+    }catch(error){
+      mapUi.status=`Couldn’t change the grid lines: ${error.message}`;mapUi.error=true;
+    }finally{mapUi.lineSending=null;}
+    renderTableMap();
+    if(mapUi.lineJobs.size)return sendLines();
+  };
+  const gridPaths=(grid,size,view)=>{
+    const stage=$('mapStage'),drawn=TableForgeShapes.gridLines({...grid,lines:shownLines(grid)},size,view,{w:stage.clientWidth,h:stage.clientHeight});
+    if(!drawn)return '';
+    const dashes=drawn.dash?` stroke-dasharray="${drawn.dash.join(' ')}"`:'';
+    const path=strokes=>`<path d="${strokes.d}"${dashes} stroke-dashoffset="${strokes.offset}"/>`;
+    // The group fades as one, so crossings are no darker than the rest.
+    return `<g class="grid-lines" opacity="${drawn.opacity}" stroke="${LINE_COLORS[drawn.color]||LINE_COLORS.black}" stroke-width="${drawn.width}" stroke-linecap="${drawn.round?'round':'butt'}">${path(drawn.upright)}${path(drawn.level)}</g>`;
+  };
+  // Grid lines and areas are drawn under the tokens; the ruler and the grid box over them.
   const paintOverlay=()=>{
     const overlay=$('mapOverlay'),above=$('mapRuler');
     if(!mapView.ready()){overlay.innerHTML=above.innerHTML='';return;}
@@ -791,6 +829,7 @@
     };
     let html='',over='';
     if(grid){
+      html+=gridPaths(grid,size,view);
       for(const shape of mapShapes()){
         let drawn={...shownShape(shape),...mapView.item(shape.id)?.position};
         const end=mapView.item(shape.id+END);
@@ -821,6 +860,7 @@
     square:'Drag from one corner toward the opposite corner.',grid:'Drag a box across a block of the map’s squares, corner to corner. Zoom in first for a closer fit.'};
   function setMapTool(tool){
     mapUi.tool=tool;mapUi.sketch=null;mapView.setDrawing(!!tool);
+    if(tool&&mapUi.linesOpen)setLinesOpen(false);
     for(const button of document.querySelectorAll('[data-map-tool]'))button.setAttribute('aria-pressed',String(button.dataset.mapTool===tool));
     $('mapDrawHint').textContent=TOOL_HINTS[tool]||'';$('mapDrawHint').classList.toggle('hidden',!tool);
     paintOverlay();
@@ -852,6 +892,45 @@
       send(grid);
     };
   };
+  const paintLinesPanel=()=>{
+    const grid=mapGridNow();
+    if(!grid)mapUi.linesOpen=false;
+    $('mapLines').classList.toggle('hidden',!mapUi.linesOpen);
+    $('mapLinesButton').setAttribute('aria-expanded',String(mapUi.linesOpen));
+    if(!mapUi.linesOpen)return;
+    const lines=shownLines(grid);
+    $('mapLinesShow').checked=lines.show;
+    $('mapLinesColor').value=lines.color;$('mapLinesStyle').value=lines.style;
+    $('mapLinesOpacity').value=String(Math.round(lines.opacity*100));$('mapLinesWidth').value=String(lines.width);
+    for(const id of ['mapLinesColor','mapLinesStyle','mapLinesOpacity','mapLinesWidth'])$(id).disabled=!lines.show;
+  };
+  function setLinesOpen(open){
+    mapUi.linesOpen=open;mapUi.linePreview=null;
+    paintLinesPanel();paintOverlay();
+  }
+  const options=(names,chosen)=>names.map(name=>`<option value="${name}"${name===chosen?' selected':''}>${name}</option>`).join('');
+  $('mapLinesColor').innerHTML=options(Object.keys(LINE_COLORS),TableForgeShapes.NEW_LINES.color);
+  $('mapLinesStyle').innerHTML=options(TableForgeShapes.LINE_STYLES,TableForgeShapes.NEW_LINES.style);
+  $('mapLinesButton').onclick=()=>{
+    if(mapUi.linesOpen)return setLinesOpen(false);
+    setMapTool(null);
+    // Lines are drawn from the grid, so it comes first.
+    if(!mapGridNow()){setMapTool('grid');$('mapDrawHint').textContent=`First, set this map’s grid. ${TOOL_HINTS.grid}`;return;}
+    setLinesOpen(true);
+  };
+  $('mapLinesShow').onchange=()=>changeLines({show:$('mapLinesShow').checked});
+  $('mapLinesColor').onchange=()=>changeLines({color:$('mapLinesColor').value});
+  $('mapLinesStyle').onchange=()=>changeLines({style:$('mapLinesStyle').value});
+  // A slider shows its effect here while dragged, and is shared when let go.
+  for(const [id,key,scale] of [['mapLinesOpacity','opacity',100],['mapLinesWidth','width',1]]){
+    const slider=$(id),value=()=>({[key]:Number(slider.value)/scale});
+    slider.oninput=()=>{
+      const assetId=sharedMap().assetId;
+      mapUi.linePreview={assetId,lines:{...(mapUi.linePreview?.assetId===assetId?mapUi.linePreview.lines:{}),...value()}};
+      paintOverlay();
+    };
+    slider.onchange=()=>changeLines(value());
+  }
   $('mapShapeColor').innerHTML=$('mapShapeRecolor').innerHTML=Object.keys(TableForgeMap.COLORS).map(name=>`<option value="${name}"${name==='red'?' selected':''}>${name}</option>`).join('');
   $('mapShapeRecolor').onchange=()=>editShape(mapView.selected,{color:$('mapShapeRecolor').value});
   $('mapShapeFeet').onchange=()=>{
@@ -866,7 +945,11 @@
     if(tool!=='grid'&&!mapGridNow()){setMapTool('grid');$('mapDrawHint').textContent=`First, set this map’s grid. ${TOOL_HINTS.grid}`;return;}
     setMapTool(tool);
   };
-  document.addEventListener('keydown',event=>{if(event.key==='Escape'&&mapUi.tool&&!document.querySelector('#modalRoot .overlay'))setMapTool(null);});
+  document.addEventListener('keydown',event=>{
+    if(event.key!=='Escape'||document.querySelector('#modalRoot .overlay'))return;
+    if(mapUi.tool)setMapTool(null);
+    else if(mapUi.linesOpen)setLinesOpen(false);
+  });
   const mapMarkers=()=>mapPieces().filter(object=>object.kind==='marker');
   const deployedParty=()=>mapPieces().filter(object=>object.kind==='character');
   const tokenImageUrl=(saveId,imageId)=>`/api/saves/${saveId}/token-images/${imageId}`;
@@ -928,6 +1011,9 @@
     $('mapScale').disabled=!markers.length;
     for(const button of document.querySelectorAll('[data-map-tool]'))button.disabled=!current;
     $('mapGrid').textContent=mapGridNow()?'Change grid':'Set grid';
+    $('mapLinesButton').disabled=!current;
+    if(!current)mapUi.linesOpen=false;
+    paintLinesPanel();
     // Clearing every area at once is a supervisory control; one at a time is anyone's.
     $('mapClearShapes').classList.toggle('hidden',!state.pilot);
     $('mapClearShapes').disabled=!current||!mapShapes().length;

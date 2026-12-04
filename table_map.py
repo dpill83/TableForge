@@ -23,6 +23,11 @@ SHAPES = ('circle', 'cone', 'line', 'square')
 SHORTEST_FEET, LONGEST_FEET = 1, 1000
 # A map's grid: one square's side and one corner, as fractions of the image width.
 SMALLEST_SQUARE, LARGEST_SQUARE = 0.005, 0.5
+# Lines TableForge can draw over a grid. They start off, as many maps print their own.
+NEW_LINES = {'show': False, 'color': 'black', 'opacity': 0.5, 'width': 1, 'style': 'solid'}
+LINE_STYLES = ('solid', 'dashed', 'dotted')
+# Opacity is a fraction; width is in screen pixels, so lines stay as drawn at any zoom.
+FAINTEST, THINNEST, THICKEST = 0.05, 0.5, 6
 # One piece per player while the party is deployed. Name and portrait come from the player.
 CHARACTER = 'character'
 CHARACTER_ID = 'character-'
@@ -307,6 +312,9 @@ def _calibrate(conn, save_id, asset_id, payload):
                 'x': _within(grid['x'], -LARGEST_SQUARE, LARGEST_SQUARE, 'That grid corner is off the map'),
                 'y': _within(grid['y'], -LARGEST_SQUARE, LARGEST_SQUARE, 'That grid corner is off the map'),
                 'feet': _within(grid['feet'], SHORTEST_FEET, LONGEST_FEET, 'A square covers 1 to 1000 feet')}
+        # Marking the squares again keeps how their lines are drawn.
+        if 'lines' in grids.get(asset_id, {}):
+            grid['lines'] = grids[asset_id]['lines']
     if grids.get(asset_id) == grid:
         return
     if grid is None:
@@ -319,6 +327,33 @@ def _calibrate(conn, save_id, asset_id, payload):
         scales = _scales(conn, save_id)
         scales[asset_id] = min(max(grid['size'], MIN_SCALE), MAX_SCALE)
         conn.execute('UPDATE saves SET map_token_scales=? WHERE id=?', (json.dumps(scales), save_id))
+    touch(conn, save_id)
+
+
+def _draw_lines(conn, save_id, asset_id, payload):
+    """Show or hide a map's grid lines, or change how they look. Fields left out stay."""
+    grids = _grids(conn, save_id)
+    if asset_id not in grids:
+        raise ValueError('Set the grid on this map first')
+    raw = payload.get('lines')
+    if not isinstance(raw, dict) or not raw or set(raw) - set(NEW_LINES):
+        raise ValueError('Grid lines change in visibility, color, opacity, thickness or style')
+    if 'show' in raw and type(raw['show']) is not bool:
+        raise ValueError('Grid lines are either shown or hidden')
+    if 'color' in raw and raw['color'] not in ('white', *COLORS):
+        raise ValueError('Choose a color from the list')
+    if 'opacity' in raw:
+        _within(raw['opacity'], FAINTEST, 1, 'Choose an opacity within the slider range')
+    if 'width' in raw:
+        _within(raw['width'], THINNEST, THICKEST, 'Choose a thickness within the slider range')
+    if 'style' in raw and raw['style'] not in LINE_STYLES:
+        raise ValueError('Choose solid, dashed or dotted lines')
+    before = {**NEW_LINES, **grids[asset_id].get('lines', {})}
+    after = {**before, **raw}
+    if after == before:
+        return
+    grids[asset_id]['lines'] = after
+    conn.execute('UPDATE saves SET map_grids=? WHERE id=?', (json.dumps(grids), save_id))
     touch(conn, save_id)
 
 
@@ -634,6 +669,8 @@ def update(conn, save_id, player_id, session_id, payload, stamp):
         _rescale(conn, save_id, asset_id, payload)
     elif op == 'grid':
         _calibrate(conn, save_id, asset_id, payload)
+    elif op == 'lines':
+        _draw_lines(conn, save_id, asset_id, payload)
     elif op == 'shape':
         _shape(conn, save_id, asset_id, player_id, payload, stamp)
     elif op == 'deploy':

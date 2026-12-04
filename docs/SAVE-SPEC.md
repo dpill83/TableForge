@@ -672,9 +672,13 @@ sent to players. See `MINIMAL-VTT-EXPLORATION.md`.
 ---
 
 Each map's grid, once set, is kept on the save (`map_grids`): one square's side
-and one corner as fractions of the image width, and the feet a square covers. An
-area is a `shape` object whose position is its start, with `shape` (circle, cone,
-line or square), `feet`, `angle` and `color` in its properties.
+and one corner as fractions of the image width, and the feet a square covers.
+Once anyone changes its drawn lines, the grid also holds `lines`: `show`, `color`,
+`opacity` (0.05 to 1), `width` (0.5 to 6 screen pixels) and `style` (solid,
+dashed or dotted). Without it, no lines are drawn.
+
+An area is a `shape` object whose position is its start, with `shape` (circle,
+cone, line or square), `feet`, `angle` and `color` in its properties.
 
 Pictures uploaded for creature tokens are kept in `token_images`, one row per
 save and image, named by the SHA-256 of its bytes, so the same picture is stored

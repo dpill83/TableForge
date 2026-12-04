@@ -489,8 +489,12 @@ After the first table use:
   the selection, **Ctrl+Z** undoes, and **Clear shapes** moves to Pilot Mode
   (built); (2) resize, turn and recolor a placed area
   (built); (3) drawn grid lines,
-  shared per map, with color, opacity, thickness and style; (4) a per-browser
-  snap switch for tokens and areas.
+  shared per map, with color, opacity, thickness and style (built); (4) a
+  per-browser snap switch for tokens and areas.
+- **Grid lines:** off until someone turns them on in the **Grid lines** panel.
+  Dashes and dots repeat the same way in every square, with fewer to a square
+  when squares are small for their thickness. Removing a map's grid forgets its
+  line settings.
 - Areas and grids are map objects: they change no Ready state, beat or message,
   decide nothing about who is inside, and are never sent to the AI-DM.
 - Not built: snapping tokens to squares, and areas attached to a token.
