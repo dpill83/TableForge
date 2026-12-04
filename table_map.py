@@ -23,6 +23,11 @@ COLORS = ('gold', 'red', 'orange', 'green', 'teal', 'blue', 'purple', 'pink', 'g
 ICONS = ('skull', 'sword', 'star', 'heart', 'flag', 'shield', 'fire', 'paw')
 NEW_MARKER = {'label': '', 'color': 'gold', 'symbol': '', 'size': 1, 'locked': False}
 MAX_LABEL = 40
+# Badges players set by hand. They are labels only: no durations or rule effects.
+CONDITIONS = ('blinded', 'charmed', 'concentrating', 'deafened', 'frightened', 'grappled', 'incapacitated',
+              'invisible', 'paralyzed', 'petrified', 'poisoned', 'prone', 'restrained', 'stunned', 'unconscious')
+# What the table has marked on a creature, rather than how its token is drawn.
+STATUS = ('conditions', 'dead')
 MAX_OBJECTS = 200
 # Positions may run a quarter of the image past each edge, to park waiting pieces.
 LOWEST, HIGHEST = -0.25, 1.25
@@ -89,6 +94,12 @@ def initialize(conn):
         removed_by TEXT, removed_at TEXT,
         PRIMARY KEY(save_id, asset_id, id),
         FOREIGN KEY(save_id) REFERENCES saves(id))''')
+    # A character's marks follow the player from map to map; a marker keeps its own.
+    conn.execute('''CREATE TABLE IF NOT EXISTS character_status (
+        save_id TEXT NOT NULL, player_id TEXT NOT NULL, data TEXT NOT NULL,
+        updated_by TEXT, updated_at TEXT NOT NULL,
+        PRIMARY KEY(save_id, player_id),
+        FOREIGN KEY(save_id) REFERENCES saves(id))''')
     columns = {row['name'] for row in conn.execute('PRAGMA table_info(saves)')}
     if 'table_map_asset_id' not in columns:
         # NULL: no shared map chosen yet. Older saves start that way.
@@ -122,13 +133,17 @@ def current(conn, save_id):
                         (save_id,)).fetchone()
     asset_id = save['table_map_asset_id'] if save else None
     objects, tokens = {}, {}
+    marks = character_status(conn, save_id)
     for row in conn.execute(
             'SELECT o.* FROM map_objects o JOIN revealed_assets r '
             'ON r.save_id=o.save_id AND r.asset_id=o.asset_id '
             'WHERE o.save_id=? AND o.removed_at IS NULL ORDER BY o.rowid', (save_id,)):
+        props = json.loads(row['props'])
+        if row['kind'] == CHARACTER:
+            props.update(marks.get(props['playerId'], {}))
         objects.setdefault(row['asset_id'], []).append(
             {'id': row['id'], 'kind': row['kind'], 'x': row['x'], 'y': row['y'],
-             'props': json.loads(row['props']), 'updatedBy': row['updated_by'], 'updatedAt': row['updated_at']})
+             'props': props, 'updatedBy': row['updated_by'], 'updatedAt': row['updated_at']})
         if row['id'] == PARTY:
             # The party marker in the shape the current page reads.
             tokens[row['asset_id']] = {'x': row['x'], 'y': row['y'],
@@ -149,7 +164,7 @@ def _coordinate(value):
 
 def _props(raw):
     """Validate the supplied marker fields; fields left out are not changed."""
-    if not isinstance(raw, dict) or set(raw) - set(NEW_MARKER):
+    if not isinstance(raw, dict) or set(raw) - set(NEW_MARKER) - set(STATUS):
         raise ValueError('Unknown token detail')
     props = dict(raw)
     if 'label' in props:
@@ -174,6 +189,13 @@ def _props(raw):
         raise ValueError('Token size is 1 to 4 spaces')
     if 'locked' in props and type(props['locked']) is not bool:
         raise ValueError('A token is either locked or unlocked')
+    if 'conditions' in props:
+        chosen = props['conditions']
+        if not isinstance(chosen, list) or any(item not in CONDITIONS for item in chosen):
+            raise ValueError('Choose conditions from the list')
+        props['conditions'] = [item for item in CONDITIONS if item in chosen]
+    if 'dead' in props and type(props['dead']) is not bool:
+        raise ValueError('A creature is either marked dead or not')
     return props
 
 
@@ -268,18 +290,44 @@ def _create(conn, save_id, asset_id, player_id, payload, stamp):
     touch(conn, save_id)
 
 
+def character_status(conn, save_id):
+    """What the table has marked on each character."""
+    return {row['player_id']: json.loads(row['data']) for row in
+            conn.execute('SELECT player_id,data FROM character_status WHERE save_id=?', (save_id,))}
+
+
+def mark_character(conn, save_id, member_id, changes, player_id, stamp):
+    before = character_status(conn, save_id).get(member_id, {})
+    after = {**before, **changes}
+    if after == before:
+        return
+    conn.execute('INSERT INTO character_status (save_id,player_id,data,updated_by,updated_at) VALUES (?,?,?,?,?) '
+                 'ON CONFLICT(save_id,player_id) DO UPDATE SET data=excluded.data,'
+                 'updated_by=excluded.updated_by,updated_at=excluded.updated_at',
+                 (save_id, member_id, json.dumps(after), player_id, stamp))
+    touch(conn, save_id)
+
+
+def mark_token(conn, row, changes, player_id, stamp):
+    before = json.loads(row['props'])
+    after = {**before, **changes}
+    if after != before:
+        _set_props(conn, row, after, player_id, stamp)
+        touch(conn, row['save_id'])
+
+
 def _edit(conn, save_id, asset_id, player_id, payload, stamp):
     row = _find(conn, save_id, asset_id, payload.get('objectId'))
     if not row or row['kind'] != CHARACTER or row['removed_at']:
         row = _marker(conn, save_id, asset_id, payload.get('objectId'))
     changes = _props(payload.get('props'))
-    if row['kind'] == CHARACTER and set(changes) - {'locked'}:
-        raise ValueError('A character token takes its name and portrait from the player')
-    before = json.loads(row['props'])
-    after = {**before, **changes}
-    if after != before:
-        _set_props(conn, row, after, player_id, stamp)
-        touch(conn, save_id)
+    if row['kind'] == CHARACTER:
+        if set(changes) - {'locked', *STATUS}:
+            raise ValueError('A character token takes its name and portrait from the player')
+        marks = {key: changes.pop(key) for key in STATUS if key in changes}
+        if marks:
+            mark_character(conn, save_id, json.loads(row['props'])['playerId'], marks, player_id, stamp)
+    mark_token(conn, row, changes, player_id, stamp)
 
 
 def _free_spot(conn, save_id, asset_id, source, step):
@@ -300,7 +348,8 @@ def _duplicate(conn, save_id, asset_id, player_id, payload, stamp):
     source = _marker(conn, save_id, asset_id, payload.get('sourceId'))
     _require_room(conn, save_id, asset_id)
     original = json.loads(source['props'])
-    props = {**original, 'locked': False}
+    # A copy is a fresh creature: it starts unmarked.
+    props = {**{key: value for key, value in original.items() if key not in STATUS}, 'locked': False}
     if props['label']:
         # "Goblin" becomes "Goblin 1" beside its copy "Goblin 2".
         numbered = re.fullmatch(r'(.*\S) (\d{1,6})', props['label'])

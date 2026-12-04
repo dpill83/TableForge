@@ -32,3 +32,11 @@ test('a turn highlights the player’s character or its own token on this map',(
   assert.equal(tokenFor(order.entries[2],'upper'),null);
   assert.equal(tokenFor(null,'upper'),null);
 });
+
+test('marks read as words and short badges',()=>{
+  const {markWords,markBadges,CONDITIONS}=require('../web/js/table-map.js');
+  assert.equal(markWords({dead:true,conditions:['prone','stunned']}),'dead, prone, stunned');
+  assert.equal(markWords({}),'');
+  assert.deepEqual(markBadges({conditions:['concentrating']}),['CONC']);
+  assert.equal(new Set(Object.values(CONDITIONS)).size,15);
+});

@@ -34,14 +34,20 @@ def _load(conn, save_id, encounter_id):
 
 
 def _follow(conn, save_id, order):
-    """A turn standing for a map token shows that token's name and color."""
+    """A turn standing for a map token shows that token's name, color and marks."""
+    characters = table_map.character_status(conn, save_id)
     for entry in order['entries']:
+        # A turn with no character or token behind it keeps its own marks.
+        marks = entry
         row = entry['tokenId'] and table_map._find(conn, save_id, entry['assetId'], entry['tokenId'])
-        if row:
-            props = json.loads(row['props'])
+        if entry['playerId']:
+            marks = characters.get(entry['playerId'], {})
+        elif row:
+            marks = props = json.loads(row['props'])
             # An unlabeled token leaves the turn the name it was given.
             entry['name'] = props.get('label') or entry['name']
             entry['color'] = props.get('color') or entry['color']
+        entry['conditions'], entry['dead'] = marks.get('conditions', []), marks.get('dead', False)
     return order
 
 
@@ -54,19 +60,20 @@ def _write_token(conn, save_id, entry, changes, player_id, stamp):
 
 
 def token_edited(conn, save_id, handoff, payload, stamp):
-    """Have pages reload the turn order after a token it lists is renamed or recolored."""
+    """Have pages reload the turn order after a token it lists is renamed or marked."""
     op, props = payload.get('op'), payload.get('props')
     if op == 'duplicate':
         # Copying "Goblin" renames the original "Goblin 1".
         token_id = payload.get('sourceId')
-    elif op == 'update' and isinstance(props, dict) and {'label', 'color'} & set(props):
+    elif op == 'update' and isinstance(props, dict) and {'label', 'color', *table_map.STATUS} & set(props):
         token_id = payload.get('objectId')
     else:
         return
     if not handoff or handoff['phase'] not in OPEN_PHASES:
         return
     link = (payload.get('assetId'), token_id)
-    if any((entry['assetId'], entry['tokenId']) == link for entry in _load(conn, save_id, handoff['id'])['entries']):
+    if any((entry['assetId'], entry['tokenId']) == link or entry['playerId'] and entry['id'] == token_id
+           for entry in _load(conn, save_id, handoff['id'])['entries']):
         conn.execute('UPDATE saves SET updated_at=? WHERE id=?', (stamp, save_id))
 
 
@@ -203,6 +210,43 @@ def _update(conn, save_id, order, player_id, payload, stamp):
     return True
 
 
+def _slain(entry):
+    """A marker or typed-in creature marked dead. A character always keeps a turn."""
+    return entry.get('dead') and not entry['playerId']
+
+
+def _seek(entries, index, round_, direction):
+    """The next turn to take from a position, passing the slain: (id, round) or None."""
+    for _ in entries:
+        index += direction
+        if not 0 <= index < len(entries):
+            round_ += direction
+            if round_ < 1:
+                return None
+            index %= len(entries)
+        if not _slain(entries[index]):
+            return entries[index]['id'], round_
+    return None
+
+
+def _mark(conn, save_id, order, player_id, payload, stamp):
+    """Set conditions or death on whatever a turn stands for."""
+    index = _index(order, payload.get('entryId'))
+    if index is None:
+        raise ValueError('That turn is no longer listed')
+    entry = order['entries'][index]
+    changes = table_map._props({key: payload[key] for key in table_map.STATUS if key in payload})
+    if all(entry[key] == value for key, value in changes.items()):
+        return False
+    row = entry['tokenId'] and table_map._find(conn, save_id, entry['assetId'], entry['tokenId'])
+    if entry['playerId']:
+        table_map.mark_character(conn, save_id, entry['playerId'], changes, player_id, stamp)
+    elif row:
+        table_map.mark_token(conn, row, changes, player_id, stamp)
+    entry.update(changes)
+    return True
+
+
 def _remove(order, payload):
     index = _index(order, payload.get('entryId'))
     if index is None:
@@ -210,12 +254,11 @@ def _remove(order, payload):
     removed = order['entries'].pop(index)
     if removed['id'] == order['current']:
         # The turn passes to whoever followed.
-        if not order['entries']:
-            order.update(current=None, round=0)
-        elif index < len(order['entries']):
-            order['current'] = order['entries'][index]['id']
+        found = _seek(order['entries'], index - 1, order['round'], 1)
+        if found:
+            order['current'], order['round'] = found
         else:
-            order.update(current=order['entries'][0]['id'], round=order['round'] + 1)
+            order.update(current=None, round=0)
     return True
 
 
@@ -243,17 +286,12 @@ def _step(order, payload, direction):
     if order['current'] is None:
         if direction < 0:
             return False
-        order.update(current=ids[0], round=1)
-        return True
-    index = ids.index(order['current']) + direction
-    if index >= len(ids):
-        order.update(current=ids[0], round=order['round'] + 1)
-    elif index >= 0:
-        order['current'] = ids[index]
-    elif order['round'] > 1:
-        order.update(current=ids[-1], round=order['round'] - 1)
+        found = _seek(order['entries'], -1, 1, 1)
     else:
+        found = _seek(order['entries'], ids.index(order['current']), order['round'], direction)
+    if not found or found == (order['current'], order['round']):
         return False
+    order['current'], order['round'] = found
     return True
 
 
@@ -270,6 +308,8 @@ def update(conn, save_id, handoff, player_id, payload, stamp):
         changed = _add_party(conn, save_id, order)
     elif op == 'update':
         changed = _update(conn, save_id, order, player_id, payload, stamp)
+    elif op == 'status':
+        changed = _mark(conn, save_id, order, player_id, payload, stamp)
     elif op == 'remove':
         changed = _remove(order, payload)
     elif op == 'raise':

@@ -194,6 +194,97 @@ class TurnOrderTest(unittest.TestCase):
         self.api(table, {'playerId': self.first, 'assetId': self.upper, 'op': 'remove', 'objectIds': ['token-0001']})
         self.assertIn('Thrall 1', self.names())
 
+    def test_conditions_and_death_follow_the_creature(self):
+        self.fight()
+        self.reveal(self.save_id, self.first, self.upper)
+        self.reveal(self.save_id, self.first, self.lower)
+        table = f'/api/saves/{self.save_id}/table-map'
+
+        def on_map(op, asset=None, **extra):
+            return self.api(table, {'playerId': self.first, 'assetId': asset or self.upper, 'op': op, **extra})
+
+        def props(object_id, asset=None):
+            return next(o for o in self.api(f'/api/saves/{self.save_id}/map')['objects'][asset or self.upper]
+                        if o['id'] == object_id)['props']
+
+        def listed(name):
+            entry = next(e for e in self.order()['entries'] if e['name'] == name)
+            return entry['conditions'], entry['dead']
+
+        on_map('create', objectId='token-0001', x=0.5, y=0.5, props={'label': 'Thrall'})
+        self.add('entry-link', 'Thrall', 12, link={'assetId': self.upper, 'tokenId': 'token-0001'})
+        self.add('entry-free', 'Shade', 3)
+        self.act('party')
+
+        # Marked on the map, shown in the turn order, in the list's own order.
+        before = self.api(f'/api/saves/{self.save_id}')['save']['updated_at']
+        on_map('update', objectId='token-0001', props={'conditions': ['prone', 'poisoned', 'prone'], 'dead': True})
+        self.assertEqual(listed('Thrall'), (['poisoned', 'prone'], True))
+        self.assertNotEqual(self.api(f'/api/saves/{self.save_id}')['save']['updated_at'], before)
+        # A copy of the token starts unmarked.
+        on_map('duplicate', sourceId='token-0001', objectId='token-0002')
+        self.assertNotIn('conditions', props('token-0002'))
+        self.assertNotIn('dead', props('token-0002'))
+
+        # Marked from the turn order, shown on the map; a typed-in turn keeps its own.
+        self.act('status', entryId='entry-link', conditions=['stunned'], dead=False)
+        self.assertEqual((props('token-0001')['conditions'], props('token-0001')['dead']), (['stunned'], False))
+        self.act('status', entryId='entry-free', conditions=['invisible'])
+        self.assertEqual(listed('Shade'), (['invisible'], False))
+        for bad in ({'conditions': ['sleepy']}, {'conditions': 'prone'}, {'dead': 'yes'}):
+            self.refused('status', entryId='entry-free', **bad)
+
+        # A character is marked before being deployed, and the marks follow from map to map.
+        george = f'character-{self.first}'
+        self.act('status', entryId=george, conditions=['charmed'])
+        for asset in (self.upper, self.lower):
+            on_map('move', asset, x=0.5, y=0.5)
+            on_map('deploy', asset, aspect=1.5)
+            self.assertEqual(props(george, asset)['conditions'], ['charmed'])
+        on_map('update', self.lower, objectId=george, props={'conditions': ['unconscious']})
+        self.assertEqual(props(george)['conditions'], ['unconscious'])
+        self.assertEqual(listed('George'), (['unconscious'], False))
+        self.assertIn('from the player', self.api_error(table, {
+            'playerId': self.first, 'assetId': self.upper, 'op': 'update', 'objectId': george,
+            'props': {'label': 'Other', 'dead': True}})['error'])
+
+        server.initialize()
+        self.assertEqual(listed('George'), (['unconscious'], False))
+        with server.LOCK, server.db() as conn:
+            state = server.snapshot(conn, self.save_id)
+            self.assertNotIn('unconscious', json.dumps(ai.build_context(state, server.DATA, purpose='advance')))
+        self.api(f'/api/saves/{self.save_id}/delete', {'confirmed': True, 'confirmation': 'DELETE', 'name': 'Our game'})
+        with server.LOCK, server.db() as conn:
+            self.assertEqual(conn.execute('SELECT COUNT(*) FROM character_status').fetchone()[0], 0)
+
+    def test_next_passes_the_dead_but_never_a_character(self):
+        self.fight()
+        self.add('entry-aaaa', 'A', 30)
+        self.add('entry-bbbb', 'B', 20)
+        self.act('party')
+        self.act('update', entryId=f'character-{self.first}', number=10)
+        self.act('remove', entryId=f'character-{self.second}')
+        for entry_id in ('entry-aaaa', f'character-{self.first}'):
+            self.act('status', entryId=entry_id, dead=True)
+        # The first turn goes to the first living creature.
+        order = self.forward()
+        self.assertEqual((order['current'], order['round']), ('entry-bbbb', 1))
+        self.assertEqual(self.forward()['current'], f'character-{self.first}')
+        order = self.forward()
+        self.assertEqual((order['current'], order['round']), ('entry-bbbb', 2))
+        order = self.forward('back')
+        self.assertEqual((order['current'], order['round']), (f'character-{self.first}', 1))
+        self.forward('back')
+        # Nothing living comes before it in the first round.
+        self.assertEqual(self.forward('back')['current'], 'entry-bbbb')
+        # Dying on your own turn does not move it; removing someone passes over the dead.
+        self.assertEqual(self.act('status', entryId='entry-bbbb', dead=True)['current'], 'entry-bbbb')
+        self.act('status', entryId='entry-aaaa', dead=False)
+        self.add('entry-cccc', 'C', 15)
+        self.act('status', entryId='entry-cccc', dead=True)
+        order = self.act('remove', entryId='entry-bbbb')
+        self.assertEqual((order['current'], order['round']), (f'character-{self.first}', 1))
+
     def test_the_list_changes_nothing_else_and_ends_with_the_fight(self):
         self.fight()
         before = self.api(f'/api/saves/{self.save_id}')
