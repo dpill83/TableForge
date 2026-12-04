@@ -184,9 +184,15 @@ class TurnOrderTest(unittest.TestCase):
         self.act('update', entryId='entry-link', number=1)
         self.act('update', entryId='entry-free', name='Someone else')
         self.assertEqual(shared()[0], ('Thrall', 'purple'))
+        # Copying a token numbers the original; its turn follows and pages are told.
+        before = self.api(f'/api/saves/{self.save_id}')['save']['updated_at']
+        self.api(table, {'playerId': self.first, 'assetId': self.upper, 'op': 'duplicate',
+                         'sourceId': 'token-0001', 'objectId': 'token-0002'})
+        self.assertEqual(sorted(self.names()), ['Someone else', 'Thrall 1'])
+        self.assertNotEqual(self.api(f'/api/saves/{self.save_id}')['save']['updated_at'], before)
         # A removed token still names its turn.
         self.api(table, {'playerId': self.first, 'assetId': self.upper, 'op': 'remove', 'objectIds': ['token-0001']})
-        self.assertIn('Thrall', self.names())
+        self.assertIn('Thrall 1', self.names())
 
     def test_the_list_changes_nothing_else_and_ends_with_the_fight(self):
         self.fight()

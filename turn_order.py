@@ -55,12 +55,17 @@ def _write_token(conn, save_id, entry, changes, player_id, stamp):
 
 def token_edited(conn, save_id, handoff, payload, stamp):
     """Have pages reload the turn order after a token it lists is renamed or recolored."""
-    props = payload.get('props')
-    if payload.get('op') != 'update' or not isinstance(props, dict) or not {'label', 'color'} & set(props):
+    op, props = payload.get('op'), payload.get('props')
+    if op == 'duplicate':
+        # Copying "Goblin" renames the original "Goblin 1".
+        token_id = payload.get('sourceId')
+    elif op == 'update' and isinstance(props, dict) and {'label', 'color'} & set(props):
+        token_id = payload.get('objectId')
+    else:
         return
     if not handoff or handoff['phase'] not in OPEN_PHASES:
         return
-    link = (payload.get('assetId'), payload.get('objectId'))
+    link = (payload.get('assetId'), token_id)
     if any((entry['assetId'], entry['tokenId']) == link for entry in _load(conn, save_id, handoff['id'])['entries']):
         conn.execute('UPDATE saves SET updated_at=? WHERE id=?', (stamp, save_id))
 

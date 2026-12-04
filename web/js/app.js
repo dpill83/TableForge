@@ -672,7 +672,7 @@
       if(state.save?.save.id!==saveId)return false;
       applyMap(saveId,next);mapUi.status='';mapUi.error=false;
       // A renamed or recolored token may be listed in the turn order.
-      if(body.op==='update'&&state.save.turnOrder)refreshTable(true);
+      if((body.op==='update'||body.op==='duplicate')&&state.save.turnOrder)refreshTable(true);
       return true;
     }catch(error){
       // The map keeps showing what the server last confirmed.
