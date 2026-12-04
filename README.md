@@ -433,11 +433,12 @@ The table collectively handles:
 - tactics
 - monster behavior
 
-TableForge is not intended to become a full VTT. A shared map and, later, a turn-order list may show what the table decides, but TableForge does not run combat mechanics (see D-025 in `docs/DECISIONS.md`).
+TableForge is not intended to become a full VTT. A shared map and a turn-order list show what the table decides, but TableForge does not run combat mechanics (see D-025 in `docs/DECISIONS.md`).
 
 During combat:
 
 - readiness resets; Ready and suggested replies pause during combat
+- the sidebar shows a shared turn order with player-typed numbers, rounds, and Next/Back
 - normal composer, Send, attachments, and auto-ready pause; drafts remain available for later review
 - any player may claim the shared outcome draft; others see the reporter and can take over
 - drafts autosave per encounter; Close hides reporting, Return to combat releases it

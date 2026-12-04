@@ -408,6 +408,8 @@ Do not add HP tracking or automation, dice engines, character-sheet management, 
 
 Map objects and turn order never change Ready, beats, or messages, and are not sent to the AI-DM.
 
+While a fight is open, the turn order replaces the party rows in the sidebar. Any player may add entries, type numbers, and press Start, Next, or Back. Each fight starts with an empty list.
+
 When a fight starts, each browser that follows combat gives the shared map the main area and moves chat to a narrow, collapsible column; the composer, combat status, and outcome controls stay along the bottom. Each browser can switch between map and chat at any time, and the view returns after the aftermath is received. Chat history stays readable. See `docs/MINIMAL-VTT-EXPLORATION.md`.
 
 During combat, humans resolve the fight in person. IC composing, IC Send/attachments, suggested replies, normal Ready, and auto-ready are paused; chat history remains readable and unsent drafts are preserved. The composer may switch to OOC for public questions, including attachments, without changing combat reporting or resuming play.

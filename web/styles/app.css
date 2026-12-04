@@ -1021,6 +1021,28 @@ a.btn{text-decoration:none;display:inline-flex;align-items:center}
 .map-marker.locked .map-marker-face{border-style:dashed}
 .map-marker.dragging{cursor:grabbing;z-index:4}
 .map-marker.pending{opacity:.75}
+.map-marker.turn .map-marker-face{box-shadow:0 0 0 3px #ffd36b,0 0 14px 6px rgba(255,200,80,.75)}
+.turn-panel{margin:6px 0}
+.turn-panel.hidden,.party-list.hidden{display:none}
+.turn-head{display:flex;align-items:center;gap:6px;padding:2px 2px 6px}
+.turn-head strong{flex:1;font-size:13px}
+.turn-list{list-style:none;margin:0;padding:0;display:grid;gap:4px}
+.turn-entry{display:flex;align-items:center;gap:6px;padding:5px 6px;border:1px solid var(--border);border-radius:8px}
+.turn-entry.current{border-color:#ffd36b;background:#2a2417}
+.turn-dot{flex:none;width:10px;height:10px;border-radius:50%;box-shadow:0 0 0 1px rgba(255,255,255,.35)}
+.turn-name{flex:1;min-width:0;padding:2px 0;border:0;background:none;color:var(--text);font:inherit;text-align:left;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.turn-raise{flex:none;width:24px;height:24px;padding:0;border:1px solid var(--border2);border-radius:6px;background:transparent;color:var(--muted);cursor:pointer}
+.turn-entry input.turn-number{flex:none;width:48px;height:28px;padding:2px 4px;text-align:center}
+.turn-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.turn-status{margin:6px 2px 0;font-size:12px;color:var(--muted)}
+.turn-status:empty{display:none}
+.turn-bar{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.turn-bar.hidden{display:none}
+.turn-summary{font-size:13px}
+.turn-summary.hidden{display:none}
+/* The sidebar holds Next; offer it by the combat status only when that is put away. */
+.draft-notice .turn-next-bar{display:none}
+.workarea.sidebar-collapsed .draft-notice .turn-next-bar:not(.hidden){display:inline-block}
 .map-swatches{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 10px}
 .map-swatches label{display:inline-block;width:auto;margin:0}
 .map-swatches input{position:absolute;opacity:0;width:1px;height:1px}

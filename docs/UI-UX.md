@@ -774,7 +774,7 @@ Do not use confirmation for normal all-Ready auto-advance.
 
 # 21. Combat Mode
 
-An explicit AI-DM handoff signal or manual Pilot entry activates Combat Mode. Humans run combat; TableForge does not track HP or dice or enforce tactical mechanics. The map view in section 9 puts the shared map in the center during a fight. A player-entered turn-order list is planned but not built (D-025, `MINIMAL-VTT-EXPLORATION.md`).
+An explicit AI-DM handoff signal or manual Pilot entry activates Combat Mode. Humans run combat; TableForge does not track HP or dice or enforce tactical mechanics. The map view in section 9 puts the shared map in the center during a fight. While the fight is open, a shared turn-order list takes the party list's place in the sidebar: players type the numbers, press Start, Next, or Back, and settle ties with ↑. The status bar names the current turn and offers Next when the sidebar is closed (D-025, `MINIMAL-VTT-EXPLORATION.md`).
 
 IC composing, IC Send/attachments, and normal Force Advance are disabled. Preserve
 unsent IC drafts. Players can switch to OOC to ask public questions and attach

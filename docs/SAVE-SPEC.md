@@ -671,6 +671,13 @@ sent to players. See `MINIMAL-VTT-EXPLORATION.md`.
 
 ---
 
+The turn order is stored in `turn_orders`: one row per save and combat
+encounter, holding the ordered entries (name, player-typed number or none,
+color, and the player or map token it stands for), the current entry, and the
+round. A character's name is read from the player. It is sent to pages only
+while its fight is open, and never to the AI-DM. It is a table aid, not a
+combat log.
+
 ### Maps added during play
 
 A Pilot may add a map to a save without changing the cartridge, by uploading an image or promoting one already shared in chat. Uploads stay hidden until revealed; chat images are revealed immediately. The image bytes live in the save database (`added_maps`), so backups include them. Removing a map hides it and keeps the stored row.
