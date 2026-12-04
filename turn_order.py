@@ -33,11 +33,43 @@ def _load(conn, save_id, encounter_id):
     return json.loads(row['data']) if row else {'entries': [], 'current': None, 'round': 0}
 
 
+def _follow(conn, save_id, order):
+    """A turn standing for a map token shows that token's name and color."""
+    for entry in order['entries']:
+        row = entry['tokenId'] and table_map._find(conn, save_id, entry['assetId'], entry['tokenId'])
+        if row:
+            props = json.loads(row['props'])
+            # An unlabeled token leaves the turn the name it was given.
+            entry['name'] = props.get('label') or entry['name']
+            entry['color'] = props.get('color') or entry['color']
+    return order
+
+
+def _write_token(conn, save_id, entry, changes, player_id, stamp):
+    """Carry a rename or recolor from the turn order to its map token."""
+    row = changes and entry['tokenId'] and table_map._find(conn, save_id, entry['assetId'], entry['tokenId'])
+    if row:
+        table_map._set_props(conn, row, {**json.loads(row['props']), **changes}, player_id, stamp)
+        table_map.touch(conn, save_id)
+
+
+def token_edited(conn, save_id, handoff, payload, stamp):
+    """Have pages reload the turn order after a token it lists is renamed or recolored."""
+    props = payload.get('props')
+    if payload.get('op') != 'update' or not isinstance(props, dict) or not {'label', 'color'} & set(props):
+        return
+    if not handoff or handoff['phase'] not in OPEN_PHASES:
+        return
+    link = (payload.get('assetId'), payload.get('objectId'))
+    if any((entry['assetId'], entry['tokenId']) == link for entry in _load(conn, save_id, handoff['id'])['entries']):
+        conn.execute('UPDATE saves SET updated_at=? WHERE id=?', (stamp, save_id))
+
+
 def current(conn, save_id, handoff):
     """The open fight's turn order, or None when there is none to keep."""
     if not handoff or handoff['phase'] not in OPEN_PHASES:
         return None
-    order = _load(conn, save_id, handoff['id'])
+    order = _follow(conn, save_id, _load(conn, save_id, handoff['id']))
     names = {row['id']: row['character'] for row in
              conn.execute('SELECT id,character FROM players WHERE save_id=?', (save_id,))}
     for entry in order['entries']:
@@ -139,7 +171,7 @@ def _add_party(conn, save_id, order):
     return bool(missing)
 
 
-def _update(order, payload):
+def _update(conn, save_id, order, player_id, payload, stamp):
     index = _index(order, payload.get('entryId'))
     if index is None:
         raise ValueError('That turn is no longer listed')
@@ -156,6 +188,8 @@ def _update(order, payload):
         changed['number'] = _number(payload['number'])
     if changed == entry:
         return False
+    _write_token(conn, save_id, entry, {prop: changed[field] for field, prop in (('name', 'label'), ('color', 'color'))
+                                        if changed[field] != entry[field]}, player_id, stamp)
     if changed['number'] == entry['number']:
         order['entries'][index] = changed
     else:
@@ -223,14 +257,14 @@ def update(conn, save_id, handoff, player_id, payload, stamp):
         raise ValueError('That fight is no longer current')
     if handoff['phase'] not in OPEN_PHASES:
         raise ValueError('The turn order is closed for this fight')
-    order = _load(conn, save_id, handoff['id'])
+    order = _follow(conn, save_id, _load(conn, save_id, handoff['id']))
     op = payload.get('op')
     if op == 'add':
         changed = _add(conn, save_id, order, payload)
     elif op == 'party':
         changed = _add_party(conn, save_id, order)
     elif op == 'update':
-        changed = _update(order, payload)
+        changed = _update(conn, save_id, order, player_id, payload, stamp)
     elif op == 'remove':
         changed = _remove(order, payload)
     elif op == 'raise':

@@ -302,14 +302,6 @@
             <button class="btn small" id="mapClear" type="button" disabled>Clear markers</button>
             <label class="map-scale">Token size<input id="mapScale" type="range" min="1" max="15" step="0.5" disabled></label>
           </div>
-          <div id="mapSelection" class="map-tool-row map-selection hidden">
-            <strong id="mapSelectionName"></strong>
-            <button class="btn small" id="mapEdit" type="button">Edit</button>
-            <button class="btn small hidden" id="mapTurn" type="button">Add to turns</button>
-            <button class="btn small" id="mapDuplicate" type="button">Duplicate</button>
-            <button class="btn small" id="mapLock" type="button">Lock</button>
-            <button class="btn small warn" id="mapRemove" type="button">Remove</button>
-          </div>
         </div>
         <div id="mapStage" class="map-stage">
           <div id="mapLayer" class="map-layer"><img id="mapImage" alt="Shared table map" draggable="false"></div>
@@ -332,6 +324,14 @@
             <p id="turnStatus" class="turn-status" role="status"></p>
           </div>
         </section>
+        <div id="mapSelection" class="map-tool-row map-selection hidden">
+          <strong id="mapSelectionName"></strong>
+          <button class="btn small" id="mapEdit" type="button">Edit</button>
+          <button class="btn small hidden" id="mapTurn" type="button">Add to turns</button>
+          <button class="btn small" id="mapDuplicate" type="button">Duplicate</button>
+          <button class="btn small" id="mapLock" type="button">Lock</button>
+          <button class="btn small warn" id="mapRemove" type="button">Remove</button>
+        </div>
         <div id="mapStatus" class="map-status" aria-live="polite"></div>
       </section>
 

@@ -996,7 +996,13 @@ a.btn{text-decoration:none;display:inline-flex;align-items:center}
 .map-token.selected{z-index:3}
 .map-tools{position:relative;z-index:6;min-width:0}
 /* Floats over the top of the map, so selecting a token never shifts the map under the pointer. */
-.map-selection{position:absolute;left:0;right:0;top:100%;background:rgba(17,20,25,.94)}
+.map-tool-row.map-selection{
+  grid-row:3;grid-column:1;align-self:end;justify-self:center;z-index:6;max-width:calc(100% - 20px);margin:10px;
+  background:rgba(17,20,25,.96);border:1px solid var(--border2);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.45)
+}
+.map-tool-row.map-selection strong{flex:0 1 auto;margin-right:6px}
+.map-panel:has(.map-selection:not(.hidden)) .turn-panel{max-height:calc(100% - 76px)}
+@media(max-width:620px){.map-panel:has(.map-selection:not(.hidden)) .turn-panel{max-height:calc(100% - 112px)}}
 #mapUndo{min-width:108px}
 .map-tool-row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 8px;border-bottom:1px solid var(--border);min-width:0}
 .map-tool-row strong{flex:1;min-width:60px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}

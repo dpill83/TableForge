@@ -670,7 +670,10 @@
     try{
       const next=await request(`saves/${saveId}/table-map`,{playerId:state.identity,reply:'map',...body});
       if(state.save?.save.id!==saveId)return false;
-      applyMap(saveId,next);mapUi.status='';mapUi.error=false;return true;
+      applyMap(saveId,next);mapUi.status='';mapUi.error=false;
+      // A renamed or recolored token may be listed in the turn order.
+      if(body.op==='update'&&state.save.turnOrder)refreshTable(true);
+      return true;
     }catch(error){
       // The map keeps showing what the server last confirmed.
       mapUi.status=`${failure}: ${error.message}`;mapUi.error=true;return false;
