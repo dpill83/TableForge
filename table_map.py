@@ -14,8 +14,11 @@ import time
 
 # Each map has at most one party marker, always under this object id.
 PARTY = 'party'
-# Pieces players add: characters, monsters, scenery.
+# Pieces players add: monsters, helpers, scenery.
 MARKER = 'marker'
+# One piece per player while the party is deployed. Name and portrait come from the player.
+CHARACTER = 'character'
+CHARACTER_ID = 'character-'
 COLORS = ('gold', 'red', 'orange', 'green', 'teal', 'blue', 'purple', 'pink', 'gray', 'black')
 ICONS = ('skull', 'sword', 'star', 'heart', 'flag', 'shield', 'fire', 'paw')
 NEW_MARKER = {'label': '', 'color': 'gold', 'symbol': '', 'size': 1, 'locked': False}
@@ -176,7 +179,8 @@ def _props(raw):
 
 def _new_id(value):
     # The page chooses ids, so a retried request cannot add a second token.
-    if not isinstance(value, str) or value == PARTY or not re.fullmatch(r'[A-Za-z0-9-]{8,64}', value):
+    if (not isinstance(value, str) or value == PARTY or value.startswith(CHARACTER_ID)
+            or not re.fullmatch(r'[A-Za-z0-9-]{8,64}', value)):
         raise ValueError('Choose a new token id')
     return value
 
@@ -230,6 +234,8 @@ def _move(conn, save_id, asset_id, player_id, payload, stamp):
         raise ValueError('Choose a token on this map')
     x, y = _coordinate(payload.get('x')), _coordinate(payload.get('y'))
     row = _find(conn, save_id, asset_id, object_id)
+    if object_id == PARTY and _deployed(conn, save_id, asset_id):
+        raise ValueError('The party is deployed. Gather it to move the party token.')
     if row and row['removed_at']:
         raise ValueError('That token was removed from the map')
     if row:
@@ -263,9 +269,14 @@ def _create(conn, save_id, asset_id, player_id, payload, stamp):
 
 
 def _edit(conn, save_id, asset_id, player_id, payload, stamp):
-    row = _marker(conn, save_id, asset_id, payload.get('objectId'))
+    row = _find(conn, save_id, asset_id, payload.get('objectId'))
+    if not row or row['kind'] != CHARACTER or row['removed_at']:
+        row = _marker(conn, save_id, asset_id, payload.get('objectId'))
+    changes = _props(payload.get('props'))
+    if row['kind'] == CHARACTER and set(changes) - {'locked'}:
+        raise ValueError('A character token takes its name and portrait from the player')
     before = json.loads(row['props'])
-    after = {**before, **_props(payload.get('props'))}
+    after = {**before, **changes}
     if after != before:
         _set_props(conn, row, after, player_id, stamp)
         touch(conn, save_id)
@@ -345,6 +356,73 @@ def _rescale(conn, save_id, asset_id, payload):
         touch(conn, save_id)
 
 
+def _deployed(conn, save_id, asset_id):
+    """The character tokens now on a map."""
+    return [row for row in _active(conn, save_id, asset_id) if row['kind'] == CHARACTER]
+
+
+def _put(conn, save_id, asset_id, object_id, kind, x, y, props, player_id, stamp):
+    """Add an object, or bring a removed one back at a new place."""
+    conn.execute('INSERT INTO map_objects (save_id,asset_id,id,kind,x,y,props,created_by,updated_by,updated_at) '
+                 'VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(save_id,asset_id,id) DO UPDATE SET '
+                 'x=excluded.x,y=excluded.y,props=excluded.props,updated_by=excluded.updated_by,'
+                 'updated_at=excluded.updated_at,removed_by=NULL,removed_at=NULL',
+                 (save_id, asset_id, object_id, kind, x, y, json.dumps(props), player_id, player_id, stamp))
+
+
+def _hide(conn, row, player_id, stamp):
+    conn.execute('UPDATE map_objects SET removed_by=?,removed_at=?,updated_by=?,updated_at=? '
+                 'WHERE save_id=? AND asset_id=? AND id=?',
+                 (player_id, stamp, player_id, stamp, row['save_id'], row['asset_id'], row['id']))
+
+
+def _ring(center, count, step, aspect):
+    """Positions around a point, spaced in image-width units and kept within bounds."""
+    radius = 0 if count < 2 else step * max(1.8, count * 2.2 / math.tau)
+    offsets = [(radius * math.cos(math.tau * i / count - math.pi / 2),
+                radius * math.sin(math.tau * i / count - math.pi / 2) * aspect) for i in range(count)]
+
+    def fitted(value, spread):
+        # Slide the whole ring inward at an edge, so pieces are not piled up there.
+        return min(max(value, LOWEST - min(spread)), HIGHEST - max(spread))
+
+    x = fitted(center[0], [offset[0] for offset in offsets])
+    y = fitted(center[1], [offset[1] for offset in offsets])
+    return [(min(max(x + dx, LOWEST), HIGHEST), min(max(y + dy, LOWEST), HIGHEST)) for dx, dy in offsets]
+
+
+def _deploy(conn, save_id, asset_id, player_id, payload, stamp):
+    # Already deployed: a second press, or another player's, changes nothing.
+    if _deployed(conn, save_id, asset_id):
+        return
+    party = _find(conn, save_id, asset_id, PARTY)
+    if not party or party['removed_at']:
+        raise ValueError('Place the party token first')
+    # The page knows the image's shape (width over height); the server does not.
+    aspect = payload.get('aspect', 1)
+    if type(aspect) not in (int, float) or not math.isfinite(aspect) or not 0.05 <= aspect <= 20:
+        raise ValueError('The map image shape is out of range')
+    players = [row['id'] for row in conn.execute('SELECT id FROM players WHERE save_id=? ORDER BY rowid', (save_id,))]
+    _require_room(conn, save_id, asset_id, len(players) - 1)
+    step = _scales(conn, save_id).get(asset_id, DEFAULT_SCALE)
+    _hide(conn, party, player_id, stamp)
+    for member, (x, y) in zip(players, _ring((party['x'], party['y']), len(players), step, aspect)):
+        _put(conn, save_id, asset_id, CHARACTER_ID + member, CHARACTER, x, y,
+             {'playerId': member, 'locked': False}, player_id, stamp)
+    touch(conn, save_id)
+
+
+def _gather(conn, save_id, asset_id, player_id, stamp):
+    characters = _deployed(conn, save_id, asset_id)
+    if not characters:
+        return
+    x, y = (sum(row[axis] for row in characters) / len(characters) for axis in ('x', 'y'))
+    for row in characters:
+        _hide(conn, row, player_id, stamp)
+    _put(conn, save_id, asset_id, PARTY, PARTY, x, y, {}, player_id, stamp)
+    touch(conn, save_id)
+
+
 def update(conn, save_id, player_id, session_id, payload, stamp):
     """Select the shared map or change the objects on a map. Any player may do either."""
     asset_id = payload.get('assetId')
@@ -374,5 +452,9 @@ def update(conn, save_id, player_id, session_id, payload, stamp):
         _remove_or_restore(conn, save_id, asset_id, player_id, payload, stamp)
     elif op == 'scale':
         _rescale(conn, save_id, asset_id, payload)
+    elif op == 'deploy':
+        _deploy(conn, save_id, asset_id, player_id, payload, stamp)
+    elif op == 'gather':
+        _gather(conn, save_id, asset_id, player_id, stamp)
     else:
         raise ValueError('Unknown table map action')

@@ -1,8 +1,8 @@
 # Minimal VTT exploration
 
 **Status:** First slice implemented (shared map panel and one manually moved
-party token). Of the combat map plan below, step 1 (changes 1A and 1B) and change
-2A are built; 2B and 2C are agreed and planned. Later steps remain exploration only.  
+party token). Of the combat map plan below, step 1 (changes 1A and 1B) and changes
+2A and 2B are built; 2C is agreed and planned. Later steps remain exploration only.  
 **Date:** November 9, 2026 (first slice built November 13, 2026)
 
 ## Purpose
@@ -193,7 +193,7 @@ the map shows what humans decide and never decides anything.
 | Step | Contents | State |
 |---|---|---|
 | 1 | Docs, general map objects, faster map updates | Done |
-| 2 | Marker tokens, party deployment, combat layout | 2A built; 2B and 2C planned |
+| 2 | Marker tokens, party deployment, combat layout | 2A and 2B built; 2C planned |
 | 3 | Turn-order list in the sidebar, linked to tokens | Outline only |
 | 4 | Grid calibration, ruler, snapping, area-of-effect templates | Outline only |
 | 5 | Manual fog of war | Outline only |
@@ -315,7 +315,7 @@ restart and map switching; invalid input is rejected.
 - Checked locally in one browser, including simulated touch input. Not yet
   tried on a touch device or with two devices.
 
-### 2B. Deploy and gather the party
+### 2B. Deploy and gather the party (built December 3, 2026)
 
 - **Deploy party** replaces the party marker with one `character` token per
   active player, arranged around it, using the player's portrait or initials.
@@ -326,6 +326,21 @@ restart and map switching; invalid input is rejected.
 
 **Done when:** deploy and gather round-trip without duplicates, including two
 players pressing the button together.
+
+**As built:**
+
+- There is no inactive-player state, so every player in the save gets a token.
+- **Deploy party** needs a placed party token. Characters are arranged in a ring
+  around it, slid inward at the map's edges. Pieces can sit close together in a
+  fitted view; the token size slider spreads a new deployment further.
+- Character tokens are one space wide. They can be moved and locked. Editing,
+  duplicating, and removing them is not offered, and **Clear markers** leaves them.
+- **Gather party** asks first, then places the party token at the average of the
+  character positions, including any parked off the map. While the party is
+  deployed, the party token cannot be placed or moved.
+- Deploying or gathering clears that browser's **Undo**.
+- Checked locally in one browser with three players. Not yet tried with two
+  devices pressing the button together; the server tests cover a repeated request.
 
 ### 2C. Combat layout
 

@@ -1,5 +1,6 @@
 """Shared table map: reveal-gated map choice and the objects on each map."""
 import json
+import math
 import unittest
 import urllib.error
 import urllib.request
@@ -426,6 +427,100 @@ class MarkerTest(unittest.TestCase):
             conn.execute('DELETE FROM revealed_assets WHERE save_id=?', (self.save_id,))
         self.assertNotIn('Secret', json.dumps(self.api(f'/api/saves/{self.save_id}')))
         self.assertIn('revealed', self.refused('move', objectId='token-0001', x=0.1, y=0.1))
+
+
+class DeployTest(unittest.TestCase):
+    setUp = test_flow.FlowTest.setUp
+    tearDown = test_flow.FlowTest.tearDown
+    api = test_flow.FlowTest.api
+    api_error = test_flow.FlowTest.api_error
+    cartridge_zip = test_flow.FlowTest.cartridge_zip
+    mapped_save = TableMapTest.mapped_save
+    reveal = TableMapTest.reveal
+    prepare = MarkerTest.prepare
+    body = MarkerTest.body
+    act = MarkerTest.act
+    refused = MarkerTest.refused
+
+    def objects(self):
+        shared = self.api(f'/api/saves/{self.save_id}/map')
+        return {o['id']: o for o in shared['objects'].get(self.upper, [])}
+
+    def ids(self):
+        return [f'character-{self.first}', f'character-{self.second}']
+
+    def deploy(self, x=0.5, y=0.5):
+        self.prepare()
+        self.act('move', objectId='party', x=x, y=y)
+        return self.act('deploy', aspect=1.5)
+
+    def test_deploy_and_gather_round_trip_without_duplicates(self):
+        deployed = self.deploy()
+        made = self.objects()
+        self.assertEqual(sorted(made), sorted(self.ids()))
+        self.assertNotIn(self.upper, deployed['tokens'])
+        one, two = (made[key] for key in self.ids())
+        self.assertEqual((one['kind'], one['props']), ('character', {'playerId': self.first, 'locked': False}))
+        # Arranged around where the party was, without overlapping.
+        self.assertAlmostEqual((one['x'] + two['x']) / 2, 0.5)
+        self.assertAlmostEqual((one['y'] + two['y']) / 2, 0.5)
+        self.assertGreaterEqual(abs(one['y'] - two['y']), table_map.DEFAULT_SCALE * 1.5)
+        # A second player pressing the button changes nothing.
+        self.assertEqual(self.act('deploy', player=self.second, aspect=1.5)['revision'], deployed['revision'])
+        self.assertIn('Gather', self.refused('move', objectId='party', x=0.1, y=0.1))
+        self.act('move', objectId=self.ids()[0], x=0.2, y=0.4)
+        self.act('move', objectId=self.ids()[1], x=0.6, y=0.8)
+        gathered = self.act('gather')
+        self.assertEqual(list(self.objects()), ['party'])
+        self.assertAlmostEqual(gathered['tokens'][self.upper]['x'], 0.4)
+        self.assertAlmostEqual(gathered['tokens'][self.upper]['y'], 0.6)
+        self.assertEqual(self.act('gather', player=self.second)['revision'], gathered['revision'])
+        self.assertIn('removed', self.refused('move', objectId=self.ids()[0], x=0.1, y=0.1))
+        self.act('deploy')
+        self.assertEqual(sorted(self.objects()), sorted(self.ids()))
+        server.initialize()
+        self.assertEqual(sorted(self.objects()), sorted(self.ids()))
+
+    def test_character_tokens_can_be_locked_but_not_rewritten_or_removed(self):
+        self.deploy()
+        mine = self.ids()[0]
+        self.act('update', objectId=mine, props={'locked': True})
+        self.assertIn('locked', self.refused('move', objectId=mine, x=0.1, y=0.1))
+        self.assertIn('player', self.refused('update', objectId=mine, props={'label': 'Someone else'}))
+        self.assertIn('token', self.refused('remove', objectIds=[mine]))
+        self.assertIn('token', self.refused('duplicate', sourceId=mine, objectId='token-0001'))
+        # Clearing markers is separate from the party.
+        self.act('create', objectId='token-0001', x=0.5, y=0.5)
+        self.act('remove', objectIds=['token-0001'])
+        self.assertEqual(sorted(self.objects()), sorted(self.ids()))
+        self.act('gather')
+        self.act('deploy')
+        self.assertFalse(self.objects()[mine]['props']['locked'])
+
+    def test_deploy_needs_a_placed_party_and_a_sensible_request(self):
+        self.prepare()
+        self.assertIn('Place the party', self.refused('deploy'))
+        self.assertEqual(self.act('gather')['revision'], self.act('gather')['revision'])
+        self.assertIn('token id', self.refused('create', objectId=self.ids()[0], x=0.5, y=0.5))
+        self.act('move', objectId='party', x=0.5, y=0.5)
+        for aspect in (0, 100, '1', True, None):
+            self.assertIn('shape', self.refused('deploy', aspect=aspect))
+        with patch('table_map.MAX_OBJECTS', 1):
+            self.assertIn('Remove some', self.refused('deploy'))
+        self.assertEqual(list(self.objects()), ['party'])
+
+    def test_deploying_at_the_edge_keeps_characters_apart(self):
+        self.deploy(x=1.25, y=-0.25)
+        made = [self.objects()[key] for key in self.ids()]
+        for piece in made:
+            self.assertTrue(-0.25 <= piece['x'] <= 1.25 and -0.25 <= piece['y'] <= 1.25)
+        self.assertGreaterEqual(abs(made[0]['y'] - made[1]['y']), table_map.DEFAULT_SCALE * 1.5)
+
+    def test_a_larger_party_is_spread_around_the_marker(self):
+        points = table_map._ring((0.5, 0.5), 6, 0.05, 1)
+        gaps = [math.dist(a, b) for i, a in enumerate(points) for b in points[i + 1:]]
+        self.assertGreaterEqual(min(gaps), 0.05)
+        self.assertEqual(table_map._ring((0.3, 0.7), 1, 0.05, 1), [(0.3, 0.7)])
 
 
 if __name__ == '__main__':
