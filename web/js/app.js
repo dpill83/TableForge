@@ -2108,6 +2108,7 @@
     $('pilotToggle').textContent='Pilot Mode: '+(state.pilot?'On':'Off');
     $('pilotPanel').classList.toggle('hidden',!state.pilot);
     for(const tool of toolFrames) $(tool.button).classList.toggle('hidden',!state.pilot&&!tool.public);
+    $('openMusicViewer').classList.toggle('hidden',!state.pilot);
     $('startPromptDetails').classList.toggle('hidden',!state.pilot);
     refreshContextFlag();
     if(!state.pilot){
