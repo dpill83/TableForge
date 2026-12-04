@@ -2095,20 +2095,19 @@
     $('pilotToggle').textContent='Pilot Mode: '+(state.pilot?'On':'Off');
     $('pilotPanel').classList.toggle('hidden',!state.pilot);
     for(const tool of toolFrames) $(tool.button).classList.toggle('hidden',!state.pilot&&!tool.public);
-    $('openMusicViewer').classList.toggle('hidden',!state.pilot);
     $('startPromptDetails').classList.toggle('hidden',!state.pilot);
     refreshContextFlag();
     if(!state.pilot){
       if($('pilotThread')||$('sceneImageDialog')||$('moduleViewerLoading')||$('moduleViewerMessage')||$('moduleValidatorDialog')||$('aiRequestLogDialog'))$('modalRoot').replaceChildren();
       askDialog=null;
-      const showingReader=$('mainChat').classList.contains('showing-tool')&&
-        (!$('castViewer').classList.contains('hidden')||!$('sceneViewer').classList.contains('hidden')||!$('moduleViewer').classList.contains('hidden'));
-      if(showingReader)showTool(null);
-      $('castViewer').src='about:blank';
-      $('sceneViewer').src='about:blank';
-      $('moduleViewer').onload=null;
-      $('moduleViewer').src='about:blank';
-      $('moduleViewer').dataset.ready='false';
+      const pilotTools=toolFrames.filter(tool=>!tool.public);
+      if(pilotTools.some(tool=>!$(tool.id).classList.contains('hidden')))showTool(null);
+      for(const tool of pilotTools){
+        const frame=$(tool.id);
+        frame.onload=null;
+        frame.src='about:blank';
+        frame.dataset.ready='false';
+      }
     }
     // Pilot-only message actions follow the toggle without waiting for new table activity.
     render();
@@ -2754,6 +2753,10 @@
       const params=new URLSearchParams({saveId:state.save?.save.id||'',playerId:state.identity||''});
       return `/scene-viewer/index.html?${params}`;
     },button:'showSceneViewer'},
+    {id:'musicViewer',url:()=>{
+      const params=new URLSearchParams({saveId:state.save.save.id,playerId:state.identity});
+      return `/adventureforge-music/index.html?${params}`;
+    },button:'showMusicViewer'},
     {id:'moduleViewer',url:'/adventureforge-reader/index.html',button:'showModuleViewer'},
     {id:'travelViewer',url:'https://adventure-forge.pages.dev/travel',button:'showTravelViewer',public:true}
   ];
@@ -2761,8 +2764,7 @@
     const open=toolFrames.find(tool=>tool.button===buttonId)||null;
     if(open&&!open.public&&(!state.pilot||!state.save||!state.identity)){
       if(!state.pilot){
-        const title=open.id==='sceneViewer'?'Scene Viewer':open.id==='moduleViewer'?'Module Viewer':'Cast Viewer';
-        modal(`<h3>${title}</h3><p>Enable Pilot Mode to inspect cartridge content, which may contain adventure spoilers.</p><div class="actions"><button class="btn" data-close>Close</button></div>`);
+        modal(`<h3>${esc($(open.id).title)}</h3><p>Enable Pilot Mode to inspect cartridge content, which may contain adventure spoilers.</p><div class="actions"><button class="btn" data-close>Close</button></div>`);
       }
       else notify(Error('Choose a player first.'));
       return;
