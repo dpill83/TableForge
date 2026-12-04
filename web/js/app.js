@@ -105,6 +105,8 @@
       if(response.status===404&&path.endsWith('/portrait')) throw Error('Portraits need the updated TableForge server. Restart the server and refresh this page.');
       const result = await response.json();
       if(!response.ok) throw Object.assign(Error(result.error || `Request failed (${response.status})`), {code:result.code});
+      // The turn clock counts on from the age the server reported.
+      if(result?.turnOrder)result.turnOrder.receivedAt=performance.now();
       return result;
     }catch(error){
       if(error.name==='AbortError')throw Error(zip?'The ZIP upload timed out. Check your connection, then select the ZIP again.':body===undefined?'The server is taking too long to respond.':'The request timed out. The server may still be working; check its status before retrying.');
@@ -859,6 +861,21 @@
     // A short pause so the second half of a double click lands on a disabled button.
     finally{setTimeout(()=>{turnUi.busy=false;renderTurns();},350);}
   };
+  // How long the current turn has run. It colors itself and does nothing else.
+  const paintClock=()=>{
+    const order=turnOrder(),running=order?.elapsed!=null;
+    const seconds=running?order.elapsed+(performance.now()-order.receivedAt)/1000:0;
+    const mark=running?TableForgeTurns.clockState(seconds,order.limit):'';
+    const text=running?TableForgeTurns.clockText(seconds)+(order.limit?` / ${TableForgeTurns.clockText(order.limit)}`:''):'';
+    const title=mark==='over'?'This turn is over the limit':mark==='near'?'This turn is nearly at the limit':'Time on this turn';
+    for(const id of ['turnClock','turnClockBar']){
+      const clock=$(id);
+      clock.classList.toggle('hidden',!running);clock.classList.toggle('near',mark==='near');clock.classList.toggle('over',mark==='over');
+      if(clock.textContent!==text)clock.textContent=text;
+      clock.title=title;
+    }
+  };
+  setInterval(paintClock,500);
   const turnRows=order=>order.entries.map((entry,index)=>{
     const on=entry.id===order.current;
     const badges=TableForgeMap.markBadges(entry).join(' '),words=TableForgeMap.markWords(entry);
@@ -874,7 +891,12 @@
     $('turnNextBar').classList.toggle('hidden',!order?.entries.length||mapShown);
     $('turnBar').classList.toggle('hidden',!summary&&(!order?.entries.length||mapShown));
     $('turnNextBar').textContent=order?.current?'Next turn':'Start turns';
+    paintClock();
     if(!order){turnUi.listKey='';turnUi.status='';return;}
+    const limits=[...new Set([...TableForgeTurns.LIMITS,...(order.limit?[order.limit]:[])])].sort((a,b)=>a-b);
+    const options='<option value="">No limit</option>'+limits.map(limit=>`<option value="${limit}">${TableForgeTurns.limitText(limit)}</option>`).join('');
+    if($('turnLimit').dataset.options!==options){$('turnLimit').innerHTML=options;$('turnLimit').dataset.options=options;}
+    $('turnLimit').value=order.limit||'';
     // Open by default, except on narrow screens where it would cover the map.
     turnUi.collapsed??=flag(TURNS_KEY,!!narrowScreen?.matches);
     $('turnPanel').classList.toggle('collapsed',turnUi.collapsed);
@@ -935,6 +957,7 @@
   $('turnToggle').onclick=()=>{turnUi.collapsed=!turnUi.collapsed;keepFlag(TURNS_KEY,turnUi.collapsed);renderTurns();};
   $('turnAdd').onclick=()=>turnForm(null);
   $('turnParty').onclick=()=>turnAction({op:'party'});
+  $('turnLimit').onchange=()=>turnAction({op:'limit',seconds:Number($('turnLimit').value)||null});
   $('turnList').addEventListener('click',event=>{
     const row=event.target.closest('li'),order=turnOrder();if(!row||!order)return;
     const index=order.entries.findIndex(entry=>entry.id===row.dataset.id);if(index<0)return;

@@ -449,6 +449,17 @@ After the first table use:
   character is never passed over, since a downed character may still need a turn.
   Marking whoever is up as dead leaves the turn where it is.
 
+### Turn timer (December 4, 2026)
+
+- While someone is up, the turn order shows how long the turn has run, to every
+  viewer, in the panel (folded or not) and in the combat status bar.
+- The clock restarts whenever the turn passes: **Start**, **Next**, **Back**, or
+  removing whoever is up. Other edits leave it running.
+- Any player may set an optional **Limit** (30 seconds to 5 minutes, none by
+  default). The clock turns amber for the last quarter and red once the limit is
+  reached. Nothing else happens: no sound, and no turn is advanced.
+- The limit carries into the save's next fight. There is no pause.
+
 ## Outline of later steps
 
 - **Grid and templates:** calibrate one square; ruler and snapping; circle,

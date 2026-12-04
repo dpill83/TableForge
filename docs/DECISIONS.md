@@ -396,6 +396,7 @@ Allowed:
 - shared tokens and markers, including character, monster, and scenery pieces
 - a turn-order list with player-typed initiative numbers, round count, and Next/Back
 - condition badges and a dead mark that players set by hand, with no durations or rule effects (added 2026-12-04)
+- a shared turn clock with an optional limit that only changes its color; it never advances a turn (added 2026-12-04)
 - area-of-effect templates, grid calibration, snapping, and a ruler
 - manual fog of war and pings
 - a combat layout that gives the map the main area

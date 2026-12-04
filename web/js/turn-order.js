@@ -20,6 +20,15 @@
     if(entry.playerId)return `character-${entry.playerId}`;
     return entry.assetId===assetId?entry.tokenId:null;
   };
-  const api={raisable,readNumber,turnSummary,tokenFor};
+  // Turn limits on offer, in seconds. None unless the table picks one.
+  const LIMITS=[30,60,90,120,180,300];
+  const clockText=seconds=>{
+    const whole=Math.max(0,Math.floor(seconds)),hours=Math.floor(whole/3600),minutes=Math.floor(whole/60)%60;
+    return `${hours?`${hours}:${String(minutes).padStart(2,'0')}`:minutes}:${String(whole%60).padStart(2,'0')}`;
+  };
+  // Amber for the last quarter of a limited turn, red once the limit is reached.
+  const clockState=(seconds,limit)=>!limit?'':seconds>=limit?'over':seconds>=limit*.75?'near':'';
+  const limitText=limit=>limit<60?`${limit} seconds`:limit%60?clockText(limit):`${limit/60} minute${limit===60?'':'s'}`;
+  const api={raisable,readNumber,turnSummary,tokenFor,LIMITS,clockText,clockState,limitText};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.TableForgeTurns=api;
 })(typeof window==='undefined'?globalThis:window);

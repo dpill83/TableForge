@@ -313,6 +313,7 @@
         <section id="turnPanel" class="turn-panel hidden" aria-label="Turn order">
           <div class="turn-head">
             <button class="turn-toggle" id="turnToggle" type="button" aria-controls="turnBody" aria-expanded="true" title="Show or hide the turn order"><span class="turn-caret" aria-hidden="true">▾</span><strong id="turnRound">Turn order</strong></button>
+            <span id="turnClock" class="turn-clock hidden"></span>
             <button class="btn small" id="turnBack" type="button">Back</button>
             <button class="btn small primary" id="turnNext" type="button">Start</button>
           </div>
@@ -321,6 +322,7 @@
             <div class="turn-actions">
               <button class="btn small" id="turnAdd" type="button">+ Combatant</button>
               <button class="btn small" id="turnParty" type="button">Add party</button>
+              <label class="turn-limit">Limit <select id="turnLimit"></select></label>
             </div>
             <p id="turnStatus" class="turn-status" role="status"></p>
           </div>
@@ -344,6 +346,7 @@
           <span id="combatExplanation"></span>
           <div id="turnBar" class="turn-bar hidden">
             <strong id="turnSummary" class="turn-summary hidden"></strong>
+            <span id="turnClockBar" class="turn-clock hidden"></span>
             <button class="btn small turn-next-bar hidden" id="turnNextBar" type="button">Next turn</button>
           </div>
           <button class="btn small" id="combatOutcomeOpen" type="button">Report combat outcome</button>

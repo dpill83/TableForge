@@ -701,7 +701,7 @@ def snapshot(conn, save_id, pilot_player_id=None):
         'save': dict(save),
         'combat': combat.current(conn, save_id),
         'tableMap': table_map.current(conn, save_id),
-        'turnOrder': turn_order.current(conn, save_id, combat.current(conn, save_id)),
+        'turnOrder': turn_order.current(conn, save_id, combat.current(conn, save_id), utc()),
         'cartridge': {'id': cartridge['id'], 'title': save['adventure_title'] or cartridge['title'],
                       'resources': resources, 'available': (DATA / 'cartridges' / (cartridge['id'] + '.zip')).is_file()},
         'players': players,
