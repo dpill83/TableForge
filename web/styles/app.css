@@ -985,6 +985,7 @@ a.btn{text-decoration:none;display:inline-flex;align-items:center}
 .map-stage:active{cursor:grabbing}
 .map-layer{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform}
 .map-layer img{display:block;max-width:none;pointer-events:none;image-rendering:auto}
+.map-layer img:not([src]),.map-layer img[src=""]{display:none}
 .map-token{
   position:absolute;z-index:2;width:34px;height:34px;margin:-17px 0 0 -17px;padding:0;
   display:grid;place-items:center;border:2px solid #fff3dc;border-radius:50%;

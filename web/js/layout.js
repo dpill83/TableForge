@@ -55,15 +55,16 @@
     try{
       const value=JSON.parse(raw);
       if(value&&(value.view==='map'||value.view==='chat')&&(value.encounter===null||typeof value.encounter==='string'))
-        return {encounter:value.encounter,view:value.view};
+        return {encounter:value.encounter,view:value.view,...(value.chosen===true?{chosen:true}:{})};
     }catch{/* Start fresh. */}
     return null;
   };
-  // A wanted map view needs a map to show. Until the list of revealed maps is
-  // known, chat stays put; `blocked` means there is none to show.
-  const centerMap=({view,shared,revealed})=>({
-    active:view==='map'&&(!!shared||revealed>0),
-    blocked:view==='map'&&!shared&&revealed===0});
+  // A map view entered automatically needs a map to show: until the list of
+  // revealed maps is known, chat stays put, and `blocked` means there is none.
+  // One chosen by hand opens regardless, since the turn order lives there.
+  const centerMap=({view,shared,revealed,chosen=false})=>({
+    active:view==='map'&&(chosen||!!shared||revealed>0),
+    blocked:view==='map'&&!chosen&&!shared&&revealed===0});
   // Messages from others that arrived since the chat was last on screen.
   const unreadCount=(messages,seenId,me)=>messages.filter(message=>message.id>seenId&&message.player_id!==me).length;
 

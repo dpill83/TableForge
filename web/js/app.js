@@ -1000,7 +1000,7 @@
   const applyLayout=()=>{
     const s=state.save;if(!s||!layoutUi.held)return;
     const known=mapUi.assetsFor===`${s.save.id}|${state.identity}`&&!mapUi.loadError;
-    const {active,blocked}=TableForgeLayout.centerMap({view:layoutUi.held.view,shared:sharedMap().assetId,revealed:known?mapUi.assets.length:null});
+    const {active,blocked}=TableForgeLayout.centerMap({view:layoutUi.held.view,chosen:layoutUi.held.chosen,shared:sharedMap().assetId,revealed:known?mapUi.assets.length:null});
     const tool=$('mainChat').classList.contains('showing-tool');
     if(active!==layoutUi.active){
       feedAnchor.prepare();layoutUi.active=active;
@@ -1038,7 +1038,7 @@
   };
   const chooseView=view=>{
     if(!state.save)return;
-    holdView({encounter:encounterNow(),view});applyLayout();
+    holdView({encounter:encounterNow(),view,...(view==='map'?{chosen:true}:{})});applyLayout();
     if(view==='map')syncTableMap(true);
   };
   const setChatCollapsed=collapsed=>{
@@ -2712,7 +2712,7 @@
   // Tools → Map always shows the map view; # table returns to chat.
   function openMapView(){
     if($('mainChat').classList.contains('showing-tool'))showTool(null);
-    if(layoutUi.held?.view!=='map')chooseView('map');
+    if(!layoutUi.active)chooseView('map');
   }
   document.querySelectorAll('.ref-open').forEach(b=>b.onclick=()=>noteCategories[b.dataset.ref]?openNotes(b.dataset.ref):b.dataset.ref==='map'?openMapView():b.dataset.ref==='module'?openModuleViewer():modal(`<h3>${esc(b.textContent)}</h3><p>Player-safe reference entries will appear here after discovery tracking is built.</p><div class="actions"><button class="btn" data-close>Close</button></div>`));
   // The embedded Travel tool can send its rolled log here. The itinerary becomes shared AI-DM
