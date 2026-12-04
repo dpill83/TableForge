@@ -184,6 +184,31 @@ class FlowTest(unittest.TestCase):
                     'music-cues.json': {'path': music_path, 'text': cues if music_path else None},
                 }})
 
+    def test_cast_viewer_reads_stat_blocks_from_bound_run_data(self):
+        stat_block = {'name': 'The Black Knight', 'block': 'Medium fiend. AC 18. HP 178.'}
+        cast = json.dumps({'cast': [{'name': 'The Black Knight', 'combat': {
+            'statBlockRef': 'The Black Knight', 'fullStatBlock': 'See run-data.json',
+        }}]})
+        cartridge = self.cartridge_zip({
+            'manifest.json': json.dumps({
+                'format': 'tableforge-adventure', 'formatVersion': 1, 'title': 'Bound adventure',
+                'resources': {'module': 'module.md', 'runData': 'content/runtime.json', 'cast': 'content/people.json'},
+            }),
+            'module.md': '# Bound module',
+            'content/runtime.json': json.dumps({'statBlocks': [stat_block], 'dmSecrets': 'Unrelated content'}),
+            'content/people.json': cast,
+            'run-data.json': json.dumps({'statBlocks': [{'name': 'Wrong creature', 'block': 'AC 1'}]}),
+        })
+        save = self.api('/api/saves', {'cartridgeId': cartridge['id'], 'name': 'Our game',
+                                      'players': [{'name': 'Dan', 'character': 'George'}]})
+        save_id, player_id = save['save']['id'], save['players'][0]['id']
+        path = f'/api/saves/{save_id}/cast?playerId={player_id}'
+        self.assertIn('Enable Pilot Mode', self.api_error(path)['error'])
+        self.assertIn('Select a player', self.api_error(f'/api/saves/{save_id}/cast?pilot=true')['error'])
+        self.assertEqual(self.api(path + '&pilot=true'), {
+            'path': 'content/people.json', 'text': cast, 'statBlocks': [stat_block],
+        })
+
     def test_playthrough_and_reload(self):
         with io.BytesIO() as file:
             with zipfile.ZipFile(file, 'w') as archive:

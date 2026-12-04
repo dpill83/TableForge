@@ -599,12 +599,21 @@ def bound_artifacts(state, roles=('run-data.json', 'module.md')):
 
 
 def bound_cast(state):
-    """Read the cast resource bound to this save's mounted cartridge."""
+    """Read the bound cast and the stat blocks it can reference."""
     files = stored_cartridge_files(state['cartridge']['id'])
-    path = state['cartridge']['resources'].get('cast.json')
+    bindings = state['cartridge']['resources']
+    path = bindings.get('cast.json')
     if not path or path not in files:
         return {'path': path, 'text': None}
-    return {'path': path, 'text': files[path].decode('utf-8')}
+    try:
+        run_data = json.loads(files.get(bindings.get('run-data.json'), b'{}'))
+    except ValueError:
+        run_data = {}
+    stat_blocks = run_data.get('statBlocks') if isinstance(run_data, dict) else None
+    return {
+        'path': path, 'text': files[path].decode('utf-8'),
+        'statBlocks': stat_blocks if isinstance(stat_blocks, list) else [],
+    }
 
 
 def bound_scenes(state):

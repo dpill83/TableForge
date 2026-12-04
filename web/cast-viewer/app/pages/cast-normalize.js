@@ -13,6 +13,8 @@ export const CAST_IDENTITY_SCHEMA_VERSION = 3;
  * @prop {string} [fullStatBlock]
  */
 
+/** @typedef {{ name?: unknown, block?: unknown }} RunStatBlock */
+
 /**
  * @typedef {object} CastMember
  * @prop {string} name
@@ -34,10 +36,11 @@ export const CAST_IDENTITY_SCHEMA_VERSION = 3;
  * `description`/`portrait` aliases, tier inferred from role).
  *
  * @param {unknown} raw
+ * @param {(RunStatBlock | null)[]} [statBlocks]
  *
  * @returns {CastMember}
  */
-export function normalizeCharacter(raw) {
+export function normalizeCharacter(raw, statBlocks = []) {
     const character = /** @type {Record<string, unknown>} */ (raw);
     const combatRaw = character.combat && typeof character.combat === 'object'
         ? /** @type {Record<string, unknown>} */ (character.combat)
@@ -55,7 +58,7 @@ export function normalizeCharacter(raw) {
         character.tokenPrompt,
         character.token_prompt,
     );
-    const combat = normalizeCombat(character, combatRaw);
+    const combat = normalizeCombat(character, combatRaw, name, statBlocks);
     const appearsIn = normalizeAppearsIn(character.appearsIn, character.appears_in);
     const identity = Object.fromEntries(CAST_IDENTITY_FIELDS.flatMap((field) => {
         const value = pickString(character[field])?.trim();
@@ -180,10 +183,12 @@ function normalizeAppearsIn(appearsIn, appearsInAlt) {
 /**
  * @param {Record<string, unknown>} character
  * @param {Record<string, unknown>} combatRaw
+ * @param {string} name
+ * @param {(RunStatBlock | null)[]} statBlocks
  *
  * @returns {CastCombat | undefined}
  */
-function normalizeCombat(character, combatRaw) {
+function normalizeCombat(character, combatRaw, name, statBlocks) {
     const summary = pickString(
         combatRaw.summary,
         character.combatSummary,
@@ -196,7 +201,7 @@ function normalizeCombat(character, combatRaw) {
         character.statBlockRef,
         character.stat_block_ref,
     );
-    const fullStatBlock = pickString(
+    const inlineBlock = pickString(
         combatRaw.fullStatBlock,
         combatRaw.statBlock,
         combatRaw.full_stat_block,
@@ -204,6 +209,7 @@ function normalizeCombat(character, combatRaw) {
         character.statBlock,
         character.full_stat_block,
     );
+    const fullStatBlock = statBlockText(inlineBlock) ?? referencedStatBlock(name, statBlockRef, statBlocks);
 
     if (!summary && !statBlockRef && !fullStatBlock) {
         return undefined;
@@ -214,6 +220,33 @@ function normalizeCombat(character, combatRaw) {
         ...(statBlockRef ? { statBlockRef } : {}),
         ...(fullStatBlock ? { fullStatBlock } : {}),
     };
+}
+
+/**
+ * @param {string} name
+ * @param {string | undefined} ref
+ * @param {(RunStatBlock | null)[]} statBlocks
+ */
+function referencedStatBlock(name, ref, statBlocks) {
+    const names = [ref?.trim().toLowerCase(), name.trim().toLowerCase()];
+    for (const candidate of names) {
+        const match = statBlocks.find(entry => typeof entry?.name === 'string'
+            && entry.name.trim().toLowerCase() === candidate);
+        const text = statBlockText(match?.block);
+        if (text) return text;
+    }
+
+    // Older cartridges can refer to the array position instead of the creature name.
+    const index = ref?.trim().match(/^(?:run-data(?:\.json)?\s+)?statBlocks\[(\d+)\]$/i)?.[1];
+    return index === undefined ? undefined : statBlockText(statBlocks[Number(index)]?.block);
+}
+
+/** @param {unknown} value */
+function statBlockText(value) {
+    const text = pickString(value);
+    return text && !/^see\s+`?run-data\.json`?(?:\s+for\s+(?:the\s+)?full\s+(?:stat\s+)?blocks?)?\.?$/i.test(text.trim())
+        ? text
+        : undefined;
 }
 
 /**
