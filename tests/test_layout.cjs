@@ -1,7 +1,7 @@
 const assert=require('node:assert/strict');
 const {test}=require('node:test');
 const layout=require('../web/js/layout.js');
-const {DEFAULTS,maxWidth,isOverlay,dragStep,keyWidth,parsePrefs,serializePrefs,captureAnchor,anchorTop,FeedAnchor,createSidebar}=layout;
+const {DEFAULTS,maxWidth,isOverlay,dragStep,keyWidth,parsePrefs,serializePrefs,captureAnchor,anchorTop,FeedAnchor,createSidebar,combatView,parseView,centerMap,unreadCount}=layout;
 
 test('sidebar max leaves the minimum chat width and never drops below min',()=>{
   assert.equal(maxWidth(1366),400);
@@ -258,4 +258,51 @@ test('overlay mode starts closed, opens without taking layout space, and never w
   dom.setViewport(1366);dom.win.listeners.resize.forEach(fn=>fn());dom.flush();
   assert.equal(api.isOverlay(),false);
   assert.equal(api.width(),260);
+});
+
+test('the map takes the center when a fight starts and leaves it after the aftermath',()=>{
+  let held=combatView(null,{encounter:null,follow:true});
+  assert.equal(held.view,'chat');
+  held=combatView(held,{encounter:'fight-1',follow:true});
+  assert.equal(held.view,'map');
+  // Reporting, takeover and a retry are all the same unfinished fight.
+  assert.equal(combatView(held,{encounter:'fight-1',follow:true}),held);
+  held=combatView(held,{encounter:null,follow:true});
+  assert.equal(held.view,'chat');
+});
+
+test('a view chosen by hand holds until the next fight starts or ends',()=>{
+  const chosen={encounter:'fight-1',view:'chat'};
+  assert.equal(combatView(chosen,{encounter:'fight-1',follow:true}),chosen);
+  assert.equal(combatView(parseView(JSON.stringify(chosen)),{encounter:'fight-1',follow:true}).view,'chat','kept across a refresh');
+  assert.equal(combatView(chosen,{encounter:'fight-2',follow:true}).view,'map','a new fight, even if the gap was missed');
+  const peaceful={encounter:null,view:'map'};
+  assert.equal(combatView(peaceful,{encounter:null,follow:true}),peaceful);
+  assert.equal(combatView(peaceful,{encounter:'fight-1',follow:true}).view,'map');
+  assert.equal(combatView({encounter:'fight-1',view:'map'},{encounter:null,follow:true}).view,'chat');
+});
+
+test('a browser joining mid-fight gets the map unless it does not follow combat',()=>{
+  assert.equal(combatView(null,{encounter:'fight-1',follow:true}).view,'map');
+  assert.equal(combatView(null,{encounter:'fight-1',follow:false}).view,'chat');
+  assert.deepEqual(combatView({encounter:null,view:'chat'},{encounter:'fight-1',follow:false}),{encounter:'fight-1',view:'chat'});
+  assert.deepEqual(combatView({encounter:'fight-1',view:'map'},{encounter:null,follow:false}),{encounter:null,view:'map'});
+});
+
+test('stored views that cannot be trusted are ignored',()=>{
+  for(const raw of [null,'','nonsense','{}','{"view":"dice","encounter":null}','{"view":"map","encounter":7}'])assert.equal(parseView(raw),null);
+});
+
+test('the map view waits for a map to show',()=>{
+  assert.deepEqual(centerMap({view:'map',shared:'a',revealed:null}),{active:true,blocked:false});
+  assert.deepEqual(centerMap({view:'map',shared:null,revealed:2}),{active:true,blocked:false},'the picker takes the center');
+  assert.deepEqual(centerMap({view:'map',shared:null,revealed:null}),{active:false,blocked:false},'not known yet');
+  assert.deepEqual(centerMap({view:'map',shared:null,revealed:0}),{active:false,blocked:true});
+  assert.deepEqual(centerMap({view:'chat',shared:'a',revealed:2}),{active:false,blocked:false});
+});
+
+test('unread counts only newer messages from others',()=>{
+  const messages=[{id:1,player_id:null},{id:2,player_id:'me'},{id:3,player_id:'you'},{id:4,player_id:null}];
+  assert.equal(unreadCount(messages,1,'me'),2);
+  assert.equal(unreadCount(messages,4,'me'),0);
 });

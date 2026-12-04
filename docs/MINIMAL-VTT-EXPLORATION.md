@@ -1,8 +1,8 @@
 # Minimal VTT exploration
 
 **Status:** First slice implemented (shared map panel and one manually moved
-party token). Of the combat map plan below, step 1 (changes 1A and 1B) and changes
-2A and 2B are built; 2C is agreed and planned. Later steps remain exploration only.  
+party token). Steps 1 and 2 of the combat map plan below are built. Later steps
+remain exploration only.  
 **Date:** November 9, 2026 (first slice built November 13, 2026)
 
 ## Purpose
@@ -193,7 +193,7 @@ the map shows what humans decide and never decides anything.
 | Step | Contents | State |
 |---|---|---|
 | 1 | Docs, general map objects, faster map updates | Done |
-| 2 | Marker tokens, party deployment, combat layout | 2A and 2B built; 2C planned |
+| 2 | Marker tokens, party deployment, combat layout | Done |
 | 3 | Turn-order list in the sidebar, linked to tokens | Outline only |
 | 4 | Grid calibration, ruler, snapping, area-of-effect templates | Outline only |
 | 5 | Manual fog of war | Outline only |
@@ -342,7 +342,7 @@ players pressing the button together.
 - Checked locally in one browser with three players. Not yet tried with two
   devices pressing the button together; the server tests cover a repeated request.
 
-### 2C. Combat layout
+### 2C. Combat layout (built December 3, 2026)
 
 - When combat starts, a browser with **Follow combat** on (default, remembered
   per browser) gives the map the center column and moves chat to a narrow,
@@ -364,10 +364,22 @@ players pressing the button together.
 and a narrow screen with no need to leave TableForge for positioning; drafts,
 reporting, and takeover behave as before; layout tests cover the transitions.
 
-### Documentation when step 2 ships
+**As built:**
 
-Update `AGENTS.md`, `docs/UI-UX.md` (play screen and combat sections), and
-`README.md` to describe the combat layout as built.
+- The header has **Map view** / **Chat view**, and **Hide chat** / **Show chat**
+  (with a count of new messages from others) while the map view is up.
+- **Follow combat** is a checkbox in the in-game Options. With it off, nothing
+  switches by itself.
+- The chosen view is remembered per save in each browser, so a refresh keeps it.
+  A browser that first opens a fight in progress gets the map view.
+- Leaving the map view restores the side map panel as it was. **Tools → Map** and
+  the panel's ✕ also leave the map view. Searching brings put-away chat back.
+- Below 900px, chat starts put away. Below 620px the header drops the app name
+  and shrinks search until it is used.
+- Checked locally in one browser: a fight from handoff through aftermath, chat
+  toggling and unread count, a tool opened and closed, refresh, a game with no
+  revealed map, and phone width. Not yet tried on a real device or with two
+  people; takeover was not exercised in this layout (its rules are unchanged).
 
 ## Outline of later steps
 
