@@ -1,6 +1,6 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {MapLink,newerMap,initials,symbolText,markerPixels,fitView,toImage,toStage,zoomAt,pinchView}=require('../web/js/table-map.js');
+const {MapLink,newerMap,initials,symbolText,markerPixels,fitView,toImage,toStage,zoomAt,pinchView,TableMapView}=require('../web/js/table-map.js');
 
 const close=(actual,expected)=>assert.ok(Math.abs(actual-expected)<1e-9,`${actual} != ${expected}`);
 
@@ -151,4 +151,34 @@ test('Delete removes and Ctrl+Z undoes, but never while typing',()=>{
   assert.equal(press('Delete',{target:field}),null);
   assert.equal(press('z',{ctrlKey:true,target:field}),null);
   assert.equal(press('Backspace',{target:{isContentEditable:true}}),null);
+});
+
+test('pressing a token hands it the keyboard, and a press elsewhere takes it back',()=>{
+  const page={activeElement:null};
+  const token=id=>{
+    const element={ownerDocument:page,classList:{add(){},remove(){}},contains:target=>target===element,
+      focus(){page.activeElement=element;},blur(){page.activeElement=null;}};
+    return {id,element,position:{x:0.5,y:0.5},locked:false};
+  };
+  const goblin=token('goblin'),door={...token('door'),locked:true},party={...token('party'),position:null};
+  const view=Object.assign(Object.create(TableMapView.prototype),{party,items:new Map([['goblin',goblin],['door',door]]),
+    pointers:new Map(),drawing:false,selected:null,stage:{setPointerCapture(){}},
+    ready:()=>true,local:event=>event.at,select(id){this.selected=id;},onMove(){assert.fail('a click is no move');}});
+  const press=(target,pointerType='mouse')=>{
+    const event={pointerId:1,button:0,pointerType,target,at:{x:1,y:1},preventDefault(){}};
+    view.pointerDown(event);view.pointerUp({...event,type:'pointerup'});
+  };
+  press(goblin.element);
+  assert.deepEqual([view.selected,page.activeElement],['goblin',goblin.element]);
+  // Empty map: nothing selected, and the arrows no longer reach the token.
+  press({});
+  assert.deepEqual([view.selected,page.activeElement],[null,null]);
+  // A locked token and a first touch select by tapping, and get the keyboard too.
+  press(door.element);
+  assert.equal(page.activeElement,door.element);
+  press(goblin.element,'touch');
+  assert.equal(page.activeElement,goblin.element);
+  // Something else holding the keyboard keeps it.
+  const field={};page.activeElement=field;press({});
+  assert.equal(page.activeElement,field);
 });
