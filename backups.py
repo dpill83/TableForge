@@ -15,7 +15,9 @@ DATABASE = 'tableforge.sqlite3'
 REQUIRED_TABLES = ('cartridges', 'saves', 'players', 'messages', 'sessions')
 # Counted tables; missing ones (older backups) count as zero.
 COUNTED = {'saves': 'saves', 'messages': 'messages', 'portraits': 'player_portraits',
-           'images': 'scene_images', 'attachments': 'chat_images', 'notes': 'party_notes', 'maps': 'added_maps'}
+           'images': 'scene_images', 'attachments': 'chat_images', 'notes': 'party_notes', 'maps': 'added_maps',
+           'adventureRecords': 'adventure_records', 'recordChanges': 'adventure_record_changes',
+           'recordSources': 'adventure_record_jobs'}
 NAME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,120}\.sqlite3$')
 
 

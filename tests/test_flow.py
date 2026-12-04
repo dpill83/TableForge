@@ -74,6 +74,11 @@ class FlowTest(unittest.TestCase):
         server.DATA = self.path
         server.GENERATING.clear()
         server.AI_REQUEST_LOGS.clear()
+        if not getattr(self, 'run_adventure_record_worker', False):
+            # Workflow fakes below model foreground AI calls. Record worker tests opt in separately.
+            worker = patch('server.schedule_adventure_records', return_value=None)
+            worker.start()
+            self.addCleanup(worker.stop)
         server.initialize()
         self.env = patch.dict(os.environ, {'TABLEFORGE_OPENAI_API_KEY': '', 'TABLEFORGE_AIDM_MODEL': '', 'TABLEFORGE_MODEL': '', 'TABLEFORGE_ROUTER_URL': ''})
         self.env.start()

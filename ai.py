@@ -17,6 +17,7 @@ import cartridge_geometry
 import chapters
 import combat
 import facts
+import adventure_records
 import narration_choices
 import narration_pacing
 import opening_flow
@@ -593,6 +594,10 @@ def summary_text(context):
 
 
 def chat_messages(context):
+    if context.get('adventureRecords'):
+        return [{'role': 'system', 'content': adventure_records.INSTRUCTIONS},
+                {'role': 'user', 'content': json.dumps({key: context[key] for key in ('evidence', 'records')},
+                                                       ensure_ascii=False)}]
     if context.get('purpose') == 'ooc':
         return public_question_messages(context)
     if context.get('purpose') == 'ask':
@@ -882,6 +887,8 @@ class MockProvider:
     def generate(self, context, on_request=None, on_text=None):
         if on_request:
             on_request(json.dumps({'model': runtime_status()['model'], 'messages': chat_messages(context)}))
+        if context.get('adventureRecords'):
+            return '{"observations": []}'
         if context.get('purpose') == 'summary':
             previous = context['previousSummary'] + ' ' if context['previousSummary'] else ''
             text = f"Mock summary: {previous}{len(context['messages'])} more messages of play happened."

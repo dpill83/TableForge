@@ -21,6 +21,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, urlparse
 
 import ai
+import adventure_records
 import combat
 import build_info
 import backups
@@ -52,6 +53,7 @@ LOCK = threading.RLock()
 GENERATING = {}
 # save_id -> threading.Event for a running automatic summary; it never holds GENERATING.
 AUTO_SUMMARY = {}
+ADVENTURE_RECORD_WORKERS = set()
 AUTO_SUMMARIES = True
 AUTO_SUMMARY_WAIT = 120
 AUTO_SUMMARY_ROUNDS = 6
@@ -369,6 +371,7 @@ def initialize():
             conn.execute('UPDATE messages SET session_id=? WHERE save_id=? AND session_id IS NULL', (session_id, save['id']))
 
         combat.initialize(conn, utc())
+        adventure_records.initialize(conn)
         table_map.initialize(conn)
         turn_order.initialize(conn)
         save_maps.initialize(conn)
@@ -736,6 +739,7 @@ def snapshot(conn, save_id, pilot_player_id=None):
         'summary': {**summary, 'combat_report_ids': json.loads(summary['combat_report_ids'])} if summary else None,
         'facts': facts.visible(conn, save_id),
         'chapters': chapters.visible(conn, dict(save)),
+        'adventureRecords': adventure_records.visible(conn, save_id),
         'chapterSuggestion': json.loads(save['chapter_suggestion']) if save['chapter_suggestion'] else None,
         'notes': [dict(row) for row in conn.execute(
             'SELECT id,category,title,body,created_by,created_at,updated_by,updated_at,revision,client_key FROM party_notes '
@@ -882,8 +886,7 @@ def claim_combat_resume(conn, save_id, payload, retry):
         conn.execute("""UPDATE combat_handoffs SET outcome=?,draft=?,skipped=0,player_id=?,
             request_id=?,override=0,revision=revision+1 WHERE id=?""",
             (outcome, outcome, player['id'], request_id, handoff['id']))
-        conn.execute('INSERT INTO session_events (save_id,session_id,player_id,kind,body,created_at) VALUES (?,?,?,?,?,?)',
-            (save_id, session['id'], player['id'], 'combat_outcome', outcome, utc()))
+        record_combat_evidence(conn, save_id, session['id'], player['id'], handoff['id'], 'combat_outcome', outcome)
         conn.execute('UPDATE players SET ready=0 WHERE save_id=?', (save_id,))
     conn.execute("UPDATE combat_handoffs SET phase='resuming' WHERE id=?", (handoff['id'],))
     conn.execute('UPDATE saves SET updated_at=? WHERE id=?', (utc(), save_id))
@@ -1119,25 +1122,32 @@ def auto_summary_context(conn, save_id, threshold):
     return context, session['id']
 
 
-def generate_summary(save_id, session_id, context):
-    """One provider summary request with the usual audit and metering. Returns the text."""
+def generate_summary(save_id, session_id, context, *, purpose='summary', validate=None):
+    """Send a background memory request over the summary route, with audit and metering."""
     audit_id = str(uuid.uuid4())
     runtime = ai.runtime_status()
     with LOCK, db() as conn:
         conn.execute('''INSERT INTO ai_requests
             (id,save_id,session_id,purpose,provider,configured_model,status,started_at)
             VALUES (?,?,?,?,?,?,?,?)''',
-            (audit_id, save_id, session_id, 'summary', runtime['provider'], runtime['model'], 'sending', utc()))
+            (audit_id, save_id, session_id, purpose, runtime['provider'], runtime['model'], 'sending', utc()))
     try:
         generated = ai.current_provider(DATA).generate(context)
         text = str(generated or '').strip()
         if not text:
-            raise ValueError('The summary came back empty')
+            raise ValueError('The background response came back empty')
     except Exception:
         with LOCK, db() as conn:
             conn.execute("UPDATE ai_requests SET status='failed',finished_at=?,error=? WHERE id=?",
-                         (utc(), 'Automatic summary failed', audit_id))
+                         (utc(), 'Adventure record request failed' if validate else 'Automatic summary failed', audit_id))
         raise
+    invalid = None
+    result = text
+    if validate:
+        try:
+            result = validate(text)
+        except ValueError as error:
+            invalid = error
     with LOCK, db() as conn:
         if isinstance(generated, ai.GeneratedText):
             values = metering.record(generated.model or 'unknown', generated.usage, generated.service_tier)
@@ -1145,13 +1155,81 @@ def generate_summary(save_id, session_id, context):
                 (save_id,session_id,purpose,model,input_tokens,cached_tokens,cache_write_tokens,
                  output_tokens,total_tokens,estimated_cost_usd,service_tier,created_at,request_id)
                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)''',
-                (save_id, session_id, 'summary', *values, utc(), audit_id))
+                (save_id, session_id, purpose, *values, utc(), audit_id))
             conn.execute('''UPDATE ai_requests SET configured_model=COALESCE(?,configured_model),
                 requested_model=?,reported_model=?,routing=? WHERE id=?''',
                 (generated.configured_model, generated.requested_model, generated.reported_model,
                  json.dumps(generated.routing) if generated.routing is not None else None, audit_id))
-        conn.execute("UPDATE ai_requests SET status='complete',finished_at=? WHERE id=?", (utc(), audit_id))
-    return text
+        conn.execute('UPDATE ai_requests SET status=?,finished_at=?,error=? WHERE id=?',
+                     ('failed' if invalid else 'complete', utc(), str(invalid) if invalid else None, audit_id))
+    if invalid:
+        raise invalid
+    return result
+
+
+def record_combat_evidence(conn, save_id, session_id, player_id, handoff_id, kind, body):
+    event_id = conn.execute('''INSERT INTO session_events (save_id,session_id,player_id,kind,body,created_at,combat_id)
+                               VALUES (?,?,?,?,?,?,?)''',
+                            (save_id, session_id, player_id, kind, body, utc(), handoff_id)).lastrowid
+    ref = adventure_records.source(conn, save_id, 'event', event_id)
+    adventure_records.associate_combat(conn, save_id, handoff_id, ref)
+    adventure_records.enqueue(conn, save_id, 'event', event_id)
+
+
+def schedule_adventure_records(save_id):
+    """Keep one background consumer per save. The persisted queue survives a restart."""
+    with LOCK:
+        if save_id in ADVENTURE_RECORD_WORKERS:
+            return None
+        ADVENTURE_RECORD_WORKERS.add(save_id)
+
+    def work():
+        drained = False
+        try:
+            while True:
+                with LOCK, db() as conn:
+                    jobs, refs, context = adventure_records.batch(conn, save_id)
+                    if not jobs:
+                        if conn.execute("SELECT 1 FROM adventure_record_jobs WHERE save_id=? AND state='pending'",
+                                        (save_id,)).fetchone():
+                            continue
+                        drained = True
+                        return
+                    session_id = next(iter(refs.values()))['session_id']
+                    if session_id is None:
+                        session_id = conn.execute('SELECT id FROM sessions WHERE save_id=? ORDER BY number LIMIT 1',
+                                                  (save_id,)).fetchone()['id']
+                try:
+                    observations = generate_summary(
+                        save_id, session_id, context, purpose=adventure_records.PURPOSE,
+                        validate=lambda text: adventure_records.parse_observations(text, refs, context))
+                    with LOCK, db() as conn:
+                        adventure_records.apply(conn, save_id, observations)
+                        adventure_records.finish(conn, save_id, jobs, 'done')
+                        conn.execute('UPDATE saves SET updated_at=? WHERE id=?', (utc(), save_id))
+                except Exception:
+                    with LOCK, db() as conn:
+                        adventure_records.finish(conn, save_id, jobs, 'failed')
+                        conn.execute('UPDATE saves SET updated_at=? WHERE id=?', (utc(), save_id))
+        finally:
+            with LOCK:
+                ADVENTURE_RECORD_WORKERS.discard(save_id)
+                if drained:
+                    with db() as conn:
+                        if conn.execute("SELECT 1 FROM adventure_record_jobs WHERE save_id=? AND state='pending'",
+                                        (save_id,)).fetchone():
+                            schedule_adventure_records(save_id)
+
+    thread = threading.Thread(target=work, daemon=True)
+    thread.start()
+    return thread
+
+
+def resume_adventure_records():
+    with LOCK, db() as conn:
+        saves = conn.execute("SELECT DISTINCT save_id FROM adventure_record_jobs WHERE state='pending'").fetchall()
+    for save in saves:
+        schedule_adventure_records(save['save_id'])
 
 
 def summarize_now(save_id, threshold):
@@ -1459,7 +1537,11 @@ def publish_advance(conn, save_id, text, override=None, accepted_combat_outcome=
              'messageId': message_id}), save_id))
     conn.execute('UPDATE players SET ready=0 WHERE save_id=?', (save_id,))
     if combat_started:
-        combat.start(conn, save_id, session['id'], None, stamp)
+        handoff_id = combat.start(conn, save_id, session['id'], None, stamp)
+        conn.execute('UPDATE combat_handoffs SET started_message_id=? WHERE id=?', (message_id, handoff_id))
+        ref = adventure_records.source(conn, save_id, 'message', message_id)
+        adventure_records.associate_combat(conn, save_id, handoff_id, ref)
+    adventure_records.enqueue(conn, save_id, 'message', message_id)
     return snapshot(conn, save_id)
 
 
@@ -1917,6 +1999,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self.respond(snapshot(conn, parts[2]))
             if len(parts) == 4 and parts[:2] == ['api', 'saves'] and parts[3] == 'combat-correction':
                 return self.handle_combat_correction(parts[2], payload)
+            if len(parts) == 4 and parts[:2] == ['api', 'saves'] and parts[3] == 'adventure-records':
+                return self.handle_adventure_records(parts[2], payload)
             if len(parts) == 4 and parts[:2] == ['api', 'saves'] and parts[3] == 'travel-plan':
                 with LOCK, db() as conn:
                     return self.respond(record_travel_plan(conn, parts[2], payload))
@@ -2230,7 +2314,8 @@ class Handler(BaseHTTPRequestHandler):
                     player_id = payload.get('playerId')
                     if player_id is not None:
                         require_player(state, player_id)
-                    combat.start(conn, save_id, session['id'], player_id, utc())
+                    handoff_id = combat.start(conn, save_id, session['id'], player_id, utc())
+                    adventure_records.associate_combat(conn, save_id, handoff_id)
                     # Combat start is a clean break: condense while the table fights in person.
                     schedule_summary(save_id, check=False)
                 else:
@@ -2241,6 +2326,8 @@ class Handler(BaseHTTPRequestHandler):
             self.respond({'error': str(error), 'code': 'note_conflict'}, 409)
         except facts.FactConflict as error:
             self.respond({'error': str(error), 'code': 'fact_conflict'}, 409)
+        except adventure_records.RecordConflict as error:
+            self.respond({'error': str(error), 'code': 'adventure_record_conflict'}, 409)
         except StaleBeat as error:
             self.respond({'error': str(error), 'code': 'stale_beat', 'beat': error.beat}, 409)
         except (ValueError, KeyError, TypeError, json.JSONDecodeError, zipfile.BadZipFile, UnicodeDecodeError) as error:
@@ -2642,13 +2729,35 @@ class Handler(BaseHTTPRequestHandler):
         if context.get('purpose') == 'advance':
             # Every published narration is a beat boundary: a clean point to condense.
             schedule_summary(save_id)
+            schedule_adventure_records(save_id)
+        return self.respond(result)
+
+    def handle_adventure_records(self, save_id, payload):
+        action = payload.get('action')
+        with LOCK, db() as conn:
+            player = require_player(snapshot(conn, save_id), payload.get('playerId'))
+            stamp = utc()
+            if action == 'scan':
+                if payload.get('pilot') is not True:
+                    raise ValueError('Enable Pilot Mode to scan earlier play')
+                adventure_records.scan_history(conn, save_id)
+            elif action == 'retry':
+                adventure_records.retry(conn, save_id)
+            elif action in ('edit', 'remove'):
+                adventure_records.player_change(conn, save_id, player['id'], payload, stamp)
+            else:
+                raise ValueError('Choose an adventure record action')
+            conn.execute('UPDATE saves SET updated_at=? WHERE id=?', (stamp, save_id))
+            result = snapshot(conn, save_id)
+        if action in ('scan', 'retry'):
+            schedule_adventure_records(save_id)
         return self.respond(result)
 
     def handle_delete_save(self, save_id, payload):
         with LOCK:
             if payload.get('confirmed') is not True or payload.get('confirmation') != 'DELETE':
                 raise ValueError('Confirm deletion and type DELETE exactly')
-            if save_id in GENERATING or save_id in AUTO_SUMMARY:
+            if save_id in GENERATING or save_id in AUTO_SUMMARY or save_id in ADVENTURE_RECORD_WORKERS:
                 raise ValueError('Wait for the AI-DM to finish before deleting this playthrough')
             with db() as conn:
                 save = conn.execute('SELECT name FROM saves WHERE id=?', (save_id,)).fetchone()
@@ -2670,7 +2779,7 @@ class Handler(BaseHTTPRequestHandler):
                              'sessions', 'session_events', 'checkpoints', 'summaries', 'ai_usage',
                              'ai_requests', 'party_notes', 'revealed_assets', 'scene_images', 'combat_handoffs',
                              'map_tokens', 'map_objects', 'turn_orders', 'character_status', 'token_images', 'public_questions', 'facts', 'fact_changes', 'chapters',
-                             'added_maps'}
+                             'added_maps', 'adventure_records', 'adventure_record_changes', 'adventure_record_jobs'}
                     for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").fetchall():
                         table = row['name']
                         quoted = '"' + table.replace('"', '""') + '"'
@@ -2691,7 +2800,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def handle_restore(self, name):
         with LOCK:
-            if GENERATING or AUTO_SUMMARY:
+            if GENERATING or AUTO_SUMMARY or ADVENTURE_RECORD_WORKERS:
                 raise ValueError('Wait for the AI-DM to finish before restoring a backup')
             with db() as conn:
                 if conn.execute("SELECT 1 FROM scene_images WHERE status='generating'").fetchone():
@@ -2707,6 +2816,7 @@ class Handler(BaseHTTPRequestHandler):
             if live['counts'] != result['expected']['counts']:
                 raise ValueError('The restored database does not match the backup. '
                                  f'Your previous data is kept in {result["safetyBackup"]}.')
+        resume_adventure_records()
         return self.respond({**result, 'live': live})
 
     def handle_advance(self, save_id, payload):
@@ -2743,6 +2853,8 @@ class Handler(BaseHTTPRequestHandler):
             if handoff_id is None:
                 # A duplicate submission, or a retry delivered after success or while running.
                 return self.respond(snapshot(conn, save_id))
+        if not retry:
+            schedule_adventure_records(save_id)
         accepted = {}
 
         def still_claimed(conn, state):
@@ -2795,8 +2907,9 @@ class Handler(BaseHTTPRequestHandler):
             labeled = 'Combat outcome correction (keep the original report; do not replay the aftermath): ' + text
             context = begin_ask(conn, save_id, {**payload, 'text': labeled})
             session = active_session(conn, save_id)
-            conn.execute('INSERT INTO session_events (save_id,session_id,player_id,kind,body,created_at) VALUES (?,?,?,?,?,?)',
-                         (save_id, session['id'], payload['playerId'], 'combat_correction', labeled, utc()))
+            record_combat_evidence(conn, save_id, session['id'], payload['playerId'], handoff['id'], 'combat_correction', labeled)
+            # The worker takes LOCK after this request commits the shared correction.
+            schedule_adventure_records(save_id)
             # Rebuild after recording so this correction is also in operational context.
             return ai.build_context(snapshot(conn, save_id, payload['playerId']), DATA, purpose='ask')
         def publish(conn, save_id, text):
@@ -2875,5 +2988,6 @@ if __name__ == '__main__':
     parser.add_argument('--port', type=int, default=8765)
     args = parser.parse_args()
     initialize()
+    resume_adventure_records()
     print(f'TableForge: http://{args.host}:{args.port}', flush=True)
     ThreadingHTTPServer((args.host, args.port), Handler).serve_forever()

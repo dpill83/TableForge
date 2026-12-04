@@ -123,9 +123,11 @@ def start(conn, save_id, session_id, player_id, stamp):
     handoff = current(conn, save_id)
     if pending(handoff):
         raise ValueError('Finish the current combat handoff first')
+    handoff_id = str(uuid.uuid4())
     conn.execute('INSERT INTO combat_handoffs (id,save_id,session_id,phase,created_at) VALUES (?,?,?,?,?)',
-                 (str(uuid.uuid4()), save_id, session_id, 'fighting', stamp))
+                 (handoff_id, save_id, session_id, 'fighting', stamp))
     conn.execute("UPDATE saves SET mode='combat',updated_at=? WHERE id=?", (stamp, save_id))
     conn.execute('UPDATE players SET ready=0 WHERE save_id=?', (save_id,))
     conn.execute('INSERT INTO session_events (save_id,session_id,player_id,kind,body,created_at) VALUES (?,?,?,?,?,?)',
                  (save_id, session_id, player_id, 'combat_started', '', stamp))
+    return handoff_id
