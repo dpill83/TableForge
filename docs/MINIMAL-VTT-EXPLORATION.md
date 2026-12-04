@@ -484,6 +484,11 @@ After the first table use:
 - An area is moved by the dot at its start and removed from the selection bar or
   with **Clear shapes**; both can be undone. To resize or turn one, remove it and
   draw it again.
+- **Editing slices, from table use (December 4, 2026):** (1) **Delete** removes
+  the selection, **Ctrl+Z** undoes, and **Clear shapes** moves to Pilot Mode
+  (built); (2) resize, turn and recolor a placed area; (3) drawn grid lines,
+  shared per map, with color, opacity, thickness and style; (4) a per-browser
+  snap switch for tokens and areas.
 - Areas and grids are map objects: they change no Ready state, beat or message,
   decide nothing about who is inside, and are never sent to the AI-DM.
 - Not built: snapping tokens to squares, and areas attached to a token.

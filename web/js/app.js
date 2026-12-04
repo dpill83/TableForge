@@ -868,6 +868,8 @@
     $('mapScale').disabled=!markers.length;
     for(const button of document.querySelectorAll('[data-map-tool]'))button.disabled=!current;
     $('mapGrid').textContent=mapGridNow()?'Change grid':'Set grid';
+    // Clearing every area at once is a supervisory control; one at a time is anyone's.
+    $('mapClearShapes').classList.toggle('hidden',!state.pilot);
     $('mapClearShapes').disabled=!current||!mapShapes().length;
     if(!mapUi.previewScale)$('mapScale').value=String(scale*100);
     const undo=mapUi.undo&&mapUi.undo.saveId===s.save.id&&mapUi.undo.assetId===current?.id?mapUi.undo:null;
@@ -1142,7 +1144,17 @@
     try{if(await changeSelected(marker=>({op:'duplicate',sourceId:marker.id,objectId}),'Couldn’t duplicate the token')){mapView.select(objectId);renderTableMap();}}
     finally{button.disabled=false;}
   };
-  $('mapRemove').onclick=()=>{const marker=selectedMarker()||mapShapes().find(shape=>shape.id===mapView.selected);if(marker)removeMarkers([marker.id]);};
+  // Character and party tokens are not removed; Gather party handles those.
+  const removableSelection=()=>selectedMarker()||mapShapes().find(shape=>shape.id===mapView.selected)||null;
+  $('mapRemove').onclick=()=>{const piece=removableSelection();if(piece)removeMarkers([piece.id]);};
+  document.addEventListener('keydown',event=>{
+    const command=TableForgeMap.keyCommand(event);
+    // Only while the map is what this screen is showing.
+    if(!command||!mapOpen()||$('workarea').classList.contains('tool-open')||document.querySelector('#modalRoot .overlay'))return;
+    const button=$(command==='undo'?'mapUndo':'mapRemove');
+    if(command==='undo'?button.disabled:!removableSelection())return;
+    event.preventDefault();button.click();
+  });
   $('mapClearShapes').onclick=()=>removeMarkers(mapShapes().map(shape=>shape.id));
   $('mapClear').onclick=()=>{
     const ids=mapMarkers().map(marker=>marker.id);if(!ids.length)return;

@@ -135,3 +135,20 @@ test('a deleted save stops the link',async()=>{
   log.link.watch('s2');await log.link.tick();
   assert.deepEqual(log.gone,['s1','s2']);
 });
+
+test('Delete removes and Ctrl+Z undoes, but never while typing',()=>{
+  const {keyCommand}=require('../web/js/table-map.js');
+  const field={closest:selector=>selector.includes('input')?{}:null},button={closest:()=>null};
+  const press=(key,extra={})=>keyCommand({key,target:button,...extra});
+  assert.equal(press('Delete'),'remove');
+  assert.equal(press('Backspace'),'remove');
+  assert.equal(press('z',{ctrlKey:true}),'undo');
+  assert.equal(press('z',{metaKey:true}),'undo');
+  assert.equal(press('z'),null);
+  assert.equal(press('Z',{ctrlKey:true,shiftKey:true}),null,'redo is not offered');
+  assert.equal(press('Delete',{ctrlKey:true}),null);
+  assert.equal(press('Delete',{repeat:true}),null,'holding the key removes once');
+  assert.equal(press('Delete',{target:field}),null);
+  assert.equal(press('z',{ctrlKey:true,target:field}),null);
+  assert.equal(press('Backspace',{target:{isContentEditable:true}}),null);
+});
