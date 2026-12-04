@@ -15,6 +15,8 @@
     const label=props.label||'',first=[...label][0]?.toUpperCase()||'',number=label.match(/\s(\d{1,2})$/)?.[1]||'';
     return first+number;
   };
+  // What a character token shows without a portrait.
+  const initials=name=>String(name||'').trim().split(/\s+/).slice(0,2).map(word=>[...word][0]||'').join('').toUpperCase()||'?';
   // On-screen diameter of a marker; never too small to grab.
   const markerPixels=(view,imageW,scale,spaces)=>Math.max(14,scale*spaces*imageW*view.scale);
   // A view maps image pixels to stage pixels: stage = image*scale + offset.
@@ -160,7 +162,10 @@
           item.element.classList.toggle(name,on);
         item.element.setAttribute('aria-label',`${props.label||'Unnamed token'}${item.locked?', locked.':'. Drag, or use the arrow keys, to move it for everyone.'}`);
         item.face.style.background=COLORS[props.color]||COLORS.gold;
-        item.face.textContent=symbolText(props);item.label.textContent=props.label||'';
+        // A portrait covers the color; the label still names the token.
+        item.face.style.backgroundImage=props.image?`url("${props.image}")`:'';
+        item.face.style.backgroundSize='cover';item.face.style.backgroundPosition='center';
+        item.face.textContent=props.image?'':symbolText(props);item.label.textContent=props.label||'';
       }
       this.paint();
     }
@@ -175,9 +180,10 @@
       if(!this.ready())return null;
       return toImage(this.view,this.size().w,this.size().h,this.stage.clientWidth/2,this.stage.clientHeight/2);
     }
-    focusToken(){
-      if(!this.ready()||!this.position)return;
-      const at=toStage(this.view,this.size().w,this.size().h,this.position);
+    focusToken(){this.focusOn(this.position);}
+    focusOn(point){
+      if(!this.ready()||!point)return;
+      const at=toStage(this.view,this.size().w,this.size().h,point);
       this.setView({...this.view,x:this.view.x+this.stage.clientWidth/2-at.x,y:this.view.y+this.stage.clientHeight/2-at.y});
     }
     place(item){
@@ -254,6 +260,6 @@
       this.paint();this.onMove(item.id,{...item.position},before);
     }
   }
-  const api={TableMapView,MapLink,newerMap,COLORS,ICONS,DEFAULT_SCALE,symbolText,markerPixels,fitView,toImage,toStage,zoomAt,pinchView};
+  const api={TableMapView,MapLink,newerMap,COLORS,ICONS,DEFAULT_SCALE,initials,symbolText,markerPixels,fitView,toImage,toStage,zoomAt,pinchView};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.TableForgeMap=api;
 })(typeof window==='undefined'?globalThis:window);

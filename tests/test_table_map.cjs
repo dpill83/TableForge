@@ -1,6 +1,6 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {MapLink,newerMap,symbolText,markerPixels,fitView,toImage,toStage,zoomAt,pinchView}=require('../web/js/table-map.js');
+const {MapLink,newerMap,initials,symbolText,markerPixels,fitView,toImage,toStage,zoomAt,pinchView}=require('../web/js/table-map.js');
 
 const close=(actual,expected)=>assert.ok(Math.abs(actual-expected)<1e-9,`${actual} != ${expected}`);
 
@@ -31,6 +31,12 @@ test('a token shows its icon, its characters, or the first letter of its label',
   assert.equal(symbolText({symbol:'',label:'goblin'}),'G');
   assert.equal(symbolText({symbol:'',label:'Goblin 12'}),'G12');
   assert.equal(symbolText({symbol:'',label:''}),'');
+});
+
+test('a character without a portrait shows initials',()=>{
+  assert.equal(initials('george'),'G');
+  assert.equal(initials('  Mad  Dog McGraw '),'MD');
+  assert.equal(initials(''),'?');
 });
 
 test('tokens scale with the map but stay big enough to grab',()=>{

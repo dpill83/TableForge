@@ -672,7 +672,16 @@
   };
   const mapView=new TableForgeMap.TableMapView({stage:$('mapStage'),layer:$('mapLayer'),image:$('mapImage'),token:$('mapToken'),markers:$('mapMarkers'),
     onMove:(id,point,before)=>moveToken(id,point,before),onSelect:()=>{mapUi.status='';renderTableMap();}});
-  const mapMarkers=()=>{const shared=sharedMap();return (shared.objects?.[shared.assetId]||[]).filter(object=>object.kind==='marker');};
+  const mapPieces=()=>{const shared=sharedMap();return (shared.objects?.[shared.assetId]||[]).filter(object=>object.kind==='marker'||object.kind==='character');};
+  const mapMarkers=()=>mapPieces().filter(object=>object.kind==='marker');
+  const deployedParty=()=>mapPieces().filter(object=>object.kind==='character');
+  // Character tokens show the player's current name and portrait.
+  const shownPiece=piece=>{
+    if(piece.kind!=='character')return piece;
+    const player=state.save?.players.find(item=>item.id===piece.props.playerId),name=player?.character||'Character';
+    return {...piece,props:{label:name,color:'blue',symbol:TableForgeMap.initials(name),image:player?.portraitUrl||'',size:1,locked:piece.props.locked}};
+  };
+  const selectedPiece=()=>mapPieces().find(piece=>piece.id===mapView.selected)||null;
   const selectedMarker=()=>mapMarkers().find(marker=>marker.id===mapView.selected)||null;
   const mapScaleFor=assetId=>sharedMap().scales?.[assetId]||TableForgeMap.DEFAULT_SCALE;
   let paintingMap=false;
@@ -694,7 +703,8 @@
     }
     $('mapSelect').disabled=!assets.length;
     mapView.setImage(current?.url||null);
-    const markers=current?mapMarkers().map(marker=>({...marker,...heldMove(marker.id,current.id)?.point})):[];
+    const markers=current?mapPieces().map(piece=>({...shownPiece(piece),...heldMove(piece.id,current.id)?.point})):[];
+    const deployed=current?deployedParty().length>0:false;
     const scale=current?mapScaleFor(current.id):TableForgeMap.DEFAULT_SCALE;
     mapView.setMarkers(markers,mapUi.previewScale||scale);
     for(const marker of markers)mapView.item(marker.id).element.classList.toggle('pending',!!heldMove(marker.id,current.id));
@@ -702,11 +712,14 @@
     mapView.setPosition(partyMove?partyMove.point:token);
     $('mapToken').classList.toggle('pending',!!partyMove);
     $('mapPlace').classList.toggle('hidden',!current);
-    $('mapPlace').textContent=token||partyMove?'Find party':'Place party token';
+    $('mapPlace').textContent=token||partyMove||deployed?'Find party':'Place party token';
+    $('mapDeploy').textContent=deployed?'Gather party':'Deploy party';
+    $('mapDeploy').disabled=!deployed&&!token;
     $('mapFit').disabled=!current;
     $('mapAddToken').disabled=!current;
     // These stay in place when unavailable, so the map does not shift as they change.
-    $('mapClear').disabled=$('mapScale').disabled=!markers.length;
+    $('mapClear').disabled=!current||!mapMarkers().length;
+    $('mapScale').disabled=!markers.length;
     if(!mapUi.previewScale)$('mapScale').value=String(scale*100);
     const undo=mapUi.undo&&mapUi.undo.saveId===s.save.id&&mapUi.undo.assetId===current?.id?mapUi.undo:null;
     $('mapUndo').disabled=!undo;
@@ -716,6 +729,7 @@
     if(selected){
       $('mapSelectionName').textContent=selected.props.label||'Unnamed token';
       $('mapLock').textContent=selected.props.locked?'Unlock':'Lock';
+      for(const id of ['mapEdit','mapDuplicate','mapRemove'])$(id).classList.toggle('hidden',selected.kind==='character');
     }
     $('mapEmpty').classList.toggle('hidden',!!current);
     if(!current)$('mapEmpty').innerHTML=mapUi.loadError?`<p class="binding-issue">${esc(mapUi.loadError)}</p>`:
@@ -724,7 +738,7 @@
     const subject=selected?{name:selected.props.label||'Token',by:selected.updatedBy,verb:'changed'}:
       token?{name:'Party token',by:token.movedBy,verb:'moved'}:null;
     const who=subject?.by&&s.players.find(p=>p.id===subject.by)?.character;
-    $('mapStatus').textContent=mapUi.status||(current?(subject?(who?`${subject.name} last ${subject.verb} by ${who}.`:`${subject.name} placed.`):'Place the party token where the party is.'):'');
+    $('mapStatus').textContent=mapUi.status||(current?(subject?(who?`${subject.name} last ${subject.verb} by ${who}.`:`${subject.name} placed.`):deployed?'The party is deployed.':'Place the party token where the party is.'):'');
     $('mapStatus').classList.toggle('error',mapUi.error&&!!mapUi.status);
   };
   const markerForm=marker=>{
@@ -746,7 +760,7 @@
       if(marker)return mapAction(saveId,{op:'update',assetId,objectId:marker.id,props:next},'Couldn’t edit the token');
       // Start in the middle of this screen's view, beside anything already there.
       const point=mapView.center()||{x:0.5,y:0.5},step=mapScaleFor(assetId)*next.size;
-      const taken=[...mapMarkers(),sharedMap().tokens?.[assetId]].filter(Boolean);
+      const taken=[...mapPieces(),sharedMap().tokens?.[assetId]].filter(Boolean);
       while(point.x+step<=1.25&&taken.some(other=>Math.abs(other.x-point.x)<step/2&&Math.abs(other.y-point.y)<step/2))point.x+=step;
       if(await mapAction(saveId,{op:'create',assetId,objectId,props:next,x:point.x,y:point.y},'Couldn’t add the token')){mapView.select(objectId);renderTableMap();}
     };
@@ -756,12 +770,27 @@
     if(await mapAction(saveId,{op:'remove',assetId,objectIds:ids},'Couldn’t remove')){mapUi.undo={type:'remove',saveId,assetId,ids};renderTableMap();}
   };
   const changeSelected=(body,failure)=>{
-    const saveId=state.save?.save.id,assetId=sharedMap().assetId,marker=selectedMarker();
-    return saveId&&marker?mapAction(saveId,{assetId,...body(marker)},failure):false;
+    const saveId=state.save?.save.id,assetId=sharedMap().assetId,piece=selectedPiece();
+    return saveId&&piece?mapAction(saveId,{assetId,...body(piece)},failure):false;
   };
   $('mapAddToken').onclick=()=>markerForm(null);
   $('mapEdit').onclick=()=>{const marker=selectedMarker();if(marker)markerForm(marker);};
   $('mapLock').onclick=()=>changeSelected(marker=>({op:'update',objectId:marker.id,props:{locked:!marker.props.locked}}),'Couldn’t change the lock');
+  // Deploying or gathering ends this browser's chance to undo an earlier change.
+  const partyAction=async(saveId,body,failure)=>{
+    if(await mapAction(saveId,body,failure)){mapUi.undo=null;renderTableMap();}
+  };
+  $('mapDeploy').onclick=async()=>{
+    const saveId=state.save?.save.id,assetId=sharedMap().assetId,image=$('mapImage');if(!saveId||!assetId||!state.identity)return;
+    if(deployedParty().length){
+      modal(`<h3>Gather party?</h3><p>Everyone’s character tokens become one party token again, at the middle of where they stand now.</p><div class="actions"><button class="btn" data-close>Cancel</button><button class="btn warn" id="confirmGather">Gather party</button></div>`);
+      $('confirmGather').onclick=()=>{$('modalRoot').replaceChildren();partyAction(saveId,{op:'gather',assetId},'Couldn’t gather the party');};
+      return;
+    }
+    if(!image.naturalWidth||!image.naturalHeight)return;
+    const button=$('mapDeploy');button.disabled=true;
+    await partyAction(saveId,{op:'deploy',assetId,aspect:image.naturalWidth/image.naturalHeight},'Couldn’t deploy the party');
+  };
   $('mapDuplicate').onclick=async()=>{
     const objectId=newRequestId(),button=$('mapDuplicate');button.disabled=true;
     try{if(await changeSelected(marker=>({op:'duplicate',sourceId:marker.id,objectId}),'Couldn’t duplicate the token')){mapView.select(objectId);renderTableMap();}}
@@ -826,6 +855,11 @@
   $('mapClose').onclick=()=>setMapOpen(false);
   $('mapPlace').onclick=()=>{
     if(mapView.position)return mapView.focusToken();
+    const party=deployedParty();
+    if(party.length){
+      const middle=axis=>party.reduce((sum,piece)=>sum+piece[axis],0)/party.length;
+      return mapView.focusOn({x:middle('x'),y:middle('y')});
+    }
     const point=mapView.center();if(!point)return;
     moveToken('party',point);
   };

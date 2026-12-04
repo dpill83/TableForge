@@ -663,7 +663,10 @@ The party marker is the object with id `party`. Older saves kept it in
 `map_tokens`; startup copies those rows once and leaves that table unread, so
 restored older backups migrate the same way. Added tokens have kind `marker`,
 with `label`, `color`, `symbol` (up to two characters or `icon:<name>`), `size`
-(1 to 4 spaces), and `locked` in their properties. Only objects on revealed maps are
+(1 to 4 spaces), and `locked` in their properties. A deployed party is one
+`character` object per player, with id `character-<player id>` and properties
+`playerId` and `locked`; name and portrait are read from the player. Deploying
+marks the party object removed, and gathering marks the characters removed. Only objects on revealed maps are
 sent to players. See `MINIMAL-VTT-EXPLORATION.md`.
 
 ---
