@@ -9,7 +9,7 @@ from contextlib import contextmanager
 import json
 import math
 import threading
-import uuid
+import time
 
 # Each map has at most one party marker, always under this object id.
 PARTY = 'party'
@@ -26,7 +26,13 @@ class Changes:
         self.condition = threading.Condition()
         self.count = 0
         self.listeners = 0
-        self.epoch = uuid.uuid4().hex[:12]
+        self.epoch = 0
+        self._new_epoch()
+
+    def _new_epoch(self):
+        # Epochs increase, so a browser can tell a late reply from a superseded
+        # database apart from news of its replacement. The clock orders restarts.
+        self.epoch = max(time.time_ns() // 1_000_000, self.epoch + 1)
 
     @contextmanager
     def subscribe(self, limit=48):
@@ -47,7 +53,7 @@ class Changes:
     def reset(self):
         """The database was replaced: revisions may repeat or go backwards."""
         with self.condition:
-            self.epoch = uuid.uuid4().hex[:12]
+            self._new_epoch()
         self.wake()
 
     def wait(self, seen, timeout):

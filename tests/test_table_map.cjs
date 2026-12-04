@@ -46,20 +46,31 @@ test('pinching keeps the map point between the fingers under them as they move',
 });
 
 test('an older revision never replaces a newer one from the same server run',()=>{
-  const held={epoch:'a',revision:5};
-  assert.equal(newerMap(held,{epoch:'a',revision:4}),held);
-  assert.equal(newerMap(held,{epoch:'a',revision:6}).revision,6);
+  const held={epoch:100,revision:5};
+  assert.equal(newerMap(held,{epoch:100,revision:4}),held);
+  assert.equal(newerMap(held,{epoch:100,revision:6}).revision,6);
   assert.equal(newerMap(null,held),held);
-  // A restart or restore starts a new epoch, where revisions can go backwards.
-  assert.equal(newerMap(held,{epoch:'b',revision:1}).revision,1);
+  // A restart or restore starts a higher epoch, where revisions can go backwards.
+  assert.equal(newerMap(held,{epoch:200,revision:1}).revision,1);
+});
+
+test('a late reply from before a restore cannot undo the restored map',()=>{
+  const before={epoch:100,revision:9},restored=newerMap(before,{epoch:200,revision:3},true);
+  assert.equal(newerMap(restored,{epoch:100,revision:10}),restored);
+});
+
+test('the live stream is believed even if the server clock went backwards',()=>{
+  const held={epoch:200,revision:5},restarted={epoch:100,revision:5};
+  assert.equal(newerMap(held,restarted),held);
+  assert.equal(newerMap(held,restarted,true),restarted);
 });
 
 const linkHarness=()=>{
-  const log={sources:[],states:[],gone:[],fetches:0,time:0,fetchError:null};
+  const log={sources:[],states:[],live:[],gone:[],fetches:0,time:0,fetchError:null};
   log.link=new MapLink({
     openStream:saveId=>{const source={saveId,readyState:0,closed:false,close(){this.closed=true;}};log.sources.push(source);return source;},
     fetchState:async()=>{log.fetches++;if(log.fetchError)throw log.fetchError;return {revision:log.fetches};},
-    onState:(saveId,state)=>log.states.push([saveId,state.revision]),
+    onState:(saveId,state,live=false)=>{log.states.push([saveId,state.revision]);log.live.push(live);},
     onGone:saveId=>log.gone.push(saveId),now:()=>log.time,retryMs:100});
   return log;
 };
@@ -72,6 +83,7 @@ test('polling covers a stream until it delivers, and again when it drops',async(
   send(log.sources[0],{revision:7});
   await log.link.tick();
   assert.equal(log.fetches,1);
+  assert.deepEqual(log.live,[false,true],'only the stream counts as live');
   log.sources[0].onerror();
   await log.link.tick();
   assert.equal(log.fetches,2);

@@ -3,6 +3,7 @@ import json
 import unittest
 import urllib.error
 import urllib.request
+from unittest.mock import patch
 
 import ai
 import backups
@@ -247,7 +248,7 @@ class TableMapTest(unittest.TestCase):
         moved = self.frame(watching)
         self.api(f'/api/backups/{backup["name"]}/restore', {})
         restored = self.frame(watching)
-        self.assertNotEqual(restored['epoch'], moved['epoch'])
+        self.assertGreater(restored['epoch'], moved['epoch'])
         self.assertLess(restored['revision'], moved['revision'])
         self.assertEqual(restored['tokens'], {})
         self.api(f'/api/saves/{save_id}/delete', {'confirmed': True, 'confirmation': 'DELETE', 'name': 'Our game'})
@@ -256,6 +257,13 @@ class TableMapTest(unittest.TestCase):
             self.stream(save_id)
         self.assertEqual(caught.exception.code, 404)
         caught.exception.close()
+
+    def test_epochs_increase_even_if_the_clock_does_not(self):
+        changes = table_map.Changes()
+        first = changes.epoch
+        with patch('table_map.time.time_ns', return_value=0):
+            changes.reset()
+        self.assertEqual(changes.epoch, first + 1)
 
     def test_stream_refuses_viewers_over_the_limit(self):
         save_id, *_ = self.shared()

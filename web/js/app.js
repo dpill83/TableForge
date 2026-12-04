@@ -601,10 +601,10 @@
   const mapUi={assets:[],assetsFor:null,triedFor:null,loading:null,loadError:'',queued:null,sending:false,pending:false,timer:null,status:'',error:false,selectKey:'',restoredFor:null,revealsFor:null,live:null,seen:new WeakSet()};
   // The shared map arrives in save snapshots, action replies, and live updates,
   // in any order. Each report is weighed once against the newest one held.
-  const applyMap=(saveId,incoming)=>{
+  const applyMap=(saveId,incoming,live=false)=>{
     if(!incoming||mapUi.seen.has(incoming))return false;
     mapUi.seen.add(incoming);
-    const held=mapUi.live?.saveId===saveId?mapUi.live.map:null,map=TableForgeMap.newerMap(held,incoming);
+    const held=mapUi.live?.saveId===saveId?mapUi.live.map:null,map=TableForgeMap.newerMap(held,incoming,live);
     mapUi.live={saveId,map};
     return map!==held;
   };
@@ -706,7 +706,7 @@
   const mapLink=new TableForgeMap.MapLink({
     openStream:saveId=>typeof EventSource==='function'?new EventSource('/api/saves/'+encodeURIComponent(saveId)+'/map-events'):null,
     fetchState:saveId=>request(`saves/${saveId}/map`),
-    onState:(saveId,map)=>{if(state.save?.save.id===saveId&&applyMap(saveId,map))syncTableMap();},
+    onState:(saveId,map,live)=>{if(state.save?.save.id===saveId&&applyMap(saveId,map,live))syncTableMap();},
     onGone:()=>refreshTable(true)});
   // Follow the shared map only while it is on screen: browsers limit connections.
   const syncMapLink=()=>mapLink.watch(

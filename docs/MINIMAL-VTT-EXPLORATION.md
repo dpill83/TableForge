@@ -254,10 +254,11 @@ reloaded and redrew the whole save on its next 2.5 second poll.
 - A map action sent with `reply: "map"` returns map state. Without it the reply
   is a full snapshot, so a page loaded before this change keeps working, though
   it should be refreshed to see other players' moves promptly.
-- Map state carries an `epoch`, new after a server restart or backup restore.
-  The browser ignores an older revision within one epoch and accepts whatever a
-  new epoch reports, from the stream, an action reply, or a snapshot. A drag in
-  progress is never overridden.
+- Map state carries an `epoch`, higher after a server restart or backup restore.
+  The browser accepts a higher epoch, ignores an older revision within one epoch,
+  and drops late replies and snapshots from an earlier epoch. The live stream's
+  epoch is always accepted, so a server clock set back cannot strand an open
+  page. A drag in progress is never overridden.
 - The browser connects only while the map is open and the tab is not hidden.
   Plain HTTP allows about six connections per host, shared by tabs.
 - Until the stream delivers, or while it is down, the browser polls `/map` about

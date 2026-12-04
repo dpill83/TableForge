@@ -25,10 +25,15 @@
     return {...zoomed,x:zoomed.x+to.x-from.x,y:zoomed.y+to.y-from.y};
   };
 
-  // Choose between two reports of the shared map. Revisions only compare within an
-  // epoch; a new epoch means the server restarted or a backup was restored.
-  const newerMap=(held,incoming)=>
-    held&&incoming.epoch===held.epoch&&incoming.revision<held.revision?held:incoming;
+  // Choose between two reports of the shared map. A higher epoch means the server
+  // restarted or a backup was restored, and revisions only compare within one. A
+  // late reply from an earlier epoch is dropped. The live stream is the server
+  // speaking now, so its epoch wins even if the server clock went backwards.
+  const newerMap=(held,incoming,live=false)=>{
+    if(!held)return incoming;
+    if(incoming.epoch!==held.epoch)return live||incoming.epoch>held.epoch?incoming:held;
+    return incoming.revision<held.revision?held:incoming;
+  };
 
   // Keeps the shared map current while it is on screen: a server event stream,
   // with polling whenever the stream is not delivering.
@@ -52,7 +57,7 @@
         if(!current())return;
         const state=JSON.parse(message.data);
         if(!state){this.drop();this.retryAt=Infinity;this.onGone(saveId);return;}
-        this.live=true;this.onState(saveId,state);
+        this.live=true;this.onState(saveId,state,true);
       };
       source.onerror=()=>{
         if(!current())return;
