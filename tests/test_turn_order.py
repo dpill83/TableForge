@@ -144,7 +144,7 @@ class TurnOrderTest(unittest.TestCase):
                                                link={'assetId': self.upper, 'tokenId': 'token-gone'}))
 
         # A character token stands for its player, who is already listed.
-        for op in ({'op': 'move', 'x': 0.5, 'y': 0.5}, {'op': 'deploy', 'aspect': 1.5}):
+        for op in ({'op': 'move', 'x': 0.5, 'y': 0.5}, {'op': 'deploy', 'aspect': 1.5}):
             self.api(table, {'playerId': self.first, 'assetId': self.upper, **op})
         token = {'assetId': self.upper, 'tokenId': f'character-{self.first}'}
         self.assertEqual(len(self.add('entry-char', 'x', link=token)['entries']), 3)
