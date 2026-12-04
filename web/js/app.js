@@ -1149,8 +1149,9 @@
   $('mapRemove').onclick=()=>{const piece=removableSelection();if(piece)removeMarkers([piece.id]);};
   document.addEventListener('keydown',event=>{
     const command=TableForgeMap.keyCommand(event);
-    // Only while the map is what this screen is showing.
-    if(!command||!mapOpen()||$('workarea').classList.contains('tool-open')||document.querySelector('#modalRoot .overlay'))return;
+    // Only while the map is what this screen is showing. Leaving the play screen,
+    // as ending a session does, keeps the map panel and its selection as they were.
+    if(!command||!$('play').classList.contains('active')||!mapOpen()||$('workarea').classList.contains('tool-open')||document.querySelector('#modalRoot .overlay'))return;
     const button=$(command==='undo'?'mapUndo':'mapRemove');
     if(command==='undo'?button.disabled:!removableSelection())return;
     event.preventDefault();button.click();
