@@ -356,7 +356,7 @@ Recommended layout:
 │ [≡] TOP BAR                                                 │
 ├──────────────┬──────────────────────────────────────────────┤
 │ SIDEBAR      │ MAIN                                         │
-│ # table      │ SHARED CHAT                                  │
+│ Chat         │ SHARED CHAT                                  │
 │ party rows   │ (centered at a comfortable reading width)    │
 │ Reference    │                                              │
 │ Tools        │                                              │
@@ -368,7 +368,7 @@ Recommended layout:
 
 The sidebar runs the full height below the top bar, beside both the chat and the composer, so the composer stays centered under the conversation. When the shared table map is open it sits to the right of the chat column.
 
-**Map view** swaps the two: the map takes the center with chat put away, and the composer spans the area. **Show chat** brings chat back as a narrow column on the right (with a new-message count). **Tools → Map** opens the map view and **# table** returns to chat; there are no other view switches, and the map has no other place on screen. In narrow windows the floating sidebar closes after either choice. A browser following combat enters the map view when a fight starts and leaves it once the aftermath arrives; a view chosen by hand holds until then. Open tools take the center and return the map when closed. Below 900px the map fills the area and chat toggles over it. With no revealed map, a fight leaves the chat view and says why; opening the map view by hand still works, with the turn order over an empty map.
+**Map view** swaps the two: the map takes the center with chat put away, and the composer spans the area. **Show chat** brings chat back as a narrow column on the right (with a new-message count). **Tools → Map** opens the map view and **Chat** returns to chat; there are no other view switches, and the map has no other place on screen. Above the map are **Set grid**, a **Ruler** only its user sees, and shared **Circle**, **Cone**, **Line** and **Square** areas drawn by dragging, with instructions floating over the bottom of the map. In narrow windows the floating sidebar closes after either choice. A browser following combat enters the map view when a fight starts and leaves it once the aftermath arrives; a view chosen by hand holds until then. Open tools take the center and return the map when closed. Below 900px the map fills the area and chat toggles over it. With no revealed map, a fight leaves the chat view and says why; opening the map view by hand still works, with the turn order over an empty map.
 
 The sidebar is resized by dragging its right divider and hidden or restored with the persistent toggle at the upper left of the top bar. Dragging past the minimum width collapses it. Width and collapsed state are remembered per browser, separately from saves. In windows too narrow for the minimum sidebar plus a usable chat column, the sidebar becomes an overlay that starts closed.
 
@@ -403,14 +403,14 @@ Avoid filling the top bar with minor controls.
 
 # 11. Left Sidebar
 
-The left sidebar is the only sidebar. Below `# table` it shows compact party rows, then Reference and Tools, then Pilot Controls when the local client's Pilot Mode is on. Keep its navigation small.
+The left sidebar is the only sidebar. Below **Chat** it shows compact party rows, then Reference and Tools, then Pilot Controls when the local client's Pilot Mode is on. Keep its navigation small.
 
 Do not copy Discord's channel model just because the layout resembles Discord.
 
 Initial structure:
 
 ```text
-# table
+Chat
 
 REFERENCE
 NPCs
@@ -425,7 +425,7 @@ Map
 + Add
 ```
 
-## `# table`
+## `Chat`
 
 Represents the primary shared conversation.
 
@@ -524,7 +524,7 @@ The bottom area should feel familiar to Discord/ChatGPT users.
 Example:
 
 ```text
-[ + ]  Message #table...
+[ + ]  Message the table...
 
                      [ Send ]
 
@@ -607,14 +607,14 @@ When generation begins:
 
 # 15. Party Rows
 
-There is no right sidebar. Shared table status lives in compact party rows directly below `# table` in the left sidebar, without a separate Party heading.
+There is no right sidebar. Shared table status lives in compact party rows directly below **Chat** in the left sidebar, without a separate Party heading.
 
 The sidebar is **not** itself Pilot Mode.
 
 Initial structure:
 
 ```text
-# table
+Chat
 [portrait] George     Ready
 [portrait] Ethereal   Ready
 [portrait] Viktor     Not Ready

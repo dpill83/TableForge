@@ -671,6 +671,11 @@ sent to players. See `MINIMAL-VTT-EXPLORATION.md`.
 
 ---
 
+Each map's grid, once set, is kept on the save (`map_grids`): one square's side
+and one corner as fractions of the image width, and the feet a square covers. An
+area is a `shape` object whose position is its start, with `shape` (circle, cone,
+line or square), `feet`, `angle` and `color` in its properties.
+
 Conditions and death are hand-set marks: in a marker's properties
 (`conditions`, `dead`), and for characters in `character_status`, one row per
 save and player, so they do not depend on a map.

@@ -212,7 +212,7 @@
     <div id="workarea" class="workarea">
       <aside id="leftSidebar" class="sidebar left" aria-label="Table sidebar">
         <div class="sidebar-inner">
-          <button class="nav-item active" id="showTable" type="button"><span class="nav-symbol">#</span>table</button>
+          <button class="nav-item active" id="showTable" type="button"><span class="nav-symbol">❝</span>Chat</button>
           <div id="partyList" class="party-list" aria-label="Party"></div>
 
           <details class="sidebar-section" open>
@@ -301,11 +301,23 @@
             <button class="btn small" id="mapClear" type="button" disabled>Clear markers</button>
             <label class="map-scale">Token size<input id="mapScale" type="range" min="1" max="15" step="0.5" disabled></label>
           </div>
+          <div class="map-tool-row" id="mapDrawRow" role="group" aria-label="Measure and mark areas">
+            <button class="btn small" type="button" data-map-tool="ruler" aria-pressed="false">Ruler</button>
+            <button class="btn small" type="button" data-map-tool="circle" aria-pressed="false">Circle</button>
+            <button class="btn small" type="button" data-map-tool="cone" aria-pressed="false">Cone</button>
+            <button class="btn small" type="button" data-map-tool="line" aria-pressed="false">Line</button>
+            <button class="btn small" type="button" data-map-tool="square" aria-pressed="false">Square</button>
+            <select id="mapShapeColor" aria-label="Shape color"></select>
+            <button class="btn small" id="mapClearShapes" type="button" disabled>Clear shapes</button>
+            <button class="btn small" type="button" data-map-tool="grid" aria-pressed="false" id="mapGrid">Set grid</button>
+          </div>
         </div>
         <div id="mapStage" class="map-stage">
           <div id="mapLayer" class="map-layer"><img id="mapImage" alt="Shared table map" draggable="false"></div>
+          <svg id="mapOverlay" class="map-overlay" aria-hidden="true"></svg>
           <div id="mapMarkers"></div>
           <button id="mapToken" class="map-token hidden" type="button" aria-label="Party token. Drag, or use the arrow keys, to move it for everyone."><span aria-hidden="true">◆</span></button>
+          <svg id="mapRuler" class="map-overlay over-tokens" aria-hidden="true"></svg>
           <div id="mapEmpty" class="map-empty hidden"></div>
         </div>
         <section id="turnPanel" class="turn-panel hidden" aria-label="Turn order">
@@ -335,6 +347,7 @@
           <button class="btn small" id="mapLock" type="button">Lock</button>
           <button class="btn small warn" id="mapRemove" type="button">Remove</button>
         </div>
+        <p id="mapDrawHint" class="map-draw-hint hidden" role="status"></p>
         <div id="mapStatus" class="map-status" aria-live="polite"></div>
       </section>
 
@@ -381,7 +394,7 @@
           </div>
           <span class="composer-divider" aria-hidden="true"></span>
           <div class="message-box">
-            <textarea id="composer" rows="1" aria-label="Table message" placeholder="Message #table..."></textarea>
+            <textarea id="composer" rows="1" aria-label="Table message" placeholder="Message the table..."></textarea>
           </div>
 
           <button class="composer-square send-icon-btn" id="sendBtn" type="button" title="Send message" aria-label="Send message">
@@ -412,6 +425,7 @@
 <script src="/js/notes.js" defer></script>
 <script src="/js/table-map.js" defer></script>
 <script src="/js/turn-order.js" defer></script>
+<script src="/js/map-shapes.js" defer></script>
 <script src="/js/layout.js" defer></script>
 <script src="/js/app.js" defer></script>
 </body>

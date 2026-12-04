@@ -655,7 +655,7 @@
   const showMapPanel=()=>{$('mapPanel').classList.toggle('hidden',!layoutUi.active);sidebar.refresh();};
   const restoreTableMap=()=>{
     const saveId=state.save?.save.id;if(!saveId||mapUi.restoredFor===saveId)return;
-    mapUi.restoredFor=saveId;mapUi.assets=[];mapUi.assetsFor=null;mapUi.triedFor=null;mapUi.revealsFor=null;mapUi.status='';mapUi.live=null;mapUi.seen=new WeakSet();mapUi.moves.clear();mapUi.undo=null;mapUi.previewScale=null;mapView.setImage(null);
+    mapUi.restoredFor=saveId;mapUi.assets=[];mapUi.assetsFor=null;mapUi.triedFor=null;mapUi.revealsFor=null;mapUi.status='';mapUi.live=null;mapUi.seen=new WeakSet();mapUi.moves.clear();mapUi.undo=null;mapUi.previewScale=null;setMapTool(null);mapUi.assetShown=null;mapView.setImage(null);
     let held=null;
     try{held=TableForgeLayout.parseView(localStorage.getItem(viewKey(saveId)));}catch{/* Starts in chat. */}
     Object.assign(layoutUi,{held,active:false,collapsed:true,seenId:latestMessageId(),dismissed:false});
@@ -707,8 +707,108 @@
     clearTimeout(mapUi.timer);mapUi.timer=setTimeout(sendTokenMoves,150);
   };
   const mapView=new TableForgeMap.TableMapView({stage:$('mapStage'),layer:$('mapLayer'),image:$('mapImage'),token:$('mapToken'),markers:$('mapMarkers'),
-    onMove:(id,point,before)=>moveToken(id,point,before),onSelect:()=>{mapUi.status='';renderTableMap();}});
+    onMove:(id,point,before)=>moveToken(id,snappedMove(id,point),before),onSelect:()=>{mapUi.status='';renderTableMap();},
+    onPaint:()=>paintOverlay(),onSketch:(sketch,done)=>sketched(sketch,done)});
   const mapPieces=()=>{const shared=sharedMap();return (shared.objects?.[shared.assetId]||[]).filter(object=>object.kind==='marker'||object.kind==='character');};
+  const mapShapes=()=>{const shared=sharedMap();return (shared.objects?.[shared.assetId]||[]).filter(object=>object.kind==='shape');};
+  const mapGridNow=()=>{const shared=sharedMap();return shared.grids?.[shared.assetId]||null;};
+  const imageSize=()=>({w:$('mapImage').naturalWidth,h:$('mapImage').naturalHeight});
+  // A shape is moved by the dot at its start.
+  const shapeHandle=shape=>({id:shape.id,kind:'shape',x:shape.x,y:shape.y,updatedBy:shape.updatedBy,spaces:0.45,
+    step:()=>{const grid=mapGridNow();return grid&&mapView.ready()?TableForgeShapes.anchorStep(grid,imageSize()):null;},name:TableForgeShapes.describe(shape.props),props:{color:shape.props.color}});
+  const snappedMove=(id,point)=>{
+    const grid=mapGridNow();
+    return grid&&mapShapes().some(shape=>shape.id===id)?TableForgeShapes.snapAnchor(point,grid,imageSize()):point;
+  };
+  // Areas are drawn under the tokens; the ruler and the grid box over them.
+  const paintOverlay=()=>{
+    const overlay=$('mapOverlay'),above=$('mapRuler');
+    if(!mapView.ready()){overlay.innerHTML=above.innerHTML='';return;}
+    const size=imageSize(),grid=mapGridNow(),view=mapView.view;
+    const at=p=>({x:view.x+p.x*view.scale,y:view.y+p.y*view.scale});
+    const onScreen=point=>at({x:point.x*size.w,y:point.y*size.h});
+    const label=(point,text)=>`<text x="${point.x}" y="${point.y}">${esc(text)}</text>`;
+    const area=(shape,classes)=>{
+      const drawn=TableForgeShapes.outline(shape,grid,size),color=TableForgeMap.COLORS[shape.props.color]||TableForgeMap.COLORS.red;
+      const style=`class="area${classes}" fill="${color}" stroke="${color}"`;
+      let body,middle;
+      if(drawn.circle){
+        middle=at(drawn.circle);body=`<circle ${style} cx="${middle.x}" cy="${middle.y}" r="${drawn.circle.r*view.scale}"/>`;
+        middle={x:middle.x,y:middle.y-Math.min(drawn.circle.r*view.scale/2,40)};
+      }else{
+        const points=drawn.points.map(at);
+        body=`<polygon ${style} points="${points.map(p=>`${p.x},${p.y}`).join(' ')}"/>`;
+        middle={x:points.reduce((sum,p)=>sum+p.x,0)/points.length,y:points.reduce((sum,p)=>sum+p.y,0)/points.length};
+      }
+      return body+label(middle,TableForgeShapes.describe(shape.props));
+    };
+    let html='',over='';
+    if(grid){
+      for(const shape of mapShapes()){
+        const handle=mapView.item(shape.id);
+        html+=area({...shape,...handle?.position},mapView.selected===shape.id?' selected':'');
+      }
+    }
+    const sketch=mapUi.sketch;
+    if(sketch&&mapUi.tool==='grid'){
+      const a=onScreen(sketch.from),b=onScreen(sketch.to);
+      over=`<rect class="grid-box" x="${Math.min(a.x,b.x)}" y="${Math.min(a.y,b.y)}" width="${Math.abs(b.x-a.x)}" height="${Math.abs(b.y-a.y)}"/>`;
+    }else if(sketch&&grid&&mapUi.tool==='ruler'){
+      const from=TableForgeShapes.snapCenter(sketch.from,grid,size),to=TableForgeShapes.snapCenter(sketch.to,grid,size);
+      const a=onScreen(from),b=onScreen(to);
+      over=`<line class="rule" x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}"/><circle class="end" cx="${a.x}" cy="${a.y}" r="4"/><circle class="end" cx="${b.x}" cy="${b.y}" r="4"/>`+
+        label({x:b.x,y:b.y-12},TableForgeShapes.measureText(TableForgeShapes.measure(from,to,grid,size)));
+    }else if(sketch&&grid&&TableForgeShapes.KINDS.includes(mapUi.tool)){
+      const shape=TableForgeShapes.shapeFromDrag(mapUi.tool,sketch.from,sketch.to,grid,size);
+      if(shape)html+=area({...shape,props:{...shape.props,color:$('mapShapeColor').value}},' sketch');
+    }
+    overlay.innerHTML=html;above.innerHTML=over;
+  };
+  const TOOL_HINTS={ruler:'Drag across the map to measure. Only you see the ruler.',circle:'Drag from the center outward.',
+    cone:'Drag from the caster toward where the cone points.',line:'Drag from the start of the line to its end.',
+    square:'Drag from one corner toward the opposite corner.',grid:'Drag a box across a block of the map’s squares, corner to corner. Zoom in first for a closer fit.'};
+  function setMapTool(tool){
+    mapUi.tool=tool;mapUi.sketch=null;mapView.setDrawing(!!tool);
+    for(const button of document.querySelectorAll('[data-map-tool]'))button.setAttribute('aria-pressed',String(button.dataset.mapTool===tool));
+    $('mapDrawHint').textContent=TOOL_HINTS[tool]||'';$('mapDrawHint').classList.toggle('hidden',!tool);
+    paintOverlay();
+  }
+  const sketched=(sketch,done)=>{
+    const saveId=state.save?.save.id,assetId=sharedMap().assetId,grid=mapGridNow(),tool=mapUi.tool;
+    // The ruler's last reading and the grid box stay up after the drag.
+    mapUi.sketch=done&&tool!=='ruler'&&tool!=='grid'?null:sketch;
+    paintOverlay();
+    if(!done||!sketch||!saveId||!assetId||tool==='ruler')return;
+    if(tool==='grid')return gridForm(saveId,assetId,sketch);
+    const shape=TableForgeShapes.shapeFromDrag(tool,sketch.from,sketch.to,grid,imageSize());
+    if(!shape)return;
+    // One shape per choice of tool, so a stray drag afterwards pans the map.
+    setMapTool(null);
+    mapAction(saveId,{op:'shape',assetId,objectId:newRequestId(),x:shape.x,y:shape.y,props:{...shape.props,color:$('mapShapeColor').value}},'Couldn’t add the area');
+  };
+  const gridForm=(saveId,assetId,sketch)=>{
+    const size=imageSize(),held=mapGridNow();
+    if(!TableForgeShapes.gridFromDrag(sketch.from,sketch.to,1,5,size))return;
+    modal(`<h3>Set the grid</h3><form id="gridForm"><label>Squares across the box you dragged<input id="gridCount" type="number" min="1" max="100" step="1" value="1" required></label><label>Feet per square<input id="gridFeet" type="number" min="1" max="1000" step="any" value="${held?.feet||5}" required></label><p id="gridError" class="binding-issue" role="alert"></p><div class="actions"><button class="btn" type="button" data-close>Cancel</button>${held?'<button class="btn warn" type="button" id="gridRemove">Remove grid</button>':''}<button class="btn primary" type="submit">Save grid</button></div></form>`);
+    $('gridCount').select();
+    const send=grid=>{$('modalRoot').replaceChildren();setMapTool(null);mapAction(saveId,{op:'grid',assetId,grid},'Couldn’t set the grid');};
+    if(held)$('gridRemove').onclick=()=>send(null);
+    $('gridForm').onsubmit=event=>{
+      event.preventDefault();
+      const grid=TableForgeShapes.gridFromDrag(sketch.from,sketch.to,Number($('gridCount').value),Number($('gridFeet').value),size);
+      if(!grid||grid.size<0.005||grid.size>0.5){$('gridError').textContent='Those squares come out too small or too large. Check the count, or drag the box again.';return;}
+      send(grid);
+    };
+  };
+  $('mapShapeColor').innerHTML=Object.keys(TableForgeMap.COLORS).map(name=>`<option value="${name}"${name==='red'?' selected':''}>${name}</option>`).join('');
+  for(const button of document.querySelectorAll('[data-map-tool]'))button.onclick=()=>{
+    const tool=button.dataset.mapTool;
+    if(mapUi.tool===tool)return setMapTool(null);
+    // Sizes in feet need to know how big a square is on this map.
+    if(tool!=='grid'&&!mapGridNow()){setMapTool('grid');$('mapDrawHint').textContent=`First, set this map’s grid. ${TOOL_HINTS.grid}`;return;}
+    setMapTool(tool);
+  };
+  document.addEventListener('keydown',event=>{if(event.key==='Escape'&&mapUi.tool&&!document.querySelector('#modalRoot .overlay'))setMapTool(null);});
   const mapMarkers=()=>mapPieces().filter(object=>object.kind==='marker');
   const deployedParty=()=>mapPieces().filter(object=>object.kind==='character');
   // Character tokens show the player's current name and portrait.
@@ -738,8 +838,11 @@
         assets.map(asset=>`<option value="${esc(asset.id)}"${asset.id===current?.id?' selected':''}>${esc(mapAssetName(asset))}</option>`).join('');
     }
     $('mapSelect').disabled=!assets.length;
+    if(mapUi.assetShown!==(current?.id||null)){mapUi.assetShown=current?.id||null;setMapTool(null);}
     mapView.setImage(current?.url||null);
-    const markers=current?mapPieces().map(piece=>({...shownPiece(piece),...heldMove(piece.id,current.id)?.point})):[];
+    // Shape dots come first, so tokens sit above them.
+    const handles=current&&mapGridNow()?mapShapes().map(shapeHandle):[];
+    const markers=current?[...handles,...mapPieces().map(shownPiece)].map(piece=>({...piece,...heldMove(piece.id,current.id)?.point})):[];
     const deployed=current?deployedParty().length>0:false;
     const scale=current?mapScaleFor(current.id):TableForgeMap.DEFAULT_SCALE;
     mapView.setMarkers(markers,mapUi.previewScale||scale);
@@ -761,6 +864,9 @@
     // These stay in place when unavailable, so the map does not shift as they change.
     $('mapClear').disabled=!current||!mapMarkers().length;
     $('mapScale').disabled=!markers.length;
+    for(const button of document.querySelectorAll('[data-map-tool]'))button.disabled=!current;
+    $('mapGrid').textContent=mapGridNow()?'Change grid':'Set grid';
+    $('mapClearShapes').disabled=!current||!mapShapes().length;
     if(!mapUi.previewScale)$('mapScale').value=String(scale*100);
     const undo=mapUi.undo&&mapUi.undo.saveId===s.save.id&&mapUi.undo.assetId===current?.id?mapUi.undo:null;
     $('mapUndo').disabled=!undo;
@@ -768,17 +874,20 @@
     const selected=markers.find(marker=>marker.id===mapView.selected)||null;
     $('mapSelection').classList.toggle('hidden',!selected);
     if(selected){
-      $('mapSelectionName').textContent=selected.props.label||'Unnamed token';
+      const area=selected.kind==='shape';
+      $('mapSelectionName').textContent=selected.name||selected.props.label||'Unnamed token';
+      for(const id of ['mapLock','mapDead','mapConditions'])$(id).classList.toggle('hidden',area);
       $('mapLock').textContent=selected.props.locked?'Unlock':'Lock';
       $('mapDead').textContent=selected.props.dead?'Revive':'Dead';
-      for(const id of ['mapEdit','mapDuplicate','mapRemove'])$(id).classList.toggle('hidden',selected.kind==='character');
-      $('mapTurn').classList.toggle('hidden',!s.turnOrder||listedInTurns(selected,current.id));
+      for(const id of ['mapEdit','mapDuplicate'])$(id).classList.toggle('hidden',selected.kind!=='marker');
+      $('mapRemove').classList.toggle('hidden',selected.kind==='character');
+      $('mapTurn').classList.toggle('hidden',area||!s.turnOrder||listedInTurns(selected,current.id));
     }
     $('mapEmpty').classList.toggle('hidden',!!current);
     if(!current)$('mapEmpty').innerHTML=mapUi.loadError?`<p class="binding-issue">${esc(mapUi.loadError)}</p>`:
       assets.length?'<p>Choose a map above to share it with the table.</p>':
       `<p>No maps have been revealed to the party yet.</p><p>${state.pilot?'Reveal one from <strong>GM Map</strong> in Pilot Controls.':'A player in Pilot Mode can reveal one.'}</p>`;
-    const subject=selected?{name:selected.props.label||'Token',by:selected.updatedBy,verb:'changed'}:
+    const subject=selected?{name:selected.name||selected.props.label||'Token',by:selected.updatedBy,verb:'changed'}:
       token?{name:'Party token',by:token.movedBy,verb:'moved'}:null;
     const who=subject?.by&&s.players.find(p=>p.id===subject.by)?.character;
     $('mapStatus').textContent=mapUi.status||(current?(subject?(who?`${subject.name} last ${subject.verb} by ${who}.`:`${subject.name} placed.`):deployed?'The party is deployed.':'Place the party token where the party is.'):'');
@@ -997,7 +1106,8 @@
     try{if(await changeSelected(marker=>({op:'duplicate',sourceId:marker.id,objectId}),'Couldn’t duplicate the token')){mapView.select(objectId);renderTableMap();}}
     finally{button.disabled=false;}
   };
-  $('mapRemove').onclick=()=>{const marker=selectedMarker();if(marker)removeMarkers([marker.id]);};
+  $('mapRemove').onclick=()=>{const marker=selectedMarker()||mapShapes().find(shape=>shape.id===mapView.selected);if(marker)removeMarkers([marker.id]);};
+  $('mapClearShapes').onclick=()=>removeMarkers(mapShapes().map(shape=>shape.id));
   $('mapClear').onclick=()=>{
     const ids=mapMarkers().map(marker=>marker.id);if(!ids.length)return;
     modal(`<h3>Clear markers?</h3><p>This removes ${ids.length} token${ids.length>1?'s':''} from this map for everyone. The party token stays.</p><div class="actions"><button class="btn" data-close>Cancel</button><button class="btn warn" id="confirmClear">Clear markers</button></div>`);
@@ -1068,7 +1178,7 @@
     $('chatToggle').classList.toggle('unread',layoutUi.collapsed&&unread>0);
     $('chatToggle').setAttribute('aria-expanded',String(!layoutUi.collapsed));
     $('layoutNotice').classList.toggle('hidden',!blocked||layoutUi.dismissed);
-    // # table means chat in the center; Tools → Map means the map view.
+    // Chat means chat in the center; Tools → Map means the map view.
     $('showTable').classList.toggle('active',!tool&&!active);
     document.querySelector('.ref-open[data-ref="map"]')?.classList.toggle('active',!tool&&active);
     renderTurns();
@@ -1395,7 +1505,7 @@
     $('modeOOC').textContent=ooc?'✓ Out of Character':'Out of Character';
     $('modeIC').setAttribute('aria-checked',String(!ooc));
     $('modeOOC').setAttribute('aria-checked',String(ooc));
-    $('composer').placeholder=ooc?'Ask the AI-DM in table chat…':'Message #table...';
+    $('composer').placeholder=ooc?'Ask the AI-DM in table chat…':'Message the table...';
     if($('attachmentBtn').disabled)$('attachmentMenu').classList.add('hidden');
     const readyLabel=current?.ready?'Unready':'Ready';
     $('readyBtn').querySelector('.ready-label').textContent=readyLabel;
@@ -2748,7 +2858,7 @@
     showTool('showModuleViewer');
     if(frame.dataset.ready==='true')send();
   };
-  // Tools → Map always shows the map view; # table returns to chat.
+  // Tools → Map always shows the map view; Chat returns to it.
   function openMapView(){
     if($('mainChat').classList.contains('showing-tool'))showTool(null);
     if(!layoutUi.active)chooseView('map');
