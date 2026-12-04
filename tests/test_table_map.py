@@ -1,4 +1,5 @@
 """Shared table map: reveal-gated map choice and the objects on each map."""
+import base64
 import json
 import math
 import unittest
@@ -276,6 +277,80 @@ class TableMapTest(unittest.TestCase):
             table_map.CHANGES.listeners = full
         self.assertEqual(caught.exception.code, 503)
         caught.exception.close()
+
+
+class TokenImageTest(unittest.TestCase):
+    setUp = test_flow.FlowTest.setUp
+    tearDown = test_flow.FlowTest.tearDown
+    api = test_flow.FlowTest.api
+    api_error = test_flow.FlowTest.api_error
+    cartridge_zip = test_flow.FlowTest.cartridge_zip
+    mapped_save = TableMapTest.mapped_save
+    reveal = TableMapTest.reveal
+    PICTURE = b'RIFF\x00\x00\x00\x00WEBPcreature'
+
+    def prepare(self):
+        self.save_id, self.first, self.second, self.upper, self.lower = self.mapped_save()
+        self.reveal(self.save_id, self.first, self.upper)
+        self.images = f'/api/saves/{self.save_id}/token-images'
+
+    def sent(self, data=PICTURE, mime='image/webp', player=None):
+        return {'playerId': player or self.first, 'mime': mime, 'data': base64.b64encode(data).decode()}
+
+    def upload(self, data=PICTURE, **fields):
+        return self.api(self.images, self.sent(data, **fields))['id']
+
+    def body(self, op, **fields):
+        return {'playerId': self.first, 'assetId': self.upper, 'op': op, **fields}
+
+    def act(self, op, **fields):
+        return self.api(f'/api/saves/{self.save_id}/table-map', self.body(op, **fields))['tableMap']
+
+    def refused(self, op, **fields):
+        return self.api_error(f'/api/saves/{self.save_id}/table-map', self.body(op, **fields))['error']
+
+    def test_uploads_are_kept_once_in_the_save_and_served_back(self):
+        self.prepare()
+        first = self.upload()
+        self.assertEqual(self.upload(player=self.second), first)
+        other = self.upload(self.PICTURE + b'2')
+        self.assertEqual(self.api(self.images), {'images': [other, first]})
+        with urllib.request.urlopen(f'{self.base}{self.images}/{first}') as response:
+            self.assertEqual(response.headers['Content-Type'], 'image/webp')
+            self.assertEqual(response.headers['X-Content-Type-Options'], 'nosniff')
+            self.assertEqual(response.read(), self.PICTURE)
+        with self.assertRaises(urllib.error.HTTPError) as missing:
+            urllib.request.urlopen(f'{self.base}{self.images}/{"0" * 64}')
+        self.assertEqual(missing.exception.code, 404)
+
+    def test_only_a_player_can_upload_a_supported_picture(self):
+        self.prepare()
+        self.assertIn('player', self.api_error(self.images, self.sent(player='stranger'))['error'])
+        self.assertIn('PNG', self.api_error(self.images, self.sent(mime='image/svg+xml'))['error'])
+        self.assertIn('invalid', self.api_error(self.images, self.sent(b'<svg></svg>'))['error'])
+        with patch.object(table_map, 'MAX_IMAGES', 1):
+            kept = self.upload()
+            self.assertIn('up to 1', self.api_error(self.images, self.sent(self.PICTURE + b'2'))['error'])
+            self.assertEqual(self.upload(), kept)
+
+    def test_a_marker_wears_an_uploaded_picture_and_its_copy_does_too(self):
+        self.prepare()
+        image = self.upload()
+        self.assertIn('uploaded', self.refused('create', objectId='token-0001', x=0.5, y=0.5, props={'image': '0' * 64}))
+        self.assertIn('uploaded', self.refused('create', objectId='token-0001', x=0.5, y=0.5,
+                                               props={'image': 'https://example.com/a.png'}))
+        self.act('create', objectId='token-0001', x=0.5, y=0.5, props={'label': 'Boss', 'size': 3, 'image': image})
+        state = self.act('duplicate', sourceId='token-0001', objectId='token-0002')
+        self.assertEqual([item['props']['image'] for item in state['objects'][self.upper]], [image, image])
+        state = self.act('update', objectId='token-0001', props={'image': ''})
+        self.assertEqual(state['objects'][self.upper][0]['props']['image'], '')
+
+    def test_a_character_token_keeps_the_player_portrait(self):
+        self.prepare()
+        image = self.upload()
+        self.act('move', x=0.5, y=0.5)
+        self.act('deploy')
+        self.assertIn('portrait', self.refused('update', objectId=f'character-{self.first}', props={'image': image}))
 
 
 class AreaTest(unittest.TestCase):

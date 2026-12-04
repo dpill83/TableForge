@@ -811,8 +811,10 @@
   document.addEventListener('keydown',event=>{if(event.key==='Escape'&&mapUi.tool&&!document.querySelector('#modalRoot .overlay'))setMapTool(null);});
   const mapMarkers=()=>mapPieces().filter(object=>object.kind==='marker');
   const deployedParty=()=>mapPieces().filter(object=>object.kind==='character');
+  const tokenImageUrl=(saveId,imageId)=>`/api/saves/${saveId}/token-images/${imageId}`;
   // Character tokens show the player's current name and portrait.
   const shownPiece=piece=>{
+    if(piece.kind==='marker'&&piece.props.image)return {...piece,props:{...piece.props,art:true,image:tokenImageUrl(state.save.save.id,piece.props.image)}};
     if(piece.kind!=='character')return piece;
     const player=state.save?.players.find(item=>item.id===piece.props.playerId),name=player?.character||'Character';
     return {...piece,props:{playerId:piece.props.playerId,label:name,color:'blue',symbol:TableForgeMap.initials(name),image:player?.portraitUrl||'',size:1,locked:piece.props.locked,conditions:piece.props.conditions,dead:piece.props.dead}};
@@ -899,16 +901,50 @@
     const icon=props.symbol.startsWith('icon:')?props.symbol:'';
     const swatches=Object.entries(TableForgeMap.COLORS).map(([name,value])=>`<label title="${name}"><input type="radio" name="markerColor" value="${name}" aria-label="${name}"${props.color===name?' checked':''}><span style="background:${value}"></span></label>`).join('');
     const icons=Object.entries(TableForgeMap.ICONS).map(([name,glyph])=>`<option value="icon:${name}"${icon===`icon:${name}`?' selected':''}>${glyph} ${name}</option>`).join('');
-    modal(`<h3>${marker?'Edit token':'Add token'}</h3><form id="markerForm"><label>Label<input id="markerLabel" maxlength="40" autocomplete="off" value="${esc(props.label)}" placeholder="e.g. Goblin"></label><p>Color</p><div class="map-swatches" role="radiogroup" aria-label="Token color">${swatches}</div><label>Icon<select id="markerIcon"><option value="">None (use a letter or number)</option>${icons}</select></label><label>Letter or number<input id="markerSymbol" maxlength="2" autocomplete="off" value="${esc(icon?'':props.symbol)}" placeholder="First letter of the label"></label><label>Size<select id="markerSize">${[1,2,3,4].map(n=>`<option value="${n}"${props.size===n?' selected':''}>${n} space${n>1?'s':''}</option>`).join('')}</select></label><div class="actions"><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" type="submit">${marker?'Save':'Add token'}</button></div></form>`);
+    modal(`<h3>${marker?'Edit token':'Add token'}</h3><form id="markerForm"><label>Label<input id="markerLabel" maxlength="40" autocomplete="off" value="${esc(props.label)}" placeholder="e.g. Goblin"></label><p>Color</p><div class="map-swatches" role="radiogroup" aria-label="Token color">${swatches}</div><label>Icon<select id="markerIcon"><option value="">None (use a letter or number)</option>${icons}</select></label><label>Letter or number<input id="markerSymbol" maxlength="2" autocomplete="off" value="${esc(icon?'':props.symbol)}" placeholder="First letter of the label"></label><label>Size<select id="markerSize">${[1,2,3,4].map(n=>`<option value="${n}"${props.size===n?' selected':''}>${n} space${n>1?'s':''}</option>`).join('')}</select></label><p>Image</p><div class="token-images" id="markerImages" role="radiogroup" aria-label="Token image"></div><button class="btn small" id="markerUpload" type="button">Upload image</button><input id="markerFile" class="hidden" type="file" accept="image/png,image/jpeg,image/webp"><div id="markerCropBox" class="hidden"><p class="hint">Drag to position the picture and zoom to crop it. It replaces the color and symbol on the map.</p><canvas id="markerCrop" class="portrait-crop empty" width="512" height="512" tabindex="0" role="button" aria-label="Choose token image"></canvas><label class="portrait-zoom">Zoom<input id="markerZoom" type="range" min="1" max="4" step="0.01" value="1"></label></div><p class="binding-issue" id="markerError" role="alert"></p><div class="actions"><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" type="submit">${marker?'Save':'Add token'}</button></div></form>`);
     const symbolState=()=>{$('markerSymbol').disabled=!!$('markerIcon').value;};
     $('markerIcon').onchange=symbolState;symbolState();$('markerLabel').focus();
+    const choose=()=>{$('markerFile').value='';$('markerFile').click();};
+    const crop=new TableForgeCrop.SquareCrop({canvas:$('markerCrop'),zoom:$('markerZoom'),label:'Token image crop preview',onChoose:choose});
+    // 'new' stands for the picture in the crop, which is uploaded on saving.
+    let picture=props.image||'',library=picture?[picture]:[],chosenFile=false;
+    const paintImages=()=>{
+      const option=(value,label,inside)=>`<label title="${label}"><input type="radio" name="markerImage" value="${value}" aria-label="${label}"${picture===value?' checked':''}><span>${inside}</span></label>`;
+      $('markerImages').innerHTML=option('','No image','None')+(chosenFile?option('new','New upload','New'):'')+
+        library.map((id,index)=>option(id,`Uploaded image ${index+1}`,`<img src="${esc(tokenImageUrl(saveId,id))}" alt="" loading="lazy">`)).join('');
+      $('markerCropBox').classList.toggle('hidden',picture!=='new');
+    };
+    paintImages();
+    $('markerImages').onchange=event=>{picture=event.target.value;paintImages();document.querySelector('input[name="markerImage"]:checked')?.focus();};
+    $('markerUpload').onclick=choose;
+    $('markerFile').onchange=event=>{if(openImage(crop,event.target.files[0])){chosenFile=true;picture='new';paintImages();}};
+    const form=$('markerForm');
+    request(`saves/${saveId}/token-images`).then(result=>{
+      if(!form.isConnected)return;
+      library=[...new Set([...result.images,...library])];paintImages();
+    }).catch(error=>{if(form.isConnected)$('markerError').textContent=`Couldn’t list earlier uploads: ${error.message}`;});
     // Chosen once per form, so submitting it twice cannot make two tokens.
     const objectId=newRequestId();
+    let uploading=false;
     $('markerForm').onsubmit=async event=>{
       event.preventDefault();
+      if(uploading)return;
       const next={label:$('markerLabel').value,color:document.querySelector('input[name="markerColor"]:checked')?.value||'red',
-        symbol:$('markerIcon').value||$('markerSymbol').value,size:Number($('markerSize').value)};
-      $('modalRoot').replaceChildren();
+        symbol:$('markerIcon').value||$('markerSymbol').value,size:Number($('markerSize').value),image:picture};
+      if(picture==='new'){
+        if(!crop.image){$('markerError').textContent='That image is still opening, or could not be opened.';return;}
+        uploading=true;$('markerError').textContent='Uploading…';
+        try{
+          const blob=await crop.blob({round:true});
+          next.image=(await request(`saves/${saveId}/token-images`,{playerId:state.identity,mime:blob.type,data:await bytes64(blob)})).id;
+        }catch(error){
+          uploading=false;if(form.isConnected)$('markerError').textContent=`Couldn’t upload the image: ${error.message}`;
+          return;
+        }
+        // Closing the form during the upload cancels it.
+        if(!form.isConnected)return;
+      }
+      crop.close();$('modalRoot').replaceChildren();
       if(marker)return mapAction(saveId,{op:'update',assetId,objectId:marker.id,props:next},'Couldn’t edit the token');
       // Start in the middle of this screen's view, beside anything already there.
       const point=mapView.center()||{x:0.5,y:0.5},step=mapScaleFor(assetId)*next.size;
@@ -2050,102 +2086,41 @@
     if(source)body.innerHTML=TableForgeMarkdown.render(source.body);
     else body.textContent='The source narration is unavailable in this save.';
   };
+  // Put a chosen file in a crop, refusing what the server would not keep.
+  const openImage=(crop,file)=>{
+    if(!file)return false;
+    if(!TableForgeCrop.TYPES.includes(file.type)||file.size>20*1024*1024){
+      notify(Error('Choose a PNG, JPEG, or WebP image up to 20 MB.'));
+      return false;
+    }
+    crop.load(file).catch(()=>notify(Error('This image could not be opened.')));
+    return true;
+  };
   const openPortraitEditor=()=>{
     const player=state.save?.players.find(p=>p.id===state.identity);
     if(!player)return;
     const supported=Object.hasOwn(player,'portraitUrl');
     modal(`<h3>${esc(player.character)}</h3><div class="character-name-row"><label for="characterNameInput">Character name</label><div class="character-name-edit"><input id="characterNameInput" maxlength="80" autocomplete="off" value="${esc(player.character)}"><button class="btn" id="saveCharacterName" disabled>Rename</button></div><p class="hint">Everyone sees the new name in chat. Earlier messages keep the old name.</p></div><h4>Portrait</h4><p>Click the square to choose an image. Drag to position it, then use Zoom to select your crop.</p>${supported?'':'<p class="binding-issue">Restart the TableForge server, then refresh this page to enable portrait uploads.</p>'}<canvas id="portraitCrop" class="portrait-crop empty" width="320" height="320" tabindex="0" role="button" aria-label="Choose portrait image"></canvas><div id="portraitCropTools" class="hidden"><label class="portrait-zoom">Zoom<input id="portraitZoom" type="range" min="1" max="4" step="0.01" value="1"></label></div><input id="portraitInput" class="hidden" type="file" accept="image/png,image/jpeg,image/webp"><div class="actions"><button class="btn" data-close>Cancel</button>${player.portraitUrl?'<button class="btn warn" id="removePortrait">Remove portrait</button>':''}<button class="btn primary" id="savePortrait" disabled>Save portrait</button></div>`);
-    const root=$('modalRoot'),canvas=$('portraitCrop'),context=canvas.getContext('2d');
-    const zoomInput=$('portraitZoom'),saveButton=$('savePortrait'),playerId=player.id;
-    let image=null,centerX=0,centerY=0,zoom=1,pointer=null,dragged=false,loadVersion=0,saving=false;
+    const root=$('modalRoot'),canvas=$('portraitCrop');
+    const saveButton=$('savePortrait'),playerId=player.id;
+    let saving=false;
+    const crop=new TableForgeCrop.SquareCrop({canvas,zoom:$('portraitZoom'),label:'Portrait crop preview',
+      onChoose:()=>{if(!supported||saving)return;$('portraitInput').value='';$('portraitInput').click();},
+      onLoad:()=>{$('portraitCropTools').classList.remove('hidden');saveButton.disabled=!supported;}});
     const close=()=>{
       if(saving)return;
-      loadVersion++;
-      image?.close();
+      crop.close();
       root.replaceChildren();
     };
     root.querySelector('[data-close]').onclick=close;
     root.querySelector('.overlay').onclick=event=>{if(event.target.classList.contains('overlay'))close();};
-    const draw=()=>{
-      context.clearRect(0,0,canvas.width,canvas.height);
-      if(!image){
-        context.fillStyle='#9ca8b5';context.font='14px sans-serif';context.textAlign='center';
-        context.fillText('Choose an image to preview',canvas.width/2,canvas.height/2);
-        return;
-      }
-      const scale=Math.max(canvas.width/image.width,canvas.height/image.height)*zoom;
-      const half=canvas.width/(2*scale);
-      centerX=Math.max(half,Math.min(image.width-half,centerX));
-      centerY=Math.max(half,Math.min(image.height-half,centerY));
-      context.drawImage(image,canvas.width/2-centerX*scale,canvas.height/2-centerY*scale,image.width*scale,image.height*scale);
-    };
-    const loadImage=async source=>{
-      const version=++loadVersion;
-      const blob=source instanceof Blob?source:await fetch(source).then(response=>{
-        if(!response.ok)throw Error('Could not load the current portrait.');
-        return response.blob();
-      });
-      const loaded=await createImageBitmap(blob);
-      if(version!==loadVersion||!canvas.isConnected){loaded.close();return;}
-      image?.close();image=loaded;
-      centerX=image.width/2;centerY=image.height/2;zoom=1;zoomInput.value='1';
-      canvas.classList.remove('empty');
-      canvas.setAttribute('aria-label','Portrait crop preview. Click or press Enter to choose another image; drag or use arrow keys to position it.');
-      $('portraitCropTools').classList.remove('hidden');saveButton.disabled=!supported;
-      draw();
-    };
-    draw();
-    if(player.portraitUrl)loadImage(player.portraitUrl).catch(notify);
-    const chooseImage=()=>{
-      if(!supported||saving)return;
-      $('portraitInput').value='';$('portraitInput').click();
-    };
-    canvas.onclick=()=>{if(!dragged)chooseImage();dragged=false;};
-    canvas.onkeydown=event=>{
-      if(event.key==='Enter'||event.key===' '){event.preventDefault();chooseImage();return;}
-      if(!image||!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key))return;
-      event.preventDefault();
-      const scale=Math.max(canvas.width/image.width,canvas.height/image.height)*zoom;
-      const step=(event.shiftKey?32:8)/scale;
-      if(event.key==='ArrowLeft')centerX-=step;
-      if(event.key==='ArrowRight')centerX+=step;
-      if(event.key==='ArrowUp')centerY-=step;
-      if(event.key==='ArrowDown')centerY+=step;
-      draw();
-    };
-    $('portraitInput').onchange=event=>{
-      const file=event.target.files[0];
-      if(!file)return;
-      if(!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>20*1024*1024){
-        notify(Error('Choose a PNG, JPEG, or WebP image up to 20 MB.'));
-        return;
-      }
-      loadImage(file).catch(()=>notify(Error('This image could not be opened.')));
-    };
-    zoomInput.oninput=()=>{zoom=Number(zoomInput.value);draw();};
-    canvas.onpointerdown=event=>{
-      if(!image)return;
-      pointer={id:event.pointerId,x:event.clientX,y:event.clientY,startX:event.clientX,startY:event.clientY};
-      dragged=false;
-      canvas.setPointerCapture(event.pointerId);canvas.classList.add('dragging');
-    };
-    canvas.onpointermove=event=>{
-      if(!pointer||pointer.id!==event.pointerId||!image)return;
-      if(Math.hypot(event.clientX-pointer.startX,event.clientY-pointer.startY)>4)dragged=true;
-      const scale=Math.max(canvas.width/image.width,canvas.height/image.height)*zoom;
-      const displayScale=canvas.width/canvas.getBoundingClientRect().width;
-      centerX-=(event.clientX-pointer.x)*displayScale/scale;
-      centerY-=(event.clientY-pointer.y)*displayScale/scale;
-      pointer.x=event.clientX;pointer.y=event.clientY;draw();
-    };
-    const stopDrag=()=>{pointer=null;canvas.classList.remove('dragging');};
-    canvas.onpointerup=stopDrag;canvas.onpointercancel=()=>{stopDrag();dragged=false;};
+    if(player.portraitUrl)crop.load(player.portraitUrl).catch(notify);
+    $('portraitInput').onchange=event=>openImage(crop,event.target.files[0]);
     saveButton.onclick=async()=>{
-      if(!image||saving)return;
+      if(!crop.image||saving)return;
       saving=true;saveButton.disabled=true;
       try{
-        const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/webp',0.9));
-        if(!blob)throw Error('Could not prepare the portrait.');
+        const blob=await crop.blob();
         if(await update('players/'+playerId+'/portrait',{mime:blob.type,data:await bytes64(blob)})){
           saving=false;close();return;
         }

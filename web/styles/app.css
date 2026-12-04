@@ -1058,6 +1058,22 @@ a.btn{text-decoration:none;display:inline-flex;align-items:center}
 .condition-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:4px 10px;margin:10px 0}
 .condition-grid label{display:flex;align-items:center;gap:8px;margin:0;text-transform:capitalize;cursor:pointer}
 .condition-grid input{width:auto;margin:0}
+/* Uploaded art brings its own outline; rings for its states are drawn around it. */
+.map-marker.art .map-marker-face{border:0;border-radius:0;box-shadow:none;filter:drop-shadow(0 3px 5px rgba(0,0,0,.6))}
+.map-marker.art::before{content:'';position:absolute;inset:0;border-radius:50%;pointer-events:none}
+.map-marker.art.locked::before{border:2px dashed #fff3dc}
+.map-marker.art.turn::before{box-shadow:0 0 0 3px #ffd36b,0 0 14px 6px rgba(255,200,80,.75)}
+.map-marker.art.selected::before,.map-marker.art:focus-visible::before{outline:3px solid #fff3dc;outline-offset:3px}
+.map-marker.art.selected .map-marker-face,.map-marker.art:focus-visible .map-marker-face{outline:0}
+.map-marker.art.turn .map-marker-face{box-shadow:none}
+.map-marker.art.dead .map-marker-face{filter:grayscale(1) brightness(.55)}
+.token-images{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 8px;max-height:132px;overflow:auto;padding:3px}
+.token-images label{display:inline-block;width:auto;margin:0;cursor:pointer}
+.token-images input{position:absolute;opacity:0;width:1px;height:1px}
+.token-images span{display:grid;place-items:center;width:56px;height:56px;box-sizing:border-box;border:2px solid var(--border2);border-radius:8px;background:#101318;font-size:11px;overflow:hidden}
+.token-images img{width:100%;height:100%;object-fit:contain}
+.token-images input:checked+span{border-color:#fff3dc;box-shadow:0 0 0 2px var(--accent)}
+.token-images input:focus-visible+span{outline:2px solid var(--accent);outline-offset:2px}
 .map-marker.selected{z-index:3}
 .map-marker.selected .map-marker-face,.map-marker:focus-visible .map-marker-face{outline:3px solid #fff3dc;outline-offset:3px}
 .map-marker:focus-visible{outline:none}
