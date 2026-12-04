@@ -536,6 +536,26 @@ def _settle(grid, x, y, spaces, aspect):
             axis(y, grid['y'] * aspect, grid['size'] * aspect))
 
 
+def _open_square(grid, x, y, aspect, taken):
+    """Settle a one-space token, moving over to the nearest square none of `taken` holds."""
+    near_x, near_y = _settle(grid, x, y, 1, aspect)
+    side_x, side_y = grid['size'], grid['size'] * aspect
+    # Among the squares within this many of the nearest, one is free if any is.
+    reach = range(-len(taken), len(taken) + 1)
+    free = []
+    for across in reach:
+        for down in reach:
+            at_x, at_y = near_x + across * side_x, near_y + down * side_y
+            if (LOWEST - 1e-9 <= at_x <= HIGHEST + 1e-9 and LOWEST - 1e-9 <= at_y <= HIGHEST + 1e-9
+                    and not any(abs(at_x - tx) < side_x / 2 and abs(at_y - ty) < side_y / 2 for tx, ty in taken)):
+                free.append((across * across + down * down, down, across, at_x, at_y))
+    if not free:
+        # More characters than squares: some must share.
+        return near_x, near_y
+    at_x, at_y = min(free)[3:]
+    return min(max(at_x, LOWEST), HIGHEST), min(max(at_y, LOWEST), HIGHEST)
+
+
 def _duplicate(conn, save_id, asset_id, player_id, payload, stamp):
     object_id = _new_id(payload.get('objectId'))
     if _find(conn, save_id, asset_id, object_id):
@@ -653,12 +673,15 @@ def _deploy(conn, save_id, asset_id, player_id, payload, stamp):
     step = _scales(conn, save_id).get(asset_id, DEFAULT_SCALE)
     grid = _snap_grid(conn, save_id, asset_id, payload)
     if grid:
-        # At least a square apart, so settling never stacks two of them.
+        # The ring starts at least a square wide, so most settle apart by themselves.
         step = max(step, grid['size'])
     _hide(conn, party, player_id, stamp)
+    taken = []
     for member, (x, y) in zip(players, _ring((party['x'], party['y']), len(players), step, aspect)):
         if grid:
-            x, y = _settle(grid, x, y, 1, aspect)
+            # Coarse squares can still draw two to one place, as at the map's edge.
+            x, y = _open_square(grid, x, y, aspect, taken)
+            taken.append((x, y))
         _put(conn, save_id, asset_id, CHARACTER_ID + member, CHARACTER, x, y,
              {'playerId': member, 'locked': False}, player_id, stamp)
     touch(conn, save_id)

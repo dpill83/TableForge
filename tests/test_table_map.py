@@ -739,6 +739,22 @@ class DeployTest(unittest.TestCase):
                 self.assertTrue(table_map.LOWEST <= x <= table_map.HIGHEST, (value, spaces, x))
                 self.assertEqual(x, y)
 
+    def test_coarse_squares_never_stack_characters_while_one_is_free(self):
+        # Squares half the map wide leave four across and two down where tokens may park.
+        grid = {'size': 0.5, 'x': 0, 'y': 0}
+
+        def settled(count):
+            taken = []
+            for x, y in table_map._ring((0.5, 0.5), count, 0.5, 1.5):
+                taken.append(table_map._open_square(grid, x, y, 1.5, taken))
+            for x, y in taken:
+                self.assertTrue(table_map.LOWEST <= x <= table_map.HIGHEST and table_map.LOWEST <= y <= table_map.HIGHEST)
+            return {(round(x, 6), round(y, 6)) for x, y in taken}
+
+        self.assertEqual(len(settled(6)), 6)
+        # With more characters than the eight squares, every square is used before any is shared.
+        self.assertEqual(len(settled(10)), 8)
+
     def test_a_larger_party_is_spread_around_the_marker(self):
         points = table_map._ring((0.5, 0.5), 6, 0.05, 1)
         gaps = [math.dist(a, b) for i, a in enumerate(points) for b in points[i + 1:]]
