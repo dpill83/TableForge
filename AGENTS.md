@@ -402,13 +402,13 @@ The group has requested enough shared-map support to stop leaving TableForge for
 
 > **The map may show what humans decide. It never decides anything.**
 
-Allowed: shared tokens and markers, hand-set condition badges and dead marks (labels with no durations or rule effects), area-of-effect templates, grid calibration and a ruler, manual fog of war, pings, and a turn-order list whose numbers players type in.
+Allowed: shared tokens and markers, a turn clock that never advances anything, hand-set condition badges and dead marks (labels with no durations or rule effects), area-of-effect templates, grid calibration and a ruler, manual fog of war, pings, and a turn-order list whose numbers players type in.
 
 Do not add HP tracking or automation, dice engines, character-sheet management, automated monster turns, movement or rules enforcement, line of sight or lighting, or tactical automation unless specifically requested later.
 
 Map objects and turn order never change Ready, beats, or messages, and are not sent to the AI-DM.
 
-While a fight is open, the turn order floats over the map's upper left and folds to one line; party rows stay in the sidebar. Any player may add entries, type numbers, and press Start, Next, or Back. Each fight starts with an empty list.
+While a fight is open, the turn order floats over the map's upper left and folds to one line; party rows stay in the sidebar. Any player may add entries, type numbers, and press Start, Next, or Back. Each fight starts with an empty list. A shared clock counts the current turn and restarts when the turn passes; an optional limit, kept from fight to fight, turns it amber and then red. It never advances a turn.
 
 The map appears only in the map view. **Tools → Map** opens it and **# table** returns to chat. When a fight starts, each browser that follows combat gives the shared map the main area with chat put away (it can be shown beside the map); the composer, combat status, and outcome controls stay along the bottom. Each browser can switch between map and chat at any time, and the view returns after the aftermath is received. Chat history stays readable. See `docs/MINIMAL-VTT-EXPLORATION.md`.
 

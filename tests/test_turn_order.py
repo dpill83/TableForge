@@ -2,6 +2,7 @@
 import json
 import unittest
 import uuid
+from datetime import datetime, timedelta, timezone
 
 import ai
 import server
@@ -194,6 +195,58 @@ class TurnOrderTest(unittest.TestCase):
         self.api(table, {'playerId': self.first, 'assetId': self.upper, 'op': 'remove', 'objectIds': ['token-0001']})
         self.assertIn('Thrall 1', self.names())
 
+    def aged(self, seconds):
+        """Backdate the running turn, rather than wait for it to grow old."""
+        started = (datetime.now(timezone.utc) - timedelta(seconds=seconds)).isoformat()
+        with server.db() as conn:
+            data = json.loads(conn.execute('SELECT data FROM turn_orders WHERE encounter_id=?',
+                                           (self.encounter,)).fetchone()['data'])
+            data['turnStarted'] = started
+            conn.execute('UPDATE turn_orders SET data=? WHERE encounter_id=?', (json.dumps(data), self.encounter))
+
+    def test_the_clock_restarts_only_when_the_turn_passes(self):
+        self.fight()
+        self.add('entry-aaaa', 'A', 3)
+        self.add('entry-bbbb', 'B', 2)
+        self.assertNotIn('elapsed', self.order())
+        self.assertLess(self.forward()['elapsed'], 5)
+        self.aged(100)
+        # Editing the list, or a stale second press, leaves the clock running.
+        self.assertGreaterEqual(self.add('entry-cccc', 'C', 1)['elapsed'], 100)
+        self.assertGreaterEqual(self.act('next', **{'from': None, 'round': 0})['elapsed'], 100)
+        self.assertGreaterEqual(self.act('limit', seconds=60)['elapsed'], 100)
+        self.assertLess(self.forward()['elapsed'], 5)
+        self.aged(100)
+        self.assertLess(self.forward('back')['elapsed'], 5)
+        self.aged(100)
+        # Removing whoever is up passes the turn.
+        self.assertLess(self.act('remove', entryId='entry-aaaa')['elapsed'], 5)
+        self.act('remove', entryId='entry-bbbb')
+        self.assertNotIn('elapsed', self.act('remove', entryId='entry-cccc'))
+
+    def test_a_turn_limit_is_shared_and_carries_into_the_next_fight(self):
+        self.fight()
+        self.assertNotIn('limit', self.order())
+        for seconds in (True, 9, 3601, 60.5, '60'):
+            self.assertIn('turn limit', self.refused('limit', seconds=seconds))
+        self.assertEqual(self.act('limit', seconds=90)['limit'], 90)
+        self.assertEqual(self.order()['limit'], 90)
+        # It only colors the clock: an old turn stays where it is.
+        self.add('entry-aaaa', 'A', 3)
+        self.add('entry-bbbb', 'B', 2)
+        self.forward()
+        self.aged(1000)
+        self.assertEqual(self.order()['current'], 'entry-aaaa')
+        report = self.api(f'/api/saves/{self.save_id}/combat-report', {
+            'playerId': self.first, 'handoffId': self.encounter, 'action': 'claim',
+            'revision': 0, 'editorToken': 'turn-editor'})
+        self.api(f'/api/saves/{self.save_id}/combat-outcome', {
+            'playerId': self.first, 'handoffId': self.encounter, 'requestId': str(uuid.uuid4()),
+            'revision': report['combat']['revision'], 'editorToken': 'turn-editor', 'text': 'They fled.'})
+        self.encounter = self.begin()
+        self.assertEqual((self.order()['limit'], self.order()['entries']), (90, []))
+        self.assertNotIn('limit', self.act('limit', seconds=None))
+
     def test_conditions_and_death_follow_the_creature(self):
         self.fight()
         self.reveal(self.save_id, self.first, self.upper)
@@ -303,7 +356,10 @@ class TurnOrderTest(unittest.TestCase):
                 self.assertNotIn('Quietfang', json.dumps(ai.build_context(state, server.DATA, purpose=purpose)))
 
         server.initialize()
-        self.assertEqual(self.order(), after['turnOrder'])
+        # The clock keeps counting across a restart; the rest is unchanged.
+        restarted, kept = self.order(), after['turnOrder']
+        self.assertGreaterEqual(restarted.pop('elapsed'), kept.pop('elapsed'))
+        self.assertEqual(restarted, kept)
         # It stays while the outcome is being written up.
         report = self.api(f'/api/saves/{self.save_id}/combat-report', {
             'playerId': self.first, 'handoffId': self.encounter, 'action': 'claim',

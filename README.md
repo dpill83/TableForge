@@ -438,7 +438,7 @@ TableForge is not intended to become a full VTT. A shared map and a turn-order l
 During combat:
 
 - readiness resets; Ready and suggested replies pause during combat
-- the map view shows a shared turn order with player-typed numbers, rounds, and Next/Back
+- the map view shows a shared turn order with player-typed numbers, rounds, Next/Back, and a turn clock with an optional limit
 - normal composer, Send, attachments, and auto-ready pause; drafts remain available for later review
 - any player may claim the shared outcome draft; others see the reporter and can take over
 - drafts autosave per encounter; Close hides reporting, Return to combat releases it

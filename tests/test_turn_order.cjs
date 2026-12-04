@@ -1,6 +1,6 @@
 const assert=require('node:assert/strict');
 const {test}=require('node:test');
-const {raisable,readNumber,turnSummary,tokenFor}=require('../web/js/turn-order.js');
+const {raisable,readNumber,turnSummary,tokenFor,LIMITS,clockText,clockState,limitText}=require('../web/js/turn-order.js');
 
 const order={round:2,current:'b',entries:[
   {id:'a',name:'Shade',number:18,playerId:null,assetId:'upper',tokenId:'token-1'},
@@ -39,4 +39,14 @@ test('marks read as words and short badges',()=>{
   assert.equal(markWords({}),'');
   assert.deepEqual(markBadges({conditions:['concentrating']}),['CONC']);
   assert.equal(new Set(Object.values(CONDITIONS)).size,15);
+});
+
+test('the turn clock reads as minutes and seconds',()=>{
+  assert.deepEqual([0,7.9,65,600,3725,-1].map(clockText),['0:00','0:07','1:05','10:00','1:02:05','0:00']);
+  assert.deepEqual(LIMITS.map(limitText),['30 seconds','1 minute','1:30','2 minutes','3 minutes','5 minutes']);
+});
+
+test('a limit turns the clock amber near the end and red once reached',()=>{
+  assert.deepEqual([89,90,119,120,500].map(seconds=>clockState(seconds,120)),['','near','near','over','over']);
+  assert.equal(clockState(5000,undefined),'');
 });
