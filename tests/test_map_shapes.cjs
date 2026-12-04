@@ -1,6 +1,7 @@
 const assert=require('node:assert/strict');
 const {test}=require('node:test');
 const shapes=require('../web/js/map-shapes.js');
+const {TableMapView}=require('../web/js/table-map.js');
 
 // A wide map: 1000 by 500, with 50 pixel squares of 5 feet from the top-left.
 const size={w:1000,h:500},grid={size:0.05,x:0,y:0,feet:5};
@@ -39,4 +40,14 @@ test('outlines keep their proportions on a map that is not square',()=>{
   assert.deepEqual(pixels(shapes.outline(shape('cone',0),grid,size)),[[200,200],[400,300],[400,100]]);
   assert.deepEqual(pixels(shapes.outline(shape('line',90),grid,size)),[[175,200],[175,400],[225,400],[225,200]]);
   assert.deepEqual(pixels(shapes.outline(shape('square',-135,10),grid,size)),[[200,200],[100,200],[100,100],[200,100]]);
+});
+
+test('each arrow press moves a snapping shape to the next anchor',()=>{
+  const view={drag:null,paint(){},onMove(id,point){item.position=shapes.snapAnchor(point,grid,size);}};
+  const item={id:'s',position:at(100,100),locked:false,step:()=>shapes.anchorStep(grid,size)};
+  const press=(key,shiftKey=false)=>TableMapView.prototype.key.call(view,item,{key,shiftKey,preventDefault(){}});
+  const where=()=>[Math.round(item.position.x*size.w),Math.round(item.position.y*size.h)];
+  press('ArrowRight');press('ArrowRight');assert.deepEqual(where(),[150,100]);
+  press('ArrowDown');assert.deepEqual(where(),[150,125]);
+  press('ArrowLeft',true);press('ArrowUp',true);assert.deepEqual(where(),[100,75]);
 });

@@ -714,7 +714,8 @@
   const mapGridNow=()=>{const shared=sharedMap();return shared.grids?.[shared.assetId]||null;};
   const imageSize=()=>({w:$('mapImage').naturalWidth,h:$('mapImage').naturalHeight});
   // A shape is moved by the dot at its start.
-  const shapeHandle=shape=>({id:shape.id,kind:'shape',x:shape.x,y:shape.y,updatedBy:shape.updatedBy,spaces:0.45,name:TableForgeShapes.describe(shape.props),props:{color:shape.props.color}});
+  const shapeHandle=shape=>({id:shape.id,kind:'shape',x:shape.x,y:shape.y,updatedBy:shape.updatedBy,spaces:0.45,
+    step:()=>{const grid=mapGridNow();return grid&&mapView.ready()?TableForgeShapes.anchorStep(grid,imageSize()):null;},name:TableForgeShapes.describe(shape.props),props:{color:shape.props.color}});
   const snappedMove=(id,point)=>{
     const grid=mapGridNow();
     return grid&&mapShapes().some(shape=>shape.id===id)?TableForgeShapes.snapAnchor(point,grid,imageSize()):point;

@@ -16,6 +16,8 @@
   };
   // Shapes start on a corner, an edge middle or a square's middle.
   const snapAnchor=(point,grid,size)=>snap(point,grid,size,0.5,0);
+  // One arrow press: from one anchor to the next, so snapping cannot swallow it.
+  const anchorStep=(grid,size)=>({x:grid.size/2,y:square(grid,size)/2/size.h});
   // The ruler measures from square to square.
   const snapCenter=(point,grid,size)=>snap(point,grid,size,1,0.5);
 
@@ -68,6 +70,6 @@
     return {size:fraction,x:corner(Math.min(a.x,b.x)),y:corner(Math.min(a.y,b.y)),feet};
   };
 
-  const api={KINDS,pixelsPerFoot,snapAnchor,snapCenter,measure,measureText,shapeFromDrag,outline,describe,gridFromDrag};
+  const api={KINDS,pixelsPerFoot,anchorStep,snapAnchor,snapCenter,measure,measureText,shapeFromDrag,outline,describe,gridFromDrag};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.TableForgeShapes=api;
 })(typeof window==='undefined'?globalThis:window);

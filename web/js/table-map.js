@@ -161,7 +161,7 @@
           this.items.set(marker.id,item);this.markers.append(element);this.listen(item);
         }
         const props=marker.props||{};
-        item.locked=!!props.locked;item.spaces=marker.spaces||props.size||1;
+        item.locked=!!props.locked;item.spaces=marker.spaces||props.size||1;item.step=marker.step||null;
         if(item.locked&&this.dragging(item))this.cancelDrag();
         if(!this.dragging(item))item.position={x:marker.x,y:marker.y};
         item.element.className=`map-marker${marker.kind==='shape'?' map-shape-handle':''}`;
@@ -284,8 +284,11 @@
       const steps={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[event.key];
       if(!steps||!item.position||item.locked||this.drag)return;
       event.preventDefault();
-      const step=event.shiftKey?0.05:0.01,before={...item.position};
-      item.position={x:clamp(before.x+steps[0]*step,LOWEST,HIGHEST),y:clamp(before.y+steps[1]*step,LOWEST,HIGHEST)};
+      const before={...item.position};
+      // A snapping object names its own step; Shift takes two of them.
+      const own=item.step?.(),size=event.shiftKey?0.05:0.01,times=event.shiftKey?2:1;
+      const step=own?{x:own.x*times,y:own.y*times}:{x:size,y:size};
+      item.position={x:clamp(before.x+steps[0]*step.x,LOWEST,HIGHEST),y:clamp(before.y+steps[1]*step.y,LOWEST,HIGHEST)};
       this.paint();this.onMove(item.id,{...item.position},before);
     }
   }
