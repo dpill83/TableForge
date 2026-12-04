@@ -700,6 +700,45 @@ class DeployTest(unittest.TestCase):
             self.assertTrue(-0.25 <= piece['x'] <= 1.25 and -0.25 <= piece['y'] <= 1.25)
         self.assertGreaterEqual(abs(made[0]['y'] - made[1]['y']), table_map.DEFAULT_SCALE * 1.5)
 
+    def assertOnSquares(self, piece, spaces=1, aspect=1.5):
+        """With 0.1 squares from (0.02, 0.03), a token of this width covers whole squares."""
+        for value, corner, side in ((piece['x'], 0.02, 0.1), (piece['y'], 0.03 * aspect, 0.1 * aspect)):
+            squares = (value - corner) / side - (0.5 if spaces % 2 else 0)
+            self.assertAlmostEqual(squares, round(squares))
+
+    def test_a_snapping_browser_gets_new_pieces_on_squares(self):
+        self.prepare()
+        self.act('grid', grid={'size': 0.1, 'x': 0.02, 'y': 0.03, 'feet': 5})
+        # A token slider left small must not stack two characters in one square.
+        self.act('scale', scale=table_map.MIN_SCALE)
+        self.act('move', objectId='party', x=0.5, y=0.5)
+        self.act('deploy', aspect=1.5, snap=True)
+        made = [self.objects()[key] for key in self.ids()]
+        for piece in made:
+            self.assertOnSquares(piece)
+        self.assertNotAlmostEqual(made[0]['y'], made[1]['y'])
+        self.act('move', objectId=self.ids()[0], x=0.2, y=0.4)
+        self.assertOnSquares(self.act('gather', aspect=1.5, snap=True)['tokens'][self.upper])
+        # A large token's copy lands on squares too, a whole token away.
+        self.act('create', objectId='token-0001', x=0.31, y=0.47, props={'size': 2})
+        self.act('duplicate', sourceId='token-0001', objectId='token-0002', aspect=1.5, snap=True)
+        copy = self.objects()['token-0002']
+        self.assertOnSquares(copy, spaces=2)
+        self.assertAlmostEqual(copy['x'], 0.52)
+        # Without snapping, a copy sits beside its source as before.
+        self.act('duplicate', sourceId='token-0001', objectId='token-0003')
+        self.assertEqual(self.objects()['token-0003']['y'], 0.47)
+        self.assertIn('shape', self.refused('duplicate', sourceId='token-0001', objectId='token-0004',
+                                            snap=True, aspect=0))
+
+    def test_settling_stays_where_tokens_may_be_parked(self):
+        grid = {'size': 0.4, 'x': 0, 'y': 0}
+        for value in (-0.25, 1.25):
+            for spaces in (1, 2):
+                x, y = table_map._settle(grid, value, value, spaces, 1)
+                self.assertTrue(table_map.LOWEST <= x <= table_map.HIGHEST, (value, spaces, x))
+                self.assertEqual(x, y)
+
     def test_a_larger_party_is_spread_around_the_marker(self):
         points = table_map._ring((0.5, 0.5), 6, 0.05, 1)
         gaps = [math.dist(a, b) for i, a in enumerate(points) for b in points[i + 1:]]

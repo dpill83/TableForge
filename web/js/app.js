@@ -633,9 +633,13 @@
   const layoutUi={held:null,active:false,collapsed:true,seenId:0,dismissed:false};
   let storage=null;try{storage=localStorage;}catch{/* Sidebar preferences are not remembered. */}
   const sidebar=TableForgeLayout.createSidebar({workarea:$('workarea'),sidebar:$('leftSidebar'),toggle:$('sidebarToggle'),divider:$('sidebarResize'),storage,beforeWidthChange:()=>feedAnchor.prepare()});
+  const flag=(key,fallback)=>{try{const value=localStorage.getItem(key);return value===null?fallback:value==='true';}catch{return fallback;}};
+  const keepFlag=(key,value)=>{try{localStorage.setItem(key,String(value));}catch{/* Not remembered. */}};
+  // Whether this browser places things on the grid. It changes nothing for others.
+  const SNAP_KEY='tableforge-map-snap';
   // Shared table map, shown in the map view. Pan and zoom stay on this screen;
   // the chosen map and the party token are shared through the save.
-  const mapUi={assets:[],assetsFor:null,triedFor:null,loading:null,loadError:'',moves:new Map(),sending:null,edits:new Map(),editing:null,editTimer:null,linesOpen:false,lineJobs:new Map(),lineSending:null,lineTimer:null,linePreview:null,undo:null,previewScale:null,timer:null,status:'',error:false,selectKey:'',restoredFor:null,revealsFor:null,live:null,seen:new WeakSet()};
+  const mapUi={assets:[],assetsFor:null,triedFor:null,loading:null,loadError:'',moves:new Map(),sending:null,edits:new Map(),editing:null,editTimer:null,linesOpen:false,lineJobs:new Map(),lineSending:null,lineTimer:null,linePreview:null,snap:flag(SNAP_KEY,true),undo:null,previewScale:null,timer:null,status:'',error:false,selectKey:'',restoredFor:null,revealsFor:null,live:null,seen:new WeakSet()};
   // The shared map arrives in save snapshots, action replies, and live updates,
   // in any order. Each report is weighed once against the newest one held.
   const applyMap=(saveId,incoming,live=false)=>{
@@ -702,6 +706,8 @@
     if(!saveId||!assetId||!state.identity)return;
     // Arrow-key presses are batched briefly: the last position wins, and undo returns to the first.
     const queued=mapUi.moves.get(id);
+    // Settling back where it was is no move; the redraw returns it.
+    if(before&&!queued&&Math.abs(before.x-point.x)<1e-9&&Math.abs(before.y-point.y)<1e-9)return renderTableMap();
     mapUi.moves.set(id,{saveId,assetId,id,point,before:queued?queued.before:before,playerId:state.identity});
     renderTableMap();
     clearTimeout(mapUi.timer);mapUi.timer=setTimeout(sendTokenMoves,150);
@@ -722,7 +728,7 @@
   const endHandle=shape=>{
     const grid=mapGridNow(),size=imageSize();
     return {id:shape.id+END,owner:shape.id,kind:'shape',...TableForgeShapes.farEnd(shape,grid,size),spaces:0.45,
-      step:()=>TableForgeShapes.endStep(grid,size),name:`Resize ${TableForgeShapes.describe(shape.props)}`,
+      step:()=>TableForgeShapes.squareStep(grid,size),name:`Resize ${TableForgeShapes.describe(shape.props)}`,
       hint:'Drag, or use the arrow keys, to resize and turn it for everyone.',props:{color:'gold'}};
   };
   const editShape=(id,changes)=>{
@@ -762,11 +768,20 @@
   };
   // A shape is moved by the dot at its start.
   const shapeHandle=shape=>({id:shape.id,kind:'shape',x:shape.x,y:shape.y,updatedBy:shape.updatedBy,spaces:0.45,
-    step:()=>{const grid=mapGridNow();return grid&&mapView.ready()?TableForgeShapes.anchorStep(grid,imageSize()):null;},name:TableForgeShapes.describe(shape.props),props:{color:shape.props.color}});
+    step:()=>{const grid=snapGrid();return grid?TableForgeShapes.anchorStep(grid,imageSize()):null;},name:TableForgeShapes.describe(shape.props),props:{color:shape.props.color}});
+  // The grid to place things on here: none while snapping is off or unset.
+  const snapGrid=()=>mapUi.snap&&mapView.ready()?mapGridNow():null;
+  const settled=(point,spaces)=>{const grid=snapGrid();return grid?TableForgeShapes.snapToken(point,spaces,grid,imageSize()):point;};
+  // One arrow press moves a snapping token a square.
+  const tokenStep=()=>{const grid=snapGrid();return grid?TableForgeShapes.squareStep(grid,imageSize()):null;};
+  mapView.party.step=tokenStep;
   const snappedMove=(id,point)=>{
-    const grid=mapGridNow();
-    return grid&&mapShapes().some(shape=>shape.id===id)?TableForgeShapes.snapAnchor(point,grid,imageSize()):point;
+    const grid=snapGrid();if(!grid)return point;
+    if(mapShapes().some(shape=>shape.id===id))return TableForgeShapes.snapAnchor(point,grid,imageSize());
+    return settled(point,mapPieces().find(piece=>piece.id===id)?.props.size||1);
   };
+  // What the server needs to settle the pieces it places itself.
+  const snapRequest=()=>snapGrid()?{snap:true,aspect:imageSize().w/imageSize().h}:{};
   const LINE_COLORS={white:'#ffffff',...TableForgeMap.COLORS};
   // A map's grid lines as this screen should show them: with its changes still on the way.
   const shownLines=grid=>{
@@ -845,12 +860,13 @@
       const a=onScreen(sketch.from),b=onScreen(sketch.to);
       over=`<rect class="grid-box" x="${Math.min(a.x,b.x)}" y="${Math.min(a.y,b.y)}" width="${Math.abs(b.x-a.x)}" height="${Math.abs(b.y-a.y)}"/>`;
     }else if(sketch&&grid&&mapUi.tool==='ruler'){
-      const from=TableForgeShapes.snapCenter(sketch.from,grid,size),to=TableForgeShapes.snapCenter(sketch.to,grid,size);
+      const end=point=>mapUi.snap?TableForgeShapes.snapCenter(point,grid,size):point;
+      const from=end(sketch.from),to=end(sketch.to);
       const a=onScreen(from),b=onScreen(to);
       over=`<line class="rule" x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}"/><circle class="end" cx="${a.x}" cy="${a.y}" r="4"/><circle class="end" cx="${b.x}" cy="${b.y}" r="4"/>`+
         label({x:b.x,y:b.y-12},TableForgeShapes.measureText(TableForgeShapes.measure(from,to,grid,size)));
     }else if(sketch&&grid&&TableForgeShapes.KINDS.includes(mapUi.tool)){
-      const shape=TableForgeShapes.shapeFromDrag(mapUi.tool,sketch.from,sketch.to,grid,size);
+      const shape=TableForgeShapes.shapeFromDrag(mapUi.tool,sketch.from,sketch.to,grid,size,mapUi.snap);
       if(shape)html+=area({...shape,props:{...shape.props,color:$('mapShapeColor').value}},' sketch');
     }
     overlay.innerHTML=html;above.innerHTML=over;
@@ -872,7 +888,7 @@
     paintOverlay();
     if(!done||!sketch||!saveId||!assetId||tool==='ruler')return;
     if(tool==='grid')return gridForm(saveId,assetId,sketch);
-    const shape=TableForgeShapes.shapeFromDrag(tool,sketch.from,sketch.to,grid,imageSize());
+    const shape=TableForgeShapes.shapeFromDrag(tool,sketch.from,sketch.to,grid,imageSize(),mapUi.snap);
     if(!shape)return;
     // One shape per choice of tool, so a stray drag afterwards pans the map.
     setMapTool(null);
@@ -918,6 +934,8 @@
     if(!mapGridNow()){setMapTool('grid');$('mapDrawHint').textContent=`First, set this map’s grid. ${TOOL_HINTS.grid}`;return;}
     setLinesOpen(true);
   };
+  // Pieces already on the map stay put until someone moves them.
+  $('mapSnap').onclick=()=>{mapUi.snap=!mapUi.snap;keepFlag(SNAP_KEY,mapUi.snap);renderTableMap();paintOverlay();};
   $('mapLinesShow').onchange=()=>changeLines({show:$('mapLinesShow').checked});
   $('mapLinesColor').onchange=()=>changeLines({color:$('mapLinesColor').value});
   $('mapLinesStyle').onchange=()=>changeLines({style:$('mapLinesStyle').value});
@@ -985,7 +1003,7 @@
     mapView.setImage(current?.url||null);
     // Shape dots come first, so tokens sit above them.
     const areas=current&&mapGridNow()?mapShapes().map(shownShape):[];
-    const markers=current?[...areas.map(shapeHandle),...mapPieces().map(shownPiece)].map(piece=>({...piece,...heldMove(piece.id,current.id)?.point})):[];
+    const markers=current?[...areas.map(shapeHandle),...mapPieces().map(piece=>({...shownPiece(piece),step:tokenStep}))].map(piece=>({...piece,...heldMove(piece.id,current.id)?.point})):[];
     const chosenArea=areas.find(shape=>shape.id===mapView.selected);
     if(chosenArea)markers.push(endHandle({...chosenArea,...heldMove(chosenArea.id,current.id)?.point}));
     const deployed=current?deployedParty().length>0:false;
@@ -1012,6 +1030,9 @@
     for(const button of document.querySelectorAll('[data-map-tool]'))button.disabled=!current;
     $('mapGrid').textContent=mapGridNow()?'Change grid':'Set grid';
     $('mapLinesButton').disabled=!current;
+    // Snapping needs squares to snap to.
+    $('mapSnap').disabled=!current||!mapGridNow();
+    $('mapSnap').setAttribute('aria-pressed',String(mapUi.snap));
     if(!current)mapUi.linesOpen=false;
     paintLinesPanel();
     // Clearing every area at once is a supervisory control; one at a time is anyone's.
@@ -1101,9 +1122,17 @@
         if(!form.isConnected)return;
       }
       crop.close();$('modalRoot').replaceChildren();
-      if(marker)return mapAction(saveId,{op:'update',assetId,objectId:marker.id,props:next},'Couldn’t edit the token');
+      if(marker){
+        const saved=await mapAction(saveId,{op:'update',assetId,objectId:marker.id,props:next},'Couldn’t edit the token');
+        // A token that changed width settles again, to cover whole squares.
+        const piece=mapMarkers().find(item=>item.id===marker.id);
+        if(saved&&next.size!==marker.props.size&&sharedMap().assetId===assetId&&piece&&!piece.props.locked)
+          moveToken(piece.id,settled({x:piece.x,y:piece.y},next.size),{x:piece.x,y:piece.y});
+        return;
+      }
       // Start in the middle of this screen's view, beside anything already there.
-      const point=mapView.center()||{x:0.5,y:0.5},step=mapScaleFor(assetId)*next.size;
+      const point={...settled(mapView.center()||{x:0.5,y:0.5},next.size)},grid=snapGrid();
+      const step=(grid?grid.size:mapScaleFor(assetId))*next.size;
       const taken=[...mapPieces(),sharedMap().tokens?.[assetId]].filter(Boolean);
       while(point.x+step<=1.25&&taken.some(other=>Math.abs(other.x-point.x)<step/2&&Math.abs(other.y-point.y)<step/2))point.x+=step;
       if(await mapAction(saveId,{op:'create',assetId,objectId,props:next,x:point.x,y:point.y},'Couldn’t add the token')){mapView.select(objectId);renderTableMap();}
@@ -1286,16 +1315,16 @@
     const saveId=state.save?.save.id,assetId=sharedMap().assetId,image=$('mapImage');if(!saveId||!assetId||!state.identity)return;
     if(deployedParty().length){
       modal(`<h3>Gather party?</h3><p>Everyone’s character tokens become one party token again, at the middle of where they stand now.</p><div class="actions"><button class="btn" data-close>Cancel</button><button class="btn warn" id="confirmGather">Gather party</button></div>`);
-      $('confirmGather').onclick=()=>{$('modalRoot').replaceChildren();partyAction(saveId,{op:'gather',assetId},'Couldn’t gather the party');};
+      $('confirmGather').onclick=()=>{$('modalRoot').replaceChildren();partyAction(saveId,{op:'gather',assetId,...snapRequest()},'Couldn’t gather the party');};
       return;
     }
     if(!image.naturalWidth||!image.naturalHeight)return;
     const button=$('mapDeploy');button.disabled=true;
-    await partyAction(saveId,{op:'deploy',assetId,aspect:image.naturalWidth/image.naturalHeight},'Couldn’t deploy the party');
+    await partyAction(saveId,{op:'deploy',assetId,aspect:image.naturalWidth/image.naturalHeight,...snapRequest()},'Couldn’t deploy the party');
   };
   $('mapDuplicate').onclick=async()=>{
     const objectId=newRequestId(),button=$('mapDuplicate');button.disabled=true;
-    try{if(await changeSelected(marker=>({op:'duplicate',sourceId:marker.id,objectId}),'Couldn’t duplicate the token')){mapView.select(objectId);renderTableMap();}}
+    try{if(await changeSelected(marker=>({op:'duplicate',sourceId:marker.id,objectId,...snapRequest()}),'Couldn’t duplicate the token')){mapView.select(objectId);renderTableMap();}}
     finally{button.disabled=false;}
   };
   // Character and party tokens are not removed; Gather party handles those.
@@ -1348,8 +1377,6 @@
   };
   const FOLLOW_KEY='tableforge-follow-combat';
   const viewKey=saveId=>`tableforge-center-view:${saveId}`;
-  const flag=(key,fallback)=>{try{const value=localStorage.getItem(key);return value===null?fallback:value==='true';}catch{return fallback;}};
-  const keepFlag=(key,value)=>{try{localStorage.setItem(key,String(value));}catch{/* Not remembered. */}};
   const narrowScreen=window.matchMedia?.('(max-width:900px)');
   const latestMessageId=()=>state.save?.messages?.at(-1)?.id||0;
   const encounterNow=()=>combatPending()?String(state.save.combat?.id||'combat'):null;
@@ -1445,7 +1472,7 @@
       return mapView.focusOn({x:middle('x'),y:middle('y')});
     }
     const point=mapView.center();if(!point)return;
-    moveToken('party',point);
+    moveToken('party',settled(point,1));
   };
   const voicePreference=TableForgeReadAloud.voicePreference(localStorage);
   const readAloudUrl=controls=>voicePreference.url(controls.dataset.readAloud);
