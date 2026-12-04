@@ -1597,6 +1597,52 @@ class Handler(BaseHTTPRequestHandler):
             except OSError:
                 pass
 
+    def map_state(self, save_id):
+        """The player-safe table map, or None once the save is gone."""
+        with LOCK, db() as conn:
+            if not conn.execute('SELECT 1 FROM saves WHERE id=?', (save_id,)).fetchone():
+                return None
+            return table_map.current(conn, save_id)
+
+    def get_map(self, save_id):
+        state = self.map_state(save_id)
+        if state is None:
+            return self.respond({'error': 'This playthrough is no longer available.', 'code': 'save_unavailable'}, 404)
+        return self.respond(state)
+
+    def stream_map(self, save_id):
+        if self.map_state(save_id) is None:
+            return self.get_map(save_id)
+        changes = table_map.CHANGES
+        with changes.subscribe() as subscribed:
+            if not subscribed:
+                return self.respond({'error': 'Too many live map viewers.'}, 503)
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/event-stream; charset=utf-8')
+            self.send_header('Cache-Control', 'no-store')
+            self.send_header('X-Content-Type-Options', 'nosniff')
+            self.send_header('Connection', 'close')
+            self.end_headers()
+            self.connection.settimeout(5)
+            sent = None
+            try:
+                while True:
+                    # Count first: a change made during the read wakes the next wait.
+                    seen = changes.count
+                    state = self.map_state(save_id)
+                    version = state and (state['epoch'], state['revision'])
+                    if state is None or version != sent:
+                        sent = version
+                        self.wfile.write(f'data: {json.dumps(state)}\n\n'.encode('utf-8'))
+                        self.wfile.flush()
+                    if state is None:
+                        return
+                    while changes.wait(seen, 10) == seen:
+                        self.wfile.write(b': heartbeat\n\n')
+                        self.wfile.flush()
+            except OSError:
+                pass
+
     def stream_read_aloud(self, save_id, message_id, player_id, voice=None):
         port = read_aloud.port()
         if port is None:
@@ -1654,6 +1700,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.preview_read_aloud(parse_qs(url.query).get('voice', [None])[0])
             if len(parts) == 4 and parts[:2] == ['api', 'saves'] and parts[3] == 'narration':
                 return self.stream_narration(parts[2])
+            if len(parts) == 4 and parts[:2] == ['api', 'saves'] and parts[3] == 'map':
+                return self.get_map(parts[2])
+            if len(parts) == 4 and parts[:2] == ['api', 'saves'] and parts[3] == 'map-events':
+                return self.stream_map(parts[2])
             if len(parts) == 5 and parts[:2] == ['api', 'saves'] and parts[3] == 'read-aloud':
                 query = parse_qs(url.query)
                 return self.stream_read_aloud(parts[2], parts[4], query.get('playerId', [None])[0],
@@ -2021,6 +2071,9 @@ class Handler(BaseHTTPRequestHandler):
                     player = require_player(state, payload.get('playerId'))
                     session = active_session(conn, save_id)
                     table_map.update(conn, save_id, player['id'], session['id'] if session else None, payload, utc())
+                    # Pages loaded before live map updates expect the whole snapshot.
+                    if payload.get('reply') == 'map':
+                        return self.respond(table_map.current(conn, save_id))
                     return self.respond(snapshot(conn, save_id))
                 if save_id in GENERATING:
                     raise ValueError('The AI-DM is already responding')
@@ -2581,6 +2634,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond({'error': 'Unable to back up or delete this playthrough. No deletion was committed.'}, 500)
             TYPING.pop(save_id, None)
             AI_REQUEST_LOGS.pop(save_id, None)
+            table_map.CHANGES.wake()
             return self.respond({'deleted': save_id, 'backup': backup['name']})
 
     def handle_restore(self, name):
@@ -2596,6 +2650,7 @@ class Handler(BaseHTTPRequestHandler):
             NARRATION_PREVIEWS.clear()
             # Bring an older backup's schema up to date, then prove the live database matches it.
             initialize()
+            table_map.CHANGES.reset()
             live = backups.inspect(DATA, DATA / backups.DATABASE)
             if live['counts'] != result['expected']['counts']:
                 raise ValueError('The restored database does not match the backup. '

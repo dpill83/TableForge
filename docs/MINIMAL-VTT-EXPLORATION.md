@@ -1,8 +1,8 @@
 # Minimal VTT exploration
 
 **Status:** First slice implemented (shared map panel and one manually moved
-party token). Of the combat map plan below, change 1A is built; 1B and step 2
-are agreed and planned. Later steps remain exploration only.  
+party token). Of the combat map plan below, step 1 (changes 1A and 1B) is built;
+step 2 is agreed and planned. Later steps remain exploration only.  
 **Date:** November 9, 2026 (first slice built November 13, 2026)
 
 ## Purpose
@@ -178,8 +178,8 @@ until implementation is requested.
 - **Sync and storage:** `table_map.py` stores the selected map on the save and
   one normalized party position per map (in `map_objects` since change 1A). Moves name their map, so a
   move made as someone switches maps stays on its own map. The last committed
-  move wins, records who made it, and reaches other browsers on the next
-  refresh. Map selection is logged as a `table_map_selected` session event.
+  move wins, records who made it, and reaches other browsers through the live
+  map updates described under change 1B. Map selection is logged as a `table_map_selected` session event.
 - **Independence:** map actions work during AI generation and combat, never
   change Ready, beats, or messages, and are not sent to the AI-DM.
 - **Tests:** `tests/test_table_map.py` (server rules, restart, deletion) and
@@ -192,7 +192,7 @@ the map shows what humans decide and never decides anything.
 
 | Step | Contents | State |
 |---|---|---|
-| 1 | Docs, general map objects, faster map updates | Docs and 1A done; 1B planned |
+| 1 | Docs, general map objects, faster map updates | Done |
 | 2 | Marker tokens, party deployment, combat layout | Planned |
 | 3 | Turn-order list in the sidebar, linked to tokens | Outline only |
 | 4 | Grid calibration, ruler, snapping, area-of-effect templates | Outline only |
@@ -239,34 +239,34 @@ shape until the client no longer reads it.
 restart, backup, restore, and delete cover the new table; `tests/test_table_map.py`
 passes with added migration cases.
 
-### 1B. Faster map updates
+### 1B. Faster map updates (built December 3, 2026)
 
-Today every map move bumps `saves.updated_at`, so every browser reloads and
-redraws the whole save on its next 2.5 second poll.
+Before this change every map move bumped `saves.updated_at`, so every browser
+reloaded and redrew the whole save on its next 2.5 second poll.
 
-- Add `GET /api/saves/{id}/map` returning only the player-safe map state.
-- Add `GET /api/saves/{id}/map-events`, a server-sent event stream that sends
-  that state when the revision changes, with heartbeats, following the
-  narration stream in `server.py` and `narration_stream.py`. It is on by
-  default and independent of `TABLEFORGE_STREAM_NARRATION`.
-- Object changes bump `map_revision` and not `saves.updated_at`. Selecting or
-  revealing a map still bumps `updated_at`.
-- Map actions return map state, not a full snapshot. The legacy `move` without
-  `objectId` keeps returning a snapshot.
-- The client applies a state only when its revision is newer, whether it came
-  from the stream, a response, or the full poll. The first state after a
-  reconnect is always applied, because a restore can lower the revision. A
-  drag in progress is never overridden.
-- Connect only while the map is visible and the tab is not hidden. Plain HTTP
-  allows a browser about six connections per host, shared by its tabs, and the
-  narration stream uses one.
-- If the stream fails or the listener limit is reached, poll `/map` about once
-  a second while the map is visible.
-- A restore or save deletion wakes listeners so they reload or stop.
+- `GET /api/saves/{id}/map` returns only the player-safe map state.
+- `GET /api/saves/{id}/map-events` is a server-sent event stream: the current
+  state on connect, then each change, with heartbeats. It sends `null` and ends
+  when the save is deleted. It is always on, independent of
+  `TABLEFORGE_STREAM_NARRATION`, and allows 48 viewers across the server.
+- Moving an object bumps `map_revision` and not `saves.updated_at`. Selecting,
+  revealing, or removing a map still bumps `updated_at`.
+- A map action sent with `reply: "map"` returns map state. Without it the reply
+  is a full snapshot, so a page loaded before this change keeps working, though
+  it should be refreshed to see other players' moves promptly.
+- Map state carries an `epoch`, higher after a server restart or backup restore.
+  The browser accepts a higher epoch, ignores an older revision within one epoch,
+  and drops late replies and snapshots from an earlier epoch. The live stream's
+  epoch is always accepted, so a server clock set back cannot strand an open
+  page. A drag in progress is never overridden.
+- The browser connects only while the map is open and the tab is not hidden.
+  Plain HTTP allows about six connections per host, shared by tabs.
+- Until the stream delivers, or while it is down, the browser polls `/map` about
+  once a second. A refused stream is retried after 15 seconds.
 
-**Done when:** a move appears in a second browser within about half a second on
-LAN and through the tunnel; moving tokens does not reload the chat; the
-fallback works with the stream blocked; server restart and reconnect recover.
+Checked locally in a browser: moves arrived in about 12 ms over the stream and
+within half a second by polling, and the map recovered after a server restart.
+Delay through the Cloudflare tunnel has not been measured.
 
 ## Step 2: tokens and combat layout
 

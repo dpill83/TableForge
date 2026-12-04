@@ -598,7 +598,21 @@
   const sidebar=TableForgeLayout.createSidebar({workarea:$('workarea'),sidebar:$('leftSidebar'),toggle:$('sidebarToggle'),divider:$('sidebarResize'),storage,beforeWidthChange:()=>feedAnchor.prepare(),mapWidth:mapTakesChatSpace});
   // Shared table map: a panel beside chat. Pan and zoom stay on this screen;
   // the chosen map and the party token are shared through the save.
-  const mapUi={assets:[],assetsFor:null,triedFor:null,loading:null,loadError:'',queued:null,sending:false,pending:false,timer:null,status:'',error:false,selectKey:'',restoredFor:null,revealsFor:null};
+  const mapUi={assets:[],assetsFor:null,triedFor:null,loading:null,loadError:'',queued:null,sending:false,pending:false,timer:null,status:'',error:false,selectKey:'',restoredFor:null,revealsFor:null,live:null,seen:new WeakSet()};
+  // The shared map arrives in save snapshots, action replies, and live updates,
+  // in any order. Each report is weighed once against the newest one held.
+  const applyMap=(saveId,incoming,live=false)=>{
+    if(!incoming||mapUi.seen.has(incoming))return false;
+    mapUi.seen.add(incoming);
+    const held=mapUi.live?.saveId===saveId?mapUi.live.map:null,map=TableForgeMap.newerMap(held,incoming,live);
+    mapUi.live={saveId,map};
+    return map!==held;
+  };
+  const sharedMap=()=>{
+    const s=state.save;if(!s)return {assetId:null,tokens:{}};
+    applyMap(s.save.id,s.tableMap);
+    return mapUi.live?.saveId===s.save.id?mapUi.live.map:{assetId:null,tokens:{}};
+  };
   const mapAssetName=asset=>asset.name||asset.path.split('/').at(-1);
   const mapOpen=()=>!$('mapPanel').classList.contains('hidden');
   const setMapOpen=open=>{
@@ -607,10 +621,11 @@
     document.querySelector('.ref-open[data-ref="map"]')?.classList.toggle('active',open);
     if(state.save)try{const key=`tableforge-map-open:${state.save.save.id}`;if(open)localStorage.setItem(key,'true');else localStorage.removeItem(key);}catch{/* Per-viewer convenience only. */}
     if(open){mapView.fit();syncTableMap(true);}
+    syncMapLink();
   };
   const restoreTableMap=()=>{
     const saveId=state.save?.save.id;if(!saveId||mapUi.restoredFor===saveId)return;
-    mapUi.restoredFor=saveId;mapUi.assets=[];mapUi.assetsFor=null;mapUi.triedFor=null;mapUi.revealsFor=null;mapUi.status='';mapView.setImage(null);
+    mapUi.restoredFor=saveId;mapUi.assets=[];mapUi.assetsFor=null;mapUi.triedFor=null;mapUi.revealsFor=null;mapUi.status='';mapUi.live=null;mapUi.seen=new WeakSet();mapView.setImage(null);
     let open=false;try{open=localStorage.getItem(`tableforge-map-open:${saveId}`)==='true';}catch{/* Starts closed. */}
     setMapOpen(open);
   };
@@ -619,18 +634,18 @@
     const job=mapUi.queued;mapUi.queued=null;if(!job){mapUi.pending=false;$('mapToken').classList.remove('pending');return;}
     mapUi.sending=true;
     try{
-      const next=await request(`saves/${job.saveId}/table-map`,{playerId:job.playerId,op:'move',assetId:job.assetId,x:job.point.x,y:job.point.y});
+      const next=await request(`saves/${job.saveId}/table-map`,{playerId:job.playerId,op:'move',objectId:'party',reply:'map',assetId:job.assetId,x:job.point.x,y:job.point.y});
       mapUi.status='';mapUi.error=false;
-      if(state.save?.save.id===job.saveId)state.save=next;
+      if(state.save?.save.id===job.saveId)applyMap(job.saveId,next);
     }catch(error){
       // Fall back to the last position the server confirmed.
       mapUi.status=`Couldn’t move the party token: ${error.message}`;mapUi.error=true;mapUi.queued=null;
     }finally{mapUi.sending=false;}
     if(mapUi.queued)return sendTokenMove();
-    mapUi.pending=false;$('mapToken').classList.remove('pending');render();
+    mapUi.pending=false;$('mapToken').classList.remove('pending');renderTableMap();
   };
   const moveToken=point=>{
-    const saveId=state.save?.save.id,assetId=state.save?.tableMap?.assetId;
+    const saveId=state.save?.save.id,assetId=sharedMap().assetId;
     if(!saveId||!assetId||!state.identity)return;
     // Arrow-key presses are batched briefly; the last position wins.
     mapUi.queued={saveId,assetId,point,playerId:state.identity};mapUi.pending=true;$('mapToken').classList.add('pending');
@@ -639,7 +654,7 @@
   const mapView=new TableForgeMap.TableMapView({stage:$('mapStage'),layer:$('mapLayer'),image:$('mapImage'),token:$('mapToken'),onMove:point=>moveToken(point)});
   const renderTableMap=()=>{
     const s=state.save;if(!s)return;
-    const shared=s.tableMap||{assetId:null,tokens:{}},key=`${s.save.id}|${state.identity}`;
+    const shared=sharedMap(),key=`${s.save.id}|${state.identity}`;
     const assets=mapUi.assetsFor===key?mapUi.assets:[],current=assets.find(asset=>asset.id===shared.assetId)||null;
     const selectKey=JSON.stringify([assets.map(asset=>asset.id),current?.id]);
     if(selectKey!==mapUi.selectKey){
@@ -664,7 +679,7 @@
   };
   const syncTableMap=async(refresh=false)=>{
     const s=state.save;if(!s||!state.identity||!mapOpen())return;
-    const shared=s.tableMap||{assetId:null},key=`${s.save.id}|${state.identity}`;
+    const shared=sharedMap(),key=`${s.save.id}|${state.identity}`;
     const missing=!!shared.assetId&&!(mapUi.assetsFor===key&&mapUi.assets.some(asset=>asset.id===shared.assetId))&&mapUi.triedFor!==shared.assetId;
     // A Pilot revealing or removing a map adds a session event; refresh the list then.
     const reveals=(s.events||[]).filter(event=>event.kind==='asset_revealed'||event.kind==='map_removed').map(event=>event.id).join(',');
@@ -681,11 +696,23 @@
   };
   const showOnTableMap=async assetId=>{
     if(!state.save||!state.identity)return;
-    try{state.save=await request(`saves/${state.save.save.id}/table-map`,{playerId:state.identity,op:'select',assetId});}
+    const saveId=state.save.save.id;
+    try{applyMap(saveId,await request(`saves/${saveId}/table-map`,{playerId:state.identity,op:'select',reply:'map',assetId}));}
     catch(error){notify(error);}
+    if(state.save?.save.id!==saveId)return;
     if(!mapOpen())setMapOpen(true);
-    render();
+    syncTableMap();refreshTable(true);
   };
+  const mapLink=new TableForgeMap.MapLink({
+    openStream:saveId=>typeof EventSource==='function'?new EventSource('/api/saves/'+encodeURIComponent(saveId)+'/map-events'):null,
+    fetchState:saveId=>request(`saves/${saveId}/map`),
+    onState:(saveId,map,live)=>{if(state.save?.save.id===saveId&&applyMap(saveId,map,live))syncTableMap();},
+    onGone:()=>refreshTable(true)});
+  // Follow the shared map only while it is on screen: browsers limit connections.
+  const syncMapLink=()=>mapLink.watch(
+    state.save&&state.identity&&mapOpen()&&!document.hidden&&$('play').classList.contains('active')?state.save.save.id:null);
+  document.addEventListener('visibilitychange',syncMapLink);
+  setInterval(()=>{syncMapLink();mapLink.tick();},1000);
   $('mapSelect').onchange=()=>{if($('mapSelect').value)showOnTableMap($('mapSelect').value);};
   $('mapFit').onclick=()=>mapView.fit();
   $('mapClose').onclick=()=>setMapOpen(false);
