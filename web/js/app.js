@@ -240,22 +240,37 @@
       setSetupPlayers(cartridge.setupPlayers);
       renderCartridge();
       $('cartridgeUploadStatus').textContent='';
+      if($('new').classList.contains('active')) $('insertedCartridgeTitle').focus();
     } catch(error) { if(upload===state.bindingRequest) $('cartridgeUploadStatus').textContent=error.message || String(error); }
     finally { if(upload===state.bindingRequest) $('browseFiles').disabled=false; }
   };
   $('browseFiles').onclick = () => $('filesInput').click();
   $('filesInput').onchange = event => {selectedFiles(event.target.files);event.target.value='';};
-  $('removeCartridge').onclick = () => {state.cartridge=null; state.bindingRequest++; renderCartridge();};
+  $('removeCartridge').onclick = () => {
+    state.cartridge=null;
+    state.bindingRequest++;
+    renderCartridge();
+    $('browseFiles').focus();
+  };
   const drop = $('dropZone');
   drop.ondragover = event => {event.preventDefault(); drop.classList.add('dragover');};
   drop.ondragleave = () => drop.classList.remove('dragover');
   drop.ondrop = event => {event.preventDefault(); drop.classList.remove('dragover'); selectedFiles(event.dataTransfer.files);};
   const renderCartridge = () => {
     const c=state.cartridge;
-    $('cartridgeSummary').classList.toggle('hidden', !c);
-    if(!c) return;
     const card=$('cartridgeSummary');
-    card.querySelector('strong').textContent=c.title;
+    const details=$('cartridgeDetails');
+    card.classList.toggle('hidden', !c);
+    drop.classList.toggle('hidden', !!c);
+    $('cartridgeHelpTitle').textContent=c?'Wrong adventure?':'No cartridge yet?';
+    $('cartridgeHelpText').textContent=c
+      ?'Eject this cartridge to choose a different ZIP or build another adventure in AdventureForge.'
+      :'Build an adventure in AdventureForge, then export the cartridge ZIP and bring it back here.';
+    if(!c) {
+      details.open=false;
+      return;
+    }
+    $('insertedCartridgeTitle').textContent=c.title;
     const manifestPath=c.manifest || c.files.find(path=>path.split('/').at(-1).toLowerCase()==='manifest.json');
     const manifestIssue=c.invalid?.['manifest.json'];
     const manifestMissing=c.missing.includes('manifest.json') || !manifestPath;
@@ -281,7 +296,9 @@
         current.validationError=null;
         const sequence=++state.bindingRequest;
         card.querySelector('[data-go="setup"]').disabled=true;
-        card.querySelector('.pill').textContent='Checking bindings';
+        const status=$('cartridgeCheckStatus');
+        status.textContent='Checking bindings';
+        status.dataset.tone='';
         try {
           const previousTitle=current.title;
           const result=await request('cartridges/'+current.id+'/validate',{resources:current.resources});
@@ -296,14 +313,30 @@
         } finally {
           if(state.cartridge===current && sequence===state.bindingRequest) {
             current.validating=false;
+            const restoreFocus=document.activeElement===select;
             renderCartridge();
+            if(restoreFocus) {
+              const rebound=[...grid.querySelectorAll('select[data-resource]')]
+                .find(input=>input.dataset.resource===select.dataset.resource);
+              rebound?.focus();
+            }
           }
         }
       };
     });
+    const requiredMissing=manifestMissing || c.missing.length>0;
+    const invalid=Object.keys(c.invalid || {}).length>0;
+    const blocked=requiredMissing || invalid || !!c.validationError;
+    const warnings=Object.keys(c.warnings || {}).length;
+    const optionalMissing=Object.entries(c.resources).filter(([label,path])=>!path && !c.missing.includes(label)).length;
+    const status=$('cartridgeCheckStatus');
+    status.textContent=c.validating?'Checking bindings':c.validationError?'Validation failed'
+      :requiredMissing?'Required content missing':invalid?'Invalid binding':warnings?'Ready · review warning':'Ready';
+    status.dataset.tone=c.validating?'':blocked?'bad':warnings?'warn':'ok';
+    $('cartridgeDetailStatus').textContent=optionalMissing?`· ${optionalMissing} optional missing`:'';
     const next=card.querySelector('[data-go="setup"]');
-    next.disabled=!!(c.validating || c.validationError || manifestMissing || c.missing.length || Object.keys(c.invalid || {}).length);
-    card.querySelector('.pill').textContent=c.validating?'Checking bindings':c.validationError?'Validation failed':manifestMissing||c.missing.length?'Required content missing':Object.keys(c.invalid || {}).length?'Invalid binding':Object.keys(c.warnings || {}).length?'Ready · review warning':'Ready';
+    next.disabled=blocked || !!c.validating;
+    if(blocked) details.open=true;
     $('setupAdventureTitle').textContent=c.title;
     $('setupResourceSummary').innerHTML=Object.entries(c.resources).map(([label,file])=>`<div class="binding ${c.invalid?.[label]||c.missing.includes(label)?'bad':c.warnings?.[label]?'warn':file?'ok':'warn'}"><strong>${esc(label)}</strong><div class="muted">${esc(file || 'Not selected')}</div>${c.warnings?.[label]?`<div class="muted">${esc(c.warnings[label])}</div>`:''}</div>`).join('');
   };
