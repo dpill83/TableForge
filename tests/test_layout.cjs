@@ -260,7 +260,7 @@ test('overlay mode starts closed, opens without taking layout space, and never w
   assert.equal(api.width(),260);
 });
 
-test('the map takes the center when a fight starts and leaves it after the aftermath',()=>{
+test('a following browser gets the map when a fight starts and chat after the aftermath',()=>{
   let held=combatView(null,{encounter:null,follow:true});
   assert.equal(held.view,'chat');
   held=combatView(held,{encounter:'fight-1',follow:true});
@@ -282,11 +282,15 @@ test('a view chosen by hand holds until the next fight starts or ends',()=>{
   assert.equal(combatView({encounter:'fight-1',view:'map'},{encounter:null,follow:true}).view,'chat');
 });
 
-test('a browser joining mid-fight gets the map unless it does not follow combat',()=>{
+test('a fight starting leaves the view alone unless the browser follows combat',()=>{
   assert.equal(combatView(null,{encounter:'fight-1',follow:true}).view,'map');
   assert.equal(combatView(null,{encounter:'fight-1',follow:false}).view,'chat');
   assert.deepEqual(combatView({encounter:null,view:'chat'},{encounter:'fight-1',follow:false}),{encounter:'fight-1',view:'chat'});
-  assert.deepEqual(combatView({encounter:'fight-1',view:'map'},{encounter:null,follow:false}),{encounter:null,view:'map'});
+  assert.deepEqual(combatView({encounter:null,view:'map',chosen:true},{encounter:'fight-1',follow:false}),{encounter:'fight-1',view:'map',chosen:true});
+});
+
+test('the aftermath returns to chat even without following combat',()=>{
+  assert.deepEqual(combatView({encounter:'fight-1',view:'map',chosen:true},{encounter:null,follow:false}),{encounter:null,view:'chat'});
 });
 
 test('stored views that cannot be trusted are ignored',()=>{
