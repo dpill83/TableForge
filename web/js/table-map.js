@@ -5,6 +5,11 @@
   const clamp=(value,low,high)=>Math.min(high,Math.max(low,value));
   // Tokens may sit a quarter of the image past each edge. Matches the server.
   const LOWEST=-0.25,HIGHEST=1.25,DEFAULT_SCALE=0.04;
+  // Conditions players mark by hand, with the short form shown on a badge.
+  const CONDITIONS={blinded:'BLND',charmed:'CHRM',concentrating:'CONC',deafened:'DEAF',frightened:'FRGT',grappled:'GRPL',incapacitated:'INCP',invisible:'INVS',paralyzed:'PARA',petrified:'PETR',poisoned:'POIS',prone:'PRON',restrained:'REST',stunned:'STUN',unconscious:'UNCN'};
+  // What is marked on a creature, in words, for labels read aloud and tooltips.
+  const markWords=marks=>[...(marks?.dead?['dead']:[]),...(marks?.conditions||[])].join(', ');
+  const markBadges=marks=>(marks?.conditions||[]).map(name=>CONDITIONS[name]||name.slice(0,4).toUpperCase());
   const COLORS={gold:'#a87b3d',red:'#b23c36',orange:'#bf6d17',green:'#3b7f4a',teal:'#217d77',
     blue:'#3a69b4',purple:'#7650ac',pink:'#b4557f',gray:'#6c747e',black:'#23272d'};
   const ICONS={skull:'☠',sword:'⚔',star:'★',heart:'♥',flag:'⚑',shield:'⛨',fire:'🔥',paw:'🐾'};
@@ -148,9 +153,9 @@
         if(!item){
           const page=this.markers.ownerDocument,element=page.createElement('button');
           element.type='button';
-          const face=page.createElement('span'),label=page.createElement('span');
-          face.className='map-marker-face';label.className='map-marker-label';element.append(face,label);
-          item={id:marker.id,element,face,label,position:null};
+          const face=page.createElement('span'),label=page.createElement('span'),marks=page.createElement('span');
+          face.className='map-marker-face';label.className='map-marker-label';marks.className='map-marker-marks';element.append(face,label,marks);
+          item={id:marker.id,element,face,label,marks,position:null};
           this.items.set(marker.id,item);this.markers.append(element);this.listen(item);
         }
         const props=marker.props||{};
@@ -158,9 +163,11 @@
         if(item.locked&&this.dragging(item))this.cancelDrag();
         if(!this.dragging(item))item.position={x:marker.x,y:marker.y};
         item.element.className='map-marker';
-        for(const [name,on] of [['locked',item.locked],['selected',this.selected===item.id],['dragging',this.dragging(item)]])
+        for(const [name,on] of [['dead',!!props.dead],['locked',item.locked],['selected',this.selected===item.id],['dragging',this.dragging(item)]])
           item.element.classList.toggle(name,on);
-        item.element.setAttribute('aria-label',`${props.label||'Unnamed token'}${item.locked?', locked.':'. Drag, or use the arrow keys, to move it for everyone.'}`);
+        const words=markWords(props);
+        item.marks.textContent=markBadges(props).join(' ');item.element.title=words;
+        item.element.setAttribute('aria-label',`${props.label||'Unnamed token'}${words?`, ${words}`:''}${item.locked?', locked.':'. Drag, or use the arrow keys, to move it for everyone.'}`);
         item.face.style.background=COLORS[props.color]||COLORS.gold;
         // A portrait covers the color; the label still names the token.
         item.face.style.backgroundImage=props.image?`url("${props.image}")`:'';
@@ -260,6 +267,6 @@
       this.paint();this.onMove(item.id,{...item.position},before);
     }
   }
-  const api={TableMapView,MapLink,newerMap,COLORS,ICONS,DEFAULT_SCALE,initials,symbolText,markerPixels,fitView,toImage,toStage,zoomAt,pinchView};
+  const api={CONDITIONS,markWords,markBadges,TableMapView,MapLink,newerMap,COLORS,ICONS,DEFAULT_SCALE,initials,symbolText,markerPixels,fitView,toImage,toStage,zoomAt,pinchView};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.TableForgeMap=api;
 })(typeof window==='undefined'?globalThis:window);

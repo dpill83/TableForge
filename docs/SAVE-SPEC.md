@@ -671,6 +671,10 @@ sent to players. See `MINIMAL-VTT-EXPLORATION.md`.
 
 ---
 
+Conditions and death are hand-set marks: in a marker's properties
+(`conditions`, `dead`), and for characters in `character_status`, one row per
+save and player, so they do not depend on a map.
+
 The turn order is stored in `turn_orders`: one row per save and combat
 encounter, holding the ordered entries (name, player-typed number or none,
 color, and the player or map token it stands for), the current entry, and the

@@ -713,7 +713,7 @@
   const shownPiece=piece=>{
     if(piece.kind!=='character')return piece;
     const player=state.save?.players.find(item=>item.id===piece.props.playerId),name=player?.character||'Character';
-    return {...piece,props:{label:name,color:'blue',symbol:TableForgeMap.initials(name),image:player?.portraitUrl||'',size:1,locked:piece.props.locked}};
+    return {...piece,props:{playerId:piece.props.playerId,label:name,color:'blue',symbol:TableForgeMap.initials(name),image:player?.portraitUrl||'',size:1,locked:piece.props.locked,conditions:piece.props.conditions,dead:piece.props.dead}};
   };
   const selectedPiece=()=>mapPieces().find(piece=>piece.id===mapView.selected)||null;
   const selectedMarker=()=>mapMarkers().find(marker=>marker.id===mapView.selected)||null;
@@ -768,6 +768,7 @@
     if(selected){
       $('mapSelectionName').textContent=selected.props.label||'Unnamed token';
       $('mapLock').textContent=selected.props.locked?'Unlock':'Lock';
+      $('mapDead').textContent=selected.props.dead?'Revive':'Dead';
       for(const id of ['mapEdit','mapDuplicate','mapRemove'])$(id).classList.toggle('hidden',selected.kind==='character');
       $('mapTurn').classList.toggle('hidden',!s.turnOrder||listedInTurns(selected,current.id));
     }
@@ -816,6 +817,23 @@
   $('mapAddToken').onclick=()=>markerForm(null);
   $('mapEdit').onclick=()=>{const marker=selectedMarker();if(marker)markerForm(marker);};
   $('mapLock').onclick=()=>changeSelected(marker=>({op:'update',objectId:marker.id,props:{locked:!marker.props.locked}}),'Couldn’t change the lock');
+  // Marks are what the table says about a creature; nothing here has rules effects.
+  const conditionsForm=(name,marks,save)=>{
+    const boxes=Object.keys(TableForgeMap.CONDITIONS).map(condition=>`<label><input type="checkbox" name="condition" value="${condition}"${marks.conditions?.includes(condition)?' checked':''}>${condition}</label>`).join('');
+    modal(`<h3>Conditions: ${esc(name)}</h3><form id="conditionsForm"><div class="condition-grid">${boxes}</div><div class="condition-grid"><label><input type="checkbox" id="conditionDead"${marks.dead?' checked':''}>dead</label></div><div class="actions"><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" type="submit">Save</button></div></form>`);
+    $('conditionsForm').onsubmit=event=>{
+      event.preventDefault();
+      const conditions=[...document.querySelectorAll('#conditionsForm input[name="condition"]:checked')].map(box=>box.value),dead=$('conditionDead').checked;
+      $('modalRoot').replaceChildren();
+      save({conditions,dead});
+    };
+  };
+  $('mapConditions').onclick=()=>{
+    const piece=selectedPiece(),saveId=state.save?.save.id,assetId=sharedMap().assetId;if(!piece||!saveId)return;
+    const shown=shownPiece(piece).props;
+    conditionsForm(shown.label||'Unnamed token',shown,props=>mapAction(saveId,{op:'update',assetId,objectId:piece.id,props},'Couldn’t mark the token'));
+  };
+  $('mapDead').onclick=()=>changeSelected(piece=>({op:'update',objectId:piece.id,props:{dead:!piece.props.dead}}),'Couldn’t mark the token');
   // The shared turn order. Players type every number and press every Next.
   const TURNS_KEY='tableforge-turns-collapsed';
   const turnUi={busy:false,status:'',listKey:'',collapsed:null};
@@ -843,7 +861,8 @@
   };
   const turnRows=order=>order.entries.map((entry,index)=>{
     const on=entry.id===order.current;
-    return `<li class="turn-entry${on?' current':''}" data-id="${esc(entry.id)}"${on?' aria-current="step"':''}><span class="turn-dot" style="background:${TableForgeMap.COLORS[entry.color]||TableForgeMap.COLORS.gray}"></span><button class="turn-name" type="button" title="Edit or remove ${esc(entry.name)}">${esc(entry.name)}</button>${TableForgeTurns.raisable(order.entries,index)?`<button class="turn-raise" type="button" title="Move ahead of the tie above" aria-label="Move ${esc(entry.name)} ahead of the tie above">↑</button>`:''}<input class="turn-number" inputmode="decimal" maxlength="6" autocomplete="off" placeholder="–" aria-label="Turn number for ${esc(entry.name)}" value="${entry.number??''}"></li>`;
+    const badges=TableForgeMap.markBadges(entry).join(' '),words=TableForgeMap.markWords(entry);
+    return `<li class="turn-entry${on?' current':''}${entry.dead?' dead':''}" data-id="${esc(entry.id)}"${on?' aria-current="step"':''}><span class="turn-dot" style="background:${TableForgeMap.COLORS[entry.color]||TableForgeMap.COLORS.gray}"></span><button class="turn-name" type="button" title="Edit or remove ${esc(entry.name)}${words?` (${esc(words)})`:''}"><span class="turn-label">${esc(entry.name)}</span>${badges?`<span class="turn-marks">${esc(badges)}</span>`:''}</button>${TableForgeTurns.raisable(order.entries,index)?`<button class="turn-raise" type="button" title="Move ahead of the tie above" aria-label="Move ${esc(entry.name)} ahead of the tie above">↑</button>`:''}<input class="turn-number" inputmode="decimal" maxlength="6" autocomplete="off" placeholder="–" aria-label="Turn number for ${esc(entry.name)}" value="${entry.number??''}"></li>`;
   }).join('');
   const renderTurns=()=>{
     const order=turnOrder();
@@ -888,7 +907,7 @@
     const links=free.length?`<label>Map token<select id="turnLink"><option value="">None</option>${free.map(marker=>`<option value="${esc(marker.id)}">${esc(marker.props.label||'Unnamed token')}</option>`).join('')}</select></label>`:'';
     const identity=entry?.playerId?`<p><strong>${esc(entry.name)}</strong> takes its name from the player.</p>`:
       `${links}<label>Name<input id="turnName" maxlength="40" autocomplete="off" value="${esc(entry?.name||'')}" placeholder="e.g. Goblin"></label><p>Color</p><div class="map-swatches" role="radiogroup" aria-label="Turn color">${swatches}</div>`;
-    modal(`<h3>${entry?'Edit turn':'Add combatant'}</h3><form id="turnForm">${identity}<label>Turn number<input id="turnValue" inputmode="decimal" maxlength="6" autocomplete="off" value="${entry?.number??''}" placeholder="Leave blank to add it later"></label><p id="turnFormError" class="binding-issue" role="alert"></p><div class="actions"><button class="btn" type="button" data-close>Cancel</button>${entry?'<button class="btn warn" type="button" id="turnRemove">Remove from order</button>':''}<button class="btn primary" type="submit">${entry?'Save':'Add'}</button></div></form>`);
+    modal(`<h3>${entry?'Edit turn':'Add combatant'}</h3><form id="turnForm">${identity}<label>Turn number<input id="turnValue" inputmode="decimal" maxlength="6" autocomplete="off" value="${entry?.number??''}" placeholder="Leave blank to add it later"></label><p id="turnFormError" class="binding-issue" role="alert"></p><div class="actions"><button class="btn" type="button" data-close>Cancel</button>${entry?'<button class="btn" type="button" id="turnMarks">Conditions</button><button class="btn warn" type="button" id="turnRemove">Remove from order</button>':''}<button class="btn primary" type="submit">${entry?'Save':'Add'}</button></div></form>`);
     const chosenColor=()=>document.querySelector('input[name="turnColor"]:checked')?.value||'red';
     if($('turnLink'))$('turnLink').onchange=()=>{
       const marker=free.find(item=>item.id===$('turnLink').value);if(!marker)return;
@@ -896,6 +915,7 @@
       const swatch=document.querySelector(`input[name="turnColor"][value="${marker.props.color}"]`);if(swatch)swatch.checked=true;
     };
     ($('turnName')||$('turnValue')).focus();
+    if(entry)$('turnMarks').onclick=()=>conditionsForm(entry.name,entry,marks=>turnAction({op:'status',entryId:entry.id,...marks}));
     if(entry)$('turnRemove').onclick=()=>{$('modalRoot').replaceChildren();turnAction({op:'remove',entryId:entry.id});};
     // Chosen once per form, so submitting it twice cannot add two entries.
     const entryId=entry?.id||newRequestId();

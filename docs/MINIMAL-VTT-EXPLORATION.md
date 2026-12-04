@@ -434,6 +434,21 @@ After the first table use:
 - The selected token's actions float at the bottom of the map. They first sat in
   a bar across the top, which covered the turn order.
 
+### Conditions and death (December 4, 2026)
+
+- The selected token offers **Conditions** (15 common ones, as short badges) and
+  **Dead** / **Revive**. A dead token stays where it is, greyed with an X. The
+  turn editor offers the same marks.
+- Marks are labels the table sets. They have no durations or rule effects and are
+  never sent to the AI-DM.
+- A turn linked to a token shares its marks. A character's marks belong to the
+  player, so they follow from map to map and from fight to fight until cleared.
+  A turn typed in without a token keeps its own for that fight. A duplicated
+  token starts unmarked.
+- **Next**, **Back**, and **Start** pass over dead monsters and typed-in turns. A
+  character is never passed over, since a downed character may still need a turn.
+  Marking whoever is up as dead leaves the turn where it is.
+
 ## Outline of later steps
 
 - **Grid and templates:** calibrate one square; ruler and snapping; circle,

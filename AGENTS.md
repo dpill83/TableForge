@@ -402,7 +402,7 @@ The group has requested enough shared-map support to stop leaving TableForge for
 
 > **The map may show what humans decide. It never decides anything.**
 
-Allowed: shared tokens and markers, area-of-effect templates, grid calibration and a ruler, manual fog of war, pings, and a turn-order list whose numbers players type in.
+Allowed: shared tokens and markers, hand-set condition badges and dead marks (labels with no durations or rule effects), area-of-effect templates, grid calibration and a ruler, manual fog of war, pings, and a turn-order list whose numbers players type in.
 
 Do not add HP tracking or automation, dice engines, character-sheet management, automated monster turns, movement or rules enforcement, line of sight or lighting, or tactical automation unless specifically requested later.
 
