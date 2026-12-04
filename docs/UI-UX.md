@@ -368,7 +368,7 @@ Recommended layout:
 
 The sidebar runs the full height below the top bar, beside both the chat and the composer, so the composer stays centered under the conversation. When the shared table map is open it sits to the right of the chat column.
 
-**Map view** swaps the two: the map takes the center, chat becomes a narrow column on the right that can be put away (with a new-message count), and the composer spans both. The top bar switches views. A browser following combat enters the map view when a fight starts and leaves it once the aftermath arrives; a view chosen by hand holds until then. Open tools take the center and return the map when closed. Below 900px the map fills the area and chat toggles over it. With no revealed map, the chat view stays and says why.
+**Map view** swaps the two: the map takes the center with chat put away, and the composer spans the area. **Show chat** brings chat back as a narrow column on the right (with a new-message count). **Tools → Map** opens the map view and **# table** returns to chat; the top bar also switches views. The map has no other place on screen. A browser following combat enters the map view when a fight starts and leaves it once the aftermath arrives; a view chosen by hand holds until then. Open tools take the center and return the map when closed. Below 900px the map fills the area and chat toggles over it. With no revealed map, a fight leaves the chat view and says why; opening the map view by hand still works, with the turn order over an empty map.
 
 The sidebar is resized by dragging its right divider and hidden or restored with the persistent toggle at the upper left of the top bar. Dragging past the minimum width collapses it. Width and collapsed state are remembered per browser, separately from saves. In windows too narrow for the minimum sidebar plus a usable chat column, the sidebar becomes an overlay that starts closed.
 
@@ -774,7 +774,7 @@ Do not use confirmation for normal all-Ready auto-advance.
 
 # 21. Combat Mode
 
-An explicit AI-DM handoff signal or manual Pilot entry activates Combat Mode. Humans run combat; TableForge does not track HP or dice or enforce tactical mechanics. The map view in section 9 puts the shared map in the center during a fight. While the fight is open, a shared turn-order list takes the party list's place in the sidebar: players type the numbers, press Start, Next, or Back, and settle ties with ↑. The status bar names the current turn and offers Next when the sidebar is closed (D-025, `MINIMAL-VTT-EXPLORATION.md`).
+An explicit AI-DM handoff signal or manual Pilot entry activates Combat Mode. Humans run combat; TableForge does not track HP or dice or enforce tactical mechanics. The map view in section 9 puts the shared map in the center during a fight. While the fight is open, a shared turn-order panel floats over the map's upper left and folds to one line: players type the numbers, press Start, Next, or Back, and settle ties with ↑. Party rows stay in the sidebar. The status bar names the current turn and offers Next when the map is not in the center (D-025, `MINIMAL-VTT-EXPLORATION.md`).
 
 IC composing, IC Send/attachments, and normal Force Advance are disabled. Preserve
 unsent IC drafts. Players can switch to OOC to ask public questions and attach

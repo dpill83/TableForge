@@ -299,6 +299,10 @@ test('the map view waits for a map to show',()=>{
   assert.deepEqual(centerMap({view:'map',shared:null,revealed:null}),{active:false,blocked:false},'not known yet');
   assert.deepEqual(centerMap({view:'map',shared:null,revealed:0}),{active:false,blocked:true});
   assert.deepEqual(centerMap({view:'chat',shared:'a',revealed:2}),{active:false,blocked:false});
+  // Chosen by hand, it opens with no map so the turn order stays reachable.
+  assert.deepEqual(centerMap({view:'map',chosen:true,shared:null,revealed:0}),{active:true,blocked:false});
+  assert.deepEqual(centerMap({view:'chat',chosen:true,shared:null,revealed:0}),{active:false,blocked:false});
+  assert.equal(parseView('{"view":"map","encounter":"f","chosen":true}').chosen,true,'kept across a refresh');
 });
 
 test('unread counts only newer messages from others',()=>{
