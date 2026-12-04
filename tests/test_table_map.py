@@ -412,6 +412,24 @@ class AreaTest(unittest.TestCase):
         self.assertEqual(self.shapes(self.act('remove', objectIds=['shape-0001'])), [])
         self.assertEqual(len(self.shapes(self.act('restore', objectIds=['shape-0001']))), 1)
 
+    def test_a_placed_area_can_be_resized_turned_and_recolored(self):
+        self.prepare()
+        self.act('grid', grid={'size': 0.05, 'x': 0, 'y': 0, 'feet': 5})
+        self.area()
+        edited = self.shapes(self.act('update', objectId='shape-0001', props={'feet': 30, 'angle': -45}))[0]
+        self.assertEqual((edited['x'], edited['y']), (0.5, 0.5))
+        self.assertEqual(edited['props'], {'shape': 'cone', 'feet': 30, 'angle': -45, 'color': 'red', 'locked': False})
+        self.assertEqual(self.shapes(self.act('update', objectId='shape-0001', props={'color': 'blue'}))[0]['props']['color'], 'blue')
+        for bad in ({}, {'shape': 'circle'}, {'feet': 0}, {'feet': True}, {'angle': 720}, {'color': '#fff'}, {'locked': True}):
+            self.refused('update', objectId='shape-0001', props=bad)
+        # Undo says what it expects, so it never reverses someone's later change.
+        self.assertIn('changed since', self.refused('update', objectId='shape-0001', props={'feet': 15},
+                                                    expect={'feet': 20}))
+        undone = self.act('update', objectId='shape-0001', props={'feet': 15}, expect={'feet': 30})
+        self.assertEqual(self.shapes(undone)[0]['props']['feet'], 15)
+        self.act('remove', objectIds=['shape-0001'])
+        self.assertIn('removed', self.refused('update', objectId='shape-0001', props={'feet': 20}))
+
     def test_areas_stay_out_of_the_table_story(self):
         self.prepare()
         before = self.api(f'/api/saves/{self.save_id}')

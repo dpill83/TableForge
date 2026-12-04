@@ -339,6 +339,8 @@
         </section>
         <div id="mapSelection" class="map-tool-row map-selection hidden">
           <strong id="mapSelectionName"></strong>
+          <label class="map-shape-size hidden" id="mapShapeSize">Size<input id="mapShapeFeet" type="number" min="0" max="1000" step="5" aria-label="Size of this area in feet">ft</label>
+          <select id="mapShapeRecolor" class="hidden" aria-label="Color of this area"></select>
           <button class="btn small" id="mapEdit" type="button">Edit</button>
           <button class="btn small" id="mapConditions" type="button">Conditions</button>
           <button class="btn small" id="mapDead" type="button">Dead</button>

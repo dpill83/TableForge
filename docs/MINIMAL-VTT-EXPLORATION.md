@@ -481,12 +481,14 @@ After the first table use:
   long, a line is one square wide, and a square stays aligned with the grid.
   Starts snap to corners, edge middles and square middles. The tool turns off
   after one shape.
-- An area is moved by the dot at its start and removed from the selection bar or
-  with **Clear shapes**; both can be undone. To resize or turn one, remove it and
-  draw it again.
+- An area is moved by the dot at its start and removed from the selection bar,
+  with **Delete**, or with **Clear shapes**; both can be undone. Selecting it
+  adds a dot at its far end that resizes and turns it, and the bar sets its size
+  in feet and its color.
 - **Editing slices, from table use (December 4, 2026):** (1) **Delete** removes
   the selection, **Ctrl+Z** undoes, and **Clear shapes** moves to Pilot Mode
-  (built); (2) resize, turn and recolor a placed area; (3) drawn grid lines,
+  (built); (2) resize, turn and recolor a placed area
+  (built); (3) drawn grid lines,
   shared per map, with color, opacity, thickness and style; (4) a per-browser
   snap switch for tokens and areas.
 - Areas and grids are map objects: they change no Ready state, beat or message,

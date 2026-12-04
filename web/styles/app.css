@@ -1031,6 +1031,11 @@ a.btn{text-decoration:none;display:inline-flex;align-items:center}
 .map-overlay text{fill:#fff;stroke:#000;stroke-width:4;paint-order:stroke;font-size:13px;font-weight:700;text-anchor:middle}
 .map-shape-handle .map-marker-face{border-width:2px;opacity:.9}
 .map-shape-handle::before{content:'';position:absolute;inset:-8px;border-radius:50%}
+.map-marker.map-shape-end{z-index:4;cursor:nwse-resize}
+.map-shape-end .map-marker-face{border-color:#000;background:#fff3dc!important}
+.map-selection .map-shape-size{display:flex;align-items:center;gap:6px;width:auto;margin:0}
+.map-selection .map-shape-size input{width:76px;margin:0}
+.map-selection select{width:auto;margin:0}
 .map-marker{
   position:absolute;z-index:1;width:var(--token);height:var(--token);margin:calc(var(--token) / -2) 0 0 calc(var(--token) / -2);
   padding:0;border:0;background:none;color:#fff;cursor:grab;touch-action:none
