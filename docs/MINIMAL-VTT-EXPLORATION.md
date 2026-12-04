@@ -194,7 +194,7 @@ the map shows what humans decide and never decides anything.
 |---|---|---|
 | 1 | Docs, general map objects, faster map updates | Done |
 | 2 | Marker tokens, party deployment, combat layout | Done |
-| 3 | Turn-order list in the sidebar, linked to tokens | Outline only |
+| 3 | Turn-order list in the sidebar, linked to tokens | Done |
 | 4 | Grid calibration, ruler, snapping, area-of-effect templates | Outline only |
 | 5 | Manual fog of war | Outline only |
 | 6 | AdventureForge image room outlines and player-safe maps; automatic reveal and movement | Outline only |
@@ -381,12 +381,32 @@ reporting, and takeover behave as before; layout tests cover the transitions.
   revealed map, and phone width. Not yet tried on a real device or with two
   people; takeover was not exercised in this layout (its rules are unchanged).
 
+### 3. Turn order (built December 3, 2026)
+
+- While humans resolve a fight (including while the outcome is being written),
+  the turn order replaces the party list in the sidebar. Any player may change
+  it; Pilot Mode is not needed.
+- Each fight starts with an empty list. **Add party** adds every character;
+  **+ Combatant** adds anyone else, optionally from a token on the current map.
+  A selected marker also offers **Add to turns**.
+- Players type every number (-100 to 1000, decimals allowed). Higher goes first,
+  equal numbers keep the order they arrived in, and entries without a number sit
+  at the bottom. A tied entry offers **↑** to move ahead of the one above; this
+  replaces drag-to-break-ties and works the same by touch.
+- **Start**, **Next**, and **Back** move the highlight and count rounds. Each
+  request names the turn it leaves, so two presses cannot skip one. Removing
+  whoever is up passes the turn on.
+- The current turn's token is highlighted on the map. The combat status bar names
+  the turn, and offers **Next turn** when the sidebar is closed.
+- Stored per save and encounter (`turn_orders`). It changes no Ready state, beat,
+  or message and is never sent to the AI-DM. Nothing is rolled, tracked, or
+  removed automatically.
+- Checked locally in one browser at desktop and phone width, including a number
+  being typed while another request changed the list, and a refresh mid-fight.
+  Not yet tried on a real device or with two people.
+
 ## Outline of later steps
 
-- **Turn order:** stored per encounter; entries have a name, a typed number,
-  color, and optional token link; round count, Next/Back, drag to break ties.
-  Next names the turn it advances from, so a double click cannot skip one. It
-  replaces the party list in the sidebar during combat.
 - **Grid and templates:** calibrate one square; ruler and snapping; circle,
   cone, line, and square templates sized in feet, placed or attached to a token.
   Store sizes in feet or image pixels, not normalized units, which distort

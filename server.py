@@ -35,6 +35,7 @@ from narration_stream import NarrationPreviews, contains_control, preview_text
 import opening_flow
 import runtime_prompts
 import table_map
+import turn_order
 import public_questions
 import read_aloud
 import facts
@@ -369,6 +370,7 @@ def initialize():
 
         combat.initialize(conn, utc())
         table_map.initialize(conn)
+        turn_order.initialize(conn)
         save_maps.initialize(conn)
 
 
@@ -699,6 +701,7 @@ def snapshot(conn, save_id, pilot_player_id=None):
         'save': dict(save),
         'combat': combat.current(conn, save_id),
         'tableMap': table_map.current(conn, save_id),
+        'turnOrder': turn_order.current(conn, save_id, combat.current(conn, save_id)),
         'cartridge': {'id': cartridge['id'], 'title': save['adventure_title'] or cartridge['title'],
                       'resources': resources, 'available': (DATA / 'cartridges' / (cartridge['id'] + '.zip')).is_file()},
         'players': players,
@@ -2075,6 +2078,11 @@ class Handler(BaseHTTPRequestHandler):
                     if payload.get('reply') == 'map':
                         return self.respond(table_map.current(conn, save_id))
                     return self.respond(snapshot(conn, save_id))
+                if action == 'turn-order':
+                    # The table's own list, kept while humans resolve the fight.
+                    player = require_player(state, payload.get('playerId'))
+                    turn_order.update(conn, save_id, combat.current(conn, save_id), player['id'], payload, utc())
+                    return self.respond(snapshot(conn, save_id))
                 if save_id in GENERATING:
                     raise ValueError('The AI-DM is already responding')
                 if action == 'locate-cartridge':
@@ -2617,7 +2625,7 @@ class Handler(BaseHTTPRequestHandler):
                     known = {'players', 'player_portraits', 'messages', 'chat_images', 'pilot_messages',
                              'sessions', 'session_events', 'checkpoints', 'summaries', 'ai_usage',
                              'ai_requests', 'party_notes', 'revealed_assets', 'scene_images', 'combat_handoffs',
-                             'map_tokens', 'map_objects', 'public_questions', 'facts', 'fact_changes', 'chapters',
+                             'map_tokens', 'map_objects', 'turn_orders', 'public_questions', 'facts', 'fact_changes', 'chapters',
                              'added_maps'}
                     for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").fetchall():
                         table = row['name']

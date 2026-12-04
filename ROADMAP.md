@@ -502,7 +502,7 @@ These are non-goals unless future playtesting creates a specific need.
 - [x] shared map with one movable party token
 - [x] step 1: general map objects and faster map updates
 - [x] step 2: marker tokens, party deployment, combat layout
-- [ ] step 3: turn-order list linked to tokens
+- [x] step 3: turn-order list linked to tokens
 - [ ] step 4: grid calibration, ruler, area-of-effect templates
 - [ ] step 5: manual fog of war
 - [ ] step 6: AdventureForge image room outlines and player-safe maps

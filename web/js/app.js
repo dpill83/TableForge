@@ -750,7 +750,12 @@
     const deployed=current?deployedParty().length>0:false;
     const scale=current?mapScaleFor(current.id):TableForgeMap.DEFAULT_SCALE;
     mapView.setMarkers(markers,mapUi.previewScale||scale);
-    for(const marker of markers)mapView.item(marker.id).element.classList.toggle('pending',!!heldMove(marker.id,current.id));
+    const turnToken=current?TableForgeTurns.tokenFor(currentTurn(),current.id):null;
+    for(const marker of markers){
+      const element=mapView.item(marker.id).element;
+      element.classList.toggle('pending',!!heldMove(marker.id,current.id));
+      element.classList.toggle('turn',marker.id===turnToken);
+    }
     const token=current?shared.tokens?.[current.id]||null:null,partyMove=current?heldMove('party',current.id):null;
     mapView.setPosition(partyMove?partyMove.point:token);
     $('mapToken').classList.toggle('pending',!!partyMove);
@@ -773,6 +778,7 @@
       $('mapSelectionName').textContent=selected.props.label||'Unnamed token';
       $('mapLock').textContent=selected.props.locked?'Unlock':'Lock';
       for(const id of ['mapEdit','mapDuplicate','mapRemove'])$(id).classList.toggle('hidden',selected.kind==='character');
+      $('mapTurn').classList.toggle('hidden',!s.turnOrder||listedInTurns(selected,current.id));
     }
     $('mapEmpty').classList.toggle('hidden',!!current);
     if(!current)$('mapEmpty').innerHTML=mapUi.loadError?`<p class="binding-issue">${esc(mapUi.loadError)}</p>`:
@@ -819,6 +825,116 @@
   $('mapAddToken').onclick=()=>markerForm(null);
   $('mapEdit').onclick=()=>{const marker=selectedMarker();if(marker)markerForm(marker);};
   $('mapLock').onclick=()=>changeSelected(marker=>({op:'update',objectId:marker.id,props:{locked:!marker.props.locked}}),'Couldn’t change the lock');
+  // The shared turn order. Players type every number and press every Next.
+  const turnUi={busy:false,status:'',listKey:''};
+  const turnOrder=()=>state.save?.turnOrder||null;
+  const currentTurn=()=>turnOrder()?.entries.find(entry=>entry.id===turnOrder().current)||null;
+  const listedInTurns=(piece,assetId)=>!!turnOrder()?.entries.some(entry=>piece.kind==='character'?
+    entry.playerId===piece.props.playerId:entry.assetId===assetId&&entry.tokenId===piece.id);
+  const turnAction=async body=>{
+    const s=state.save,order=turnOrder();if(!s||!order||!state.identity)return false;
+    const saveId=s.save.id;
+    try{
+      const next=await request(`saves/${saveId}/turn-order`,{playerId:state.identity,handoffId:order.encounterId,...body});
+      if(state.save?.save.id!==saveId)return false;
+      state.save=next;turnUi.status='';render();return true;
+    }catch(error){
+      turnUi.status=error.message;renderTurns();return false;
+    }
+  };
+  const stepTurn=async op=>{
+    const order=turnOrder();if(!order||turnUi.busy)return;
+    turnUi.busy=true;renderTurns();
+    try{await turnAction({op,from:order.current,round:order.round});}
+    // A short pause so the second half of a double click lands on a disabled button.
+    finally{setTimeout(()=>{turnUi.busy=false;renderTurns();},350);}
+  };
+  const turnRows=order=>order.entries.map((entry,index)=>{
+    const on=entry.id===order.current;
+    return `<li class="turn-entry${on?' current':''}" data-id="${esc(entry.id)}"${on?' aria-current="step"':''}><span class="turn-dot" style="background:${TableForgeMap.COLORS[entry.color]||TableForgeMap.COLORS.gray}"></span><button class="turn-name" type="button" title="Edit or remove ${esc(entry.name)}">${esc(entry.name)}</button>${TableForgeTurns.raisable(order.entries,index)?`<button class="turn-raise" type="button" title="Move ahead of the tie above" aria-label="Move ${esc(entry.name)} ahead of the tie above">↑</button>`:''}<input class="turn-number" inputmode="decimal" maxlength="6" autocomplete="off" placeholder="–" aria-label="Turn number for ${esc(entry.name)}" value="${entry.number??''}"></li>`;
+  }).join('');
+  const renderTurns=()=>{
+    const order=turnOrder();
+    // During a fight the turn order takes the party list's place.
+    $('turnPanel').classList.toggle('hidden',!order);$('partyList').classList.toggle('hidden',!!order);
+    const summary=TableForgeTurns.turnSummary(order);
+    $('turnSummary').textContent=summary;$('turnSummary').classList.toggle('hidden',!summary);
+    $('turnNextBar').classList.toggle('hidden',!order?.entries.length);
+    $('turnBar').classList.toggle('hidden',!order?.entries.length);
+    $('turnNextBar').textContent=order?.current?'Next turn':'Start turns';
+    if(!order){turnUi.listKey='';turnUi.status='';return;}
+    $('turnRound').textContent=order.round?`Round ${order.round}`:'Turn order';
+    $('turnNext').textContent=order.current?'Next':'Start';
+    $('turnNext').disabled=$('turnNextBar').disabled=turnUi.busy||!order.entries.length;
+    $('turnBack').disabled=turnUi.busy||!order.current||order.round===1&&order.entries[0]?.id===order.current;
+    $('turnParty').disabled=!!state.save.players.every(player=>order.entries.some(entry=>entry.playerId===player.id));
+    $('turnStatus').textContent=turnUi.status||(order.entries.length?'':'Add the party and anyone they are fighting, then type their numbers.');
+    const key=JSON.stringify([order.encounterId,order.current,order.entries]);
+    if(key===turnUi.listKey)return;
+    turnUi.listKey=key;
+    // Keep a number being typed when someone else changes the list.
+    const active=document.activeElement,typing=active?.classList?.contains('turn-number')?
+      {id:active.closest('li').dataset.id,value:active.value,changed:active.value!==active.defaultValue}:null;
+    $('turnList').innerHTML=turnRows(order);
+    if(typing){
+      const input=[...$('turnList').children].find(row=>row.dataset.id===typing.id)?.querySelector('.turn-number');
+      if(input){if(typing.changed)input.value=typing.value;input.focus();}
+    }
+  };
+  const turnForm=entry=>{
+    const order=turnOrder();if(!order||!state.identity)return;
+    const assetId=sharedMap().assetId;
+    const free=entry||!assetId?[]:mapMarkers().filter(marker=>!listedInTurns(marker,assetId));
+    const color=entry?.color||'red';
+    const swatches=Object.entries(TableForgeMap.COLORS).map(([name,value])=>`<label title="${name}"><input type="radio" name="turnColor" value="${name}" aria-label="${name}"${color===name?' checked':''}><span style="background:${value}"></span></label>`).join('');
+    const links=free.length?`<label>Map token<select id="turnLink"><option value="">None</option>${free.map(marker=>`<option value="${esc(marker.id)}">${esc(marker.props.label||'Unnamed token')}</option>`).join('')}</select></label>`:'';
+    const identity=entry?.playerId?`<p><strong>${esc(entry.name)}</strong> takes its name from the player.</p>`:
+      `${links}<label>Name<input id="turnName" maxlength="40" autocomplete="off" value="${esc(entry?.name||'')}" placeholder="e.g. Goblin"></label><p>Color</p><div class="map-swatches" role="radiogroup" aria-label="Turn color">${swatches}</div>`;
+    modal(`<h3>${entry?'Edit turn':'Add combatant'}</h3><form id="turnForm">${identity}<label>Turn number<input id="turnValue" inputmode="decimal" maxlength="6" autocomplete="off" value="${entry?.number??''}" placeholder="Leave blank to add it later"></label><p id="turnFormError" class="binding-issue" role="alert"></p><div class="actions"><button class="btn" type="button" data-close>Cancel</button>${entry?'<button class="btn warn" type="button" id="turnRemove">Remove from order</button>':''}<button class="btn primary" type="submit">${entry?'Save':'Add'}</button></div></form>`);
+    const chosenColor=()=>document.querySelector('input[name="turnColor"]:checked')?.value||'red';
+    if($('turnLink'))$('turnLink').onchange=()=>{
+      const marker=free.find(item=>item.id===$('turnLink').value);if(!marker)return;
+      $('turnName').value=marker.props.label||'Unnamed token';
+      const swatch=document.querySelector(`input[name="turnColor"][value="${marker.props.color}"]`);if(swatch)swatch.checked=true;
+    };
+    ($('turnName')||$('turnValue')).focus();
+    if(entry)$('turnRemove').onclick=()=>{$('modalRoot').replaceChildren();turnAction({op:'remove',entryId:entry.id});};
+    // Chosen once per form, so submitting it twice cannot add two entries.
+    const entryId=entry?.id||newRequestId();
+    $('turnForm').onsubmit=async event=>{
+      event.preventDefault();
+      const number=TableForgeTurns.readNumber($('turnValue').value);
+      if(number===undefined){$('turnFormError').textContent='Enter a number from -100 to 1000, or leave it blank.';return;}
+      const body={entryId,number,...(entry?.playerId?{}:{name:$('turnName').value,color:chosenColor()})};
+      if(!entry&&$('turnLink')?.value)body.link={assetId,tokenId:$('turnLink').value};
+      if(!entry&&!body.link&&!body.name.trim()){$('turnFormError').textContent='Enter a name.';return;}
+      $('modalRoot').replaceChildren();
+      await turnAction({op:entry?'update':'add',...body});
+    };
+  };
+  $('turnNext').onclick=$('turnNextBar').onclick=()=>stepTurn('next');
+  $('turnBack').onclick=()=>stepTurn('back');
+  $('turnAdd').onclick=()=>turnForm(null);
+  $('turnParty').onclick=()=>turnAction({op:'party'});
+  $('turnList').addEventListener('click',event=>{
+    const row=event.target.closest('li'),order=turnOrder();if(!row||!order)return;
+    const index=order.entries.findIndex(entry=>entry.id===row.dataset.id);if(index<0)return;
+    if(event.target.closest('.turn-name'))turnForm(order.entries[index]);
+    else if(event.target.closest('.turn-raise'))turnAction({op:'raise',entryId:row.dataset.id,aboveId:order.entries[index-1]?.id});
+  });
+  $('turnList').addEventListener('change',event=>{
+    if(!event.target.classList.contains('turn-number'))return;
+    const number=TableForgeTurns.readNumber(event.target.value),entryId=event.target.closest('li').dataset.id;
+    if(number===undefined){turnUi.status='Enter a number from -100 to 1000.';turnUi.listKey='';event.target.blur();return renderTurns();}
+    event.target.defaultValue=event.target.value;
+    turnAction({op:'update',entryId,number});
+  });
+  $('turnList').addEventListener('keydown',event=>{if(event.key==='Enter'&&event.target.classList.contains('turn-number'))event.target.blur();});
+  $('mapTurn').onclick=()=>{
+    const piece=selectedPiece(),assetId=sharedMap().assetId;if(!piece||!assetId)return;
+    const shown=shownPiece(piece).props;
+    turnAction({op:'add',entryId:newRequestId(),name:shown.label||'Unnamed token',color:shown.color,link:{assetId,tokenId:piece.id}});
+  };
   // Deploying or gathering ends this browser's chance to undo an earlier change.
   const partyAction=async(saveId,body,failure)=>{
     if(await mapAction(saveId,body,failure)){mapUi.undo=null;renderTableMap();}
@@ -1093,7 +1209,7 @@
     if(scope!==readAloudScope){readAloudScope=scope;readAloud.stop();}
     syncNarrationView();
     renderNarration();
-    restoreTableMap();syncCombatLayout();syncTableMap();
+    restoreTableMap();syncCombatLayout();syncTableMap();renderTurns();
     $('play').querySelector('.top-title strong').textContent=s.cartridge.title;
     $('partyList').innerHTML=s.players.map(p=>`<div class="party-card" style="${p.id===state.identity?'border-color:var(--accent2)':''}"><div class="party-top">${p.id===state.identity?`<button class="portrait-button" type="button" title="Edit ${esc(p.character)} name and portrait" aria-label="Edit ${esc(p.character)} name and portrait">${avatar(p,'party-avatar')}</button>`:avatar(p,'party-avatar')}<div class="party-name"><strong>${esc(p.character)}</strong><span>${esc(p.name)}</span></div><span class="ready-badge ${p.ready?'ready':''}">${combatPending()?'Combat':(p.ready?'Ready':'Not Ready')}</span></div></div>`).join('');
     $('partyList').querySelector('.portrait-button')?.addEventListener('click',openPortraitEditor);

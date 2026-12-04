@@ -215,6 +215,19 @@
         <div class="sidebar-inner">
           <button class="nav-item active" id="showTable" type="button"><span class="nav-symbol">#</span>table</button>
           <div id="partyList" class="party-list" aria-label="Party"></div>
+          <section id="turnPanel" class="turn-panel hidden" aria-label="Turn order">
+            <div class="turn-head">
+              <strong id="turnRound">Turn order</strong>
+              <button class="btn small" id="turnBack" type="button">Back</button>
+              <button class="btn small primary" id="turnNext" type="button">Start</button>
+            </div>
+            <ol id="turnList" class="turn-list"></ol>
+            <div class="turn-actions">
+              <button class="btn small" id="turnAdd" type="button">+ Combatant</button>
+              <button class="btn small" id="turnParty" type="button">Add party</button>
+            </div>
+            <p id="turnStatus" class="turn-status" role="status"></p>
+          </section>
 
           <details class="sidebar-section" open>
             <summary class="section-title">Reference</summary>
@@ -305,6 +318,7 @@
           <div id="mapSelection" class="map-tool-row map-selection hidden">
             <strong id="mapSelectionName"></strong>
             <button class="btn small" id="mapEdit" type="button">Edit</button>
+            <button class="btn small hidden" id="mapTurn" type="button">Add to turns</button>
             <button class="btn small" id="mapDuplicate" type="button">Duplicate</button>
             <button class="btn small" id="mapLock" type="button">Lock</button>
             <button class="btn small warn" id="mapRemove" type="button">Remove</button>
@@ -323,6 +337,10 @@
         <div id="tableStatus" class="sr-only" aria-live="polite">Waiting for table · 0 of 3 Ready</div>
         <div id="combatStatus" class="draft-notice hidden" role="status">
           <span id="combatExplanation"></span>
+          <div id="turnBar" class="turn-bar hidden">
+            <strong id="turnSummary" class="turn-summary hidden"></strong>
+            <button class="btn small turn-next-bar hidden" id="turnNextBar" type="button">Next turn</button>
+          </div>
           <button class="btn small" id="combatOutcomeOpen" type="button">Report combat outcome</button>
           <button class="btn small hidden" id="combatTakeover" type="button">Take over outcome</button>
           <button class="btn small warn hidden" id="combatRetry" type="button">Retry aftermath</button>
@@ -387,6 +405,7 @@
 <script src="/js/read-aloud.js" defer></script>
 <script src="/js/notes.js" defer></script>
 <script src="/js/table-map.js" defer></script>
+<script src="/js/turn-order.js" defer></script>
 <script src="/js/layout.js" defer></script>
 <script src="/js/app.js" defer></script>
 </body>
