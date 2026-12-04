@@ -395,6 +395,27 @@ class AreaTest(unittest.TestCase):
             self.refused('grid', grid={**grid, **bad})
         self.assertNotIn(self.upper, self.act('grid', grid=None)['grids'])
 
+    def test_grid_lines_are_shared_per_map_and_survive_a_new_grid(self):
+        self.prepare()
+        self.assertIn('grid on this map first', self.refused('lines', lines={'show': True}))
+        grid = {'size': 0.05, 'x': 0, 'y': 0, 'feet': 5}
+        self.assertNotIn('lines', self.act('grid', grid=grid)['grids'][self.upper])
+        shown = self.act('lines', lines={'show': True})['grids'][self.upper]
+        self.assertEqual(shown, {**grid, 'lines': table_map.NEW_LINES | {'show': True}})
+        styled = self.act('lines', lines={'color': 'white', 'opacity': 0.25, 'width': 2.5, 'style': 'dotted'})
+        drawn = {'show': True, 'color': 'white', 'opacity': 0.25, 'width': 2.5, 'style': 'dotted'}
+        self.assertEqual(styled['grids'][self.upper]['lines'], drawn)
+        # Saying the same again is not news.
+        self.assertEqual(self.act('lines', lines={'show': True})['revision'], styled['revision'])
+        for bad in ({}, {'size': 1}, {'show': 1}, {'color': '#fff'}, {'opacity': 0}, {'opacity': 2},
+                    {'width': 0}, {'width': 7}, {'width': True}, {'style': 'wavy'}):
+            self.refused('lines', lines=bad)
+        # Marking the squares again keeps the lines; removing the grid forgets them.
+        self.assertEqual(self.act('grid', grid={**grid, 'size': 0.04})['grids'][self.upper]['lines'], drawn)
+        self.refused('grid', grid={**grid, 'lines': drawn})
+        self.act('grid', grid=None)
+        self.assertNotIn('lines', self.act('grid', grid=grid)['grids'][self.upper])
+
     def test_areas_are_placed_moved_and_removed_like_other_objects(self):
         self.prepare()
         self.act('grid', grid={'size': 0.05, 'x': 0, 'y': 0, 'feet': 5})
@@ -435,6 +456,7 @@ class AreaTest(unittest.TestCase):
         before = self.api(f'/api/saves/{self.save_id}')
         self.act('grid', grid={'size': 0.05, 'x': 0, 'y': 0, 'feet': 5})
         self.area()
+        self.act('lines', lines={'show': True})
         after = self.api(f'/api/saves/{self.save_id}')
         for key in ('messages', 'players', 'checkpoint', 'events'):
             self.assertEqual(after[key], before[key])

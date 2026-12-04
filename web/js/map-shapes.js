@@ -75,6 +75,37 @@
   // One arrow press on that end: a whole square.
   const endStep=(grid,size)=>({x:grid.size,y:square(grid,size)/size.h});
 
+  // Lines drawn over a grid. They start off, as many maps print their own.
+  const NEW_LINES={show:false,color:'black',opacity:0.5,width:1,style:'solid'};
+  const LINE_STYLES=['solid','dashed','dotted'];
+  const linesOf=grid=>({...NEW_LINES,...grid.lines});
+
+  // The lines over the part of the map on screen, in screen pixels, as one path
+  // of upright strokes and one of level strokes. Dashes and dots are cut to the
+  // square and centered on its corners, so every square is drawn alike.
+  const gridLines=(grid,size,view,stage)=>{
+    const lines=linesOf(grid),side=square(grid,size)*view.scale;
+    const left=Math.max(0,view.x),right=Math.min(stage.w,view.x+size.w*view.scale);
+    const top=Math.max(0,view.y),bottom=Math.min(stage.h,view.y+size.h*view.scale);
+    if(!lines.show||!(side>0)||right<=left||bottom<=top)return null;
+    const corner={x:view.x+grid.x*size.w*view.scale,y:view.y+grid.y*size.w*view.scale};
+    const tidy=value=>Math.round(value*100)/100;
+    const crossings=(low,high,start)=>{
+      const first=Math.ceil((low-start)/side-1e-6),last=Math.floor((high-start)/side+1e-6);
+      return Array.from({length:Math.max(0,last-first+1)},(_,index)=>tidy(start+(first+index)*side));
+    };
+    // Fewer to a square when squares are small for the thickness, so they stay apart.
+    const apart=(most,room)=>side/Math.max(1,Math.min(most,Math.floor(side/(lines.width*room))));
+    const period=lines.style==='dashed'?apart(4,4):lines.style==='dotted'?apart(8,2.5):0;
+    const dash=lines.style==='dashed'?[period/2,period/2]:lines.style==='dotted'?[0,period]:null;
+    // How far into the pattern a stroke is where it starts.
+    const offset=(begin,start)=>dash?tidy(((begin-start)%side+side)%side+dash[0]/2):0;
+    return {color:lines.color,opacity:lines.opacity,width:lines.width,
+      dash:dash&&dash.map(tidy),round:lines.style==='dotted',
+      upright:{d:crossings(left,right,corner.x).map(x=>`M${x} ${tidy(top)}V${tidy(bottom)}`).join(''),offset:offset(top,corner.y)},
+      level:{d:crossings(top,bottom,corner.y).map(y=>`M${tidy(left)} ${y}H${tidy(right)}`).join(''),offset:offset(left,corner.x)}};
+  };
+
   const NAMES={circle:'radius circle',cone:'cone',line:'line',square:'square'};
   const describe=props=>`${props.feet} ft ${NAMES[props.shape]||'shape'}`;
 
@@ -86,6 +117,6 @@
     return {size:fraction,x:corner(Math.min(a.x,b.x)),y:corner(Math.min(a.y,b.y)),feet};
   };
 
-  const api={KINDS,pixelsPerFoot,anchorStep,snapAnchor,snapCenter,measure,measureText,reshape,shapeFromDrag,farEnd,endStep,outline,describe,gridFromDrag};
+  const api={KINDS,NEW_LINES,LINE_STYLES,linesOf,gridLines,pixelsPerFoot,anchorStep,snapAnchor,snapCenter,measure,measureText,reshape,shapeFromDrag,farEnd,endStep,outline,describe,gridFromDrag};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.TableForgeShapes=api;
 })(typeof window==='undefined'?globalThis:window);
