@@ -104,21 +104,20 @@ textarea{padding:10px;resize:none}
 .screen-heading h2{margin:0;font-size:27px}
 .back{width:42px;padding:0;font-size:21px}
 .pad{padding:20px}
-.cartridge-loader{width:min(1060px,100%)}
+.cartridge-loader{width:min(1080px,100%)}
 .cartridge-loader h2,.cartridge-loader #insertedCartridgeTitle{font-family:Georgia,"Times New Roman",serif}
 .cartridge-loader h2{font-size:clamp(30px,4vw,44px)}
 .cartridge-loader h3{margin:0;font-size:17px}
 .cartridge-loader p{margin:8px 0 0;line-height:1.5}
-.cartridge-layout{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:20px;align-items:start}
-.cartridge-help{display:grid;gap:16px}
-.cartridge-help dl{display:grid;gap:12px;margin:14px 0 0;font-size:14px}
-.cartridge-help dt code{color:var(--accent)}
-.cartridge-help dd{margin:3px 0 0;color:var(--muted)}
-.cartridge-help .btn{margin-top:14px}
+.cartridge-layout{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:24px;align-items:start}
+.cartridge-help{display:flex;flex-direction:column;gap:12px;padding:24px;border-radius:16px}
+.cartridge-help p{margin:0;font-size:14px}
+.cartridge-help .btn{align-self:flex-start;min-height:44px;padding:0 18px;font-size:14px}
 .drop{
-  min-height:300px;display:grid;place-items:center;text-align:center;padding:24px;
+  min-height:440px;display:grid;place-items:center;text-align:center;padding:24px;
   border:1px dashed #56606d;border-radius:12px;background:#111419
 }
+#dropZone:not(.hidden) ~ .cartridge-help{min-height:440px}
 .drop.dragover{border-color:var(--accent);background:var(--panel2)}
 .drop h3{font-size:24px}
 .drop .btn{margin-top:18px}
@@ -136,9 +135,10 @@ textarea{padding:10px;resize:none}
 #cartridgeDetails .grid,#manifestBinding{margin-top:10px}
 #cartridgeDetails .grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr))}
 #cartridgeDetails .binding{overflow-wrap:anywhere}
-@media(max-width:720px){
+@media(max-width:931px){
   .cartridge-layout{grid-template-columns:minmax(0,1fr)}
   .drop{min-height:220px}
+  #dropZone:not(.hidden) ~ .cartridge-help{min-height:0}
 }
 .row{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
