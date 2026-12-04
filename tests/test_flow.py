@@ -159,6 +159,31 @@ class FlowTest(unittest.TestCase):
         self.assertIn('Select a player', self.api_error(
             f'/api/saves/{save_id}/artifacts?pilot=true')['error'])
 
+    def test_music_viewer_reads_only_the_bound_cues_for_the_active_save(self):
+        cues = '{"adventureName":"Bound adventure","cues":[]}'
+        for music_path in ('content/soundtrack.json', None):
+            with self.subTest(music_path=music_path):
+                resources = {'module': 'module.md', 'runData': 'run-data.json'}
+                entries = {'module.md': '# Bound module', 'run-data.json': '{"rooms":[]}'}
+                if music_path:
+                    resources['musicCues'] = music_path
+                    entries[music_path] = cues
+                entries['manifest.json'] = json.dumps({
+                    'format': 'tableforge-adventure', 'formatVersion': 1,
+                    'title': 'Bound adventure', 'resources': resources,
+                })
+                cartridge = self.cartridge_zip(entries)
+                save = self.api('/api/saves', {
+                    'cartridgeId': cartridge['id'], 'name': 'Our game',
+                    'players': [{'name': 'Dan', 'character': 'George'}],
+                })
+                save_id, player_id = save['save']['id'], save['players'][0]['id']
+                path = f'/api/saves/{save_id}/artifacts?role=music-cues.json&playerId={player_id}'
+                self.assertIn('Enable Pilot Mode', self.api_error(path)['error'])
+                self.assertEqual(self.api(path + '&pilot=true'), {'artifacts': {
+                    'music-cues.json': {'path': music_path, 'text': cues if music_path else None},
+                }})
+
     def test_playthrough_and_reload(self):
         with io.BytesIO() as file:
             with zipfile.ZipFile(file, 'w') as archive:

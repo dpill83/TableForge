@@ -584,12 +584,12 @@ def stored_cartridge_files(cartridge_id):
     return read_archive(path.read_bytes())
 
 
-def bound_artifacts(state):
-    """Read Module Reader inputs from this save's cartridge bindings."""
+def bound_artifacts(state, roles=('run-data.json', 'module.md')):
+    """Read viewer inputs from this save's cartridge bindings."""
     files = stored_cartridge_files(state['cartridge']['id'])
     bindings = state['cartridge']['resources']
     artifacts = {}
-    for role in ('run-data.json', 'module.md'):
+    for role in roles:
         path = bindings.get(role)
         if path and path in files:
             artifacts[role] = {'path': path, 'text': files[path].decode('utf-8')}
@@ -1807,6 +1807,10 @@ class Handler(BaseHTTPRequestHandler):
                     require_player(state, query.get('playerId', [None])[0])
                     if query.get('pilot', ['false'])[0] != 'true':
                         raise ValueError('Enable Pilot Mode to view cartridge artifacts')
+                    if 'role' in query:
+                        if query['role'] != ['music-cues.json']:
+                            raise ValueError('Unsupported viewer artifact')
+                        return self.respond(bound_artifacts(state, ('music-cues.json',)))
                     return self.respond(bound_artifacts(state))
             if len(parts) == 4 and parts[:2] == ['api', 'saves'] and parts[3] == 'cast':
                 query = parse_qs(urlparse(self.path).query)
