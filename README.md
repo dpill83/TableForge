@@ -573,7 +573,7 @@ Loads map assets from the cartridge.
 
 Player-facing map visibility depends on whether the map has actually been acquired/revealed in the save.
 
-Players share a table map with a party token, added markers, and **Deploy party** / **Gather party**. When a fight starts the map takes the center of the screen and chat moves aside until the aftermath arrives; **Map view** / **Chat view** switches at any time, and **Follow combat** in Options turns the automatic switch off.
+Players share a table map with a party token, added markers, and **Deploy party** / **Gather party**. When a fight starts the map takes the center of the screen and chat moves aside until the aftermath arrives; **Tools → Map** and **# table** switch at any time, and **Follow combat** in Options turns the automatic switch off.
 
 ---
 

@@ -204,6 +204,12 @@
     };
     const focusToggleIfInside=()=>{if(sidebar.contains(doc.activeElement))toggle.focus();};
 
+    // Put away a sidebar floating over the page, once a choice in it is made.
+    const dismiss=()=>{
+      if(!overlay||!overlayOpen)return;
+      beforeWidthChange();focusToggleIfInside();overlayOpen=false;render();
+    };
+
     toggle.addEventListener('click',()=>{
       const hiding=!collapsed();
       beforeWidthChange();
@@ -215,7 +221,7 @@
     doc.addEventListener('keydown',event=>{
       if(event.key!=='Escape'||!overlay||!overlayOpen||event.defaultPrevented)return;
       if(doc.querySelector('#modalRoot .overlay'))return;// Let dialogs handle Escape.
-      beforeWidthChange();focusToggleIfInside();overlayOpen=false;render();
+      dismiss();
     });
 
     const workareaLeft=()=>workarea.getBoundingClientRect().left;
@@ -275,6 +281,7 @@
     refresh();
     return {
       refresh,
+      dismiss,
       // Width the sidebar currently takes from the layout (0 when hidden or floating).
       width:effectiveWidth,
       isOverlay:()=>overlay,

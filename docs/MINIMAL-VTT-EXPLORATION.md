@@ -421,10 +421,11 @@ After the first table use:
 - With the map out of the center (chat view or a tool), the combat status bar
   offers **Next turn** beside the turn summary.
 - With no revealed map, a fight starting still leaves chat in the center and says
-  why. Choosing **Tools → Map** (or **Map view**) opens the map view anyway, so
-  the turn order can be used without a map.
-- On narrow screens the sidebar overlay still stays open after choosing an item,
-  as it does for every other sidebar item.
+  why. Choosing **Tools → Map** opens the map view anyway, so the turn order
+  can be used without a map.
+- The header's **Map view** / **Chat view** button and the map's ✕ were removed
+  as duplicates of the two sidebar items. On narrow screens the sidebar overlay
+  closes after **# table** or **Tools → Map**; other items leave it open.
 
 ### Token names and the selection bar (December 4, 2026)
 
