@@ -43,7 +43,7 @@ class TableMapTest(unittest.TestCase):
         path = f'/api/saves/{save_id}/table-map'
         self.assertEqual(self.api(f'/api/saves/{save_id}')['tableMap'],
                          {'assetId': None, 'epoch': table_map.CHANGES.epoch, 'revision': 0,
-                          'objects': {}, 'tokens': {}})
+                          'objects': {}, 'tokens': {}, 'scales': {}})
         # Unrevealed cartridge images cannot be shared or marked, even by a Pilot.
         for op in ({'op': 'select'}, {'op': 'move', 'x': 0.5, 'y': 0.5}):
             self.assertIn('revealed', self.api_error(path, {'playerId': first, 'assetId': upper, 'pilot': True, **op})['error'])
@@ -57,8 +57,8 @@ class TableMapTest(unittest.TestCase):
         events = [e for e in self.api(f'/api/saves/{save_id}')['events'] if e['kind'] == 'table_map_selected']
         self.assertEqual([(e['player_id'], json.loads(e['body'])['assetId']) for e in events], [(second, upper)])
 
-        for bad in ({'x': 1.5, 'y': 0.2}, {'x': -0.1, 'y': 0.2}, {'x': True, 'y': 0.2}, {'x': '0.5', 'y': 0.2}, {'x': 0.5}):
-            self.assertIn('inside the map', self.api_error(path, {'playerId': first, 'assetId': upper, 'op': 'move', **bad})['error'])
+        for bad in ({'x': 1.5, 'y': 0.2}, {'x': -0.3, 'y': 0.2}, {'x': True, 'y': 0.2}, {'x': '0.5', 'y': 0.2}, {'x': 0.5}):
+            self.assertIn('beside the map', self.api_error(path, {'playerId': first, 'assetId': upper, 'op': 'move', **bad})['error'])
         self.assertIn('Unknown', self.api_error(path, {'playerId': first, 'assetId': upper, 'op': 'erase'})['error'])
 
         before = self.api(f'/api/saves/{save_id}')
@@ -275,6 +275,157 @@ class TableMapTest(unittest.TestCase):
             table_map.CHANGES.listeners = full
         self.assertEqual(caught.exception.code, 503)
         caught.exception.close()
+
+
+class MarkerTest(unittest.TestCase):
+    setUp = test_flow.FlowTest.setUp
+    tearDown = test_flow.FlowTest.tearDown
+    api = test_flow.FlowTest.api
+    api_error = test_flow.FlowTest.api_error
+    cartridge_zip = test_flow.FlowTest.cartridge_zip
+    mapped_save = TableMapTest.mapped_save
+    reveal = TableMapTest.reveal
+
+    def prepare(self):
+        self.save_id, self.first, self.second, self.upper, self.lower = self.mapped_save()
+        self.reveal(self.save_id, self.first, self.upper)
+        self.reveal(self.save_id, self.first, self.lower)
+        self.path = f'/api/saves/{self.save_id}/table-map'
+
+    def body(self, op, player=None, **fields):
+        return {'playerId': player or self.first, 'assetId': self.upper, 'op': op, 'reply': 'map', **fields}
+
+    def act(self, op, **fields):
+        return self.api(self.path, self.body(op, **fields))
+
+    def refused(self, op, **fields):
+        return self.api_error(self.path, self.body(op, **fields))['error']
+
+    def add(self, object_id='token-0001', x=0.5, **props):
+        return self.act('create', objectId=object_id, x=x, y=0.5, props=props)
+
+    def markers(self, asset=None):
+        shared = self.api(f'/api/saves/{self.save_id}/map')
+        return {o['id']: o for o in shared['objects'].get(asset or self.upper, []) if o['kind'] == 'marker'}
+
+    def test_any_player_adds_edits_and_moves_markers(self):
+        self.prepare()
+        before = self.api(f'/api/saves/{self.save_id}')
+        self.add(label='  Goblin   scout ', color='green', symbol=' G ', size=2)
+        made = self.markers()['token-0001']
+        self.assertEqual(made['props'], {'label': 'Goblin scout', 'color': 'green', 'symbol': 'G', 'size': 2, 'locked': False})
+        # A retried create adds nothing and does not overwrite.
+        self.add(label='Other')
+        self.assertEqual(list(self.markers()), ['token-0001'])
+        self.act('update', player=self.second, objectId='token-0001', props={'symbol': 'icon:skull'})
+        edited = self.markers()['token-0001']
+        self.assertEqual((edited['props']['symbol'], edited['props']['label'], edited['updatedBy']),
+                         ('icon:skull', 'Goblin scout', self.second))
+        # Waiting pieces can be parked off the map.
+        self.act('move', objectId='token-0001', x=-0.25, y=1.25)
+        self.assertEqual((self.markers()['token-0001']['x'], self.markers()['token-0001']['y']), (-0.25, 1.25))
+        self.assertEqual(self.markers(self.lower), {})
+        after = self.api(f'/api/saves/{self.save_id}')
+        for key in ('messages', 'players'):
+            self.assertEqual(after[key], before[key])
+        self.assertEqual(after['save']['updated_at'], before['save']['updated_at'])
+        server.initialize()
+        self.assertEqual(self.markers()['token-0001']['props']['label'], 'Goblin scout')
+
+    def test_invalid_token_details_are_refused(self):
+        self.prepare()
+        for props in ({'label': 'x' * 41}, {'label': 3}, {'color': 'plaid'}, {'symbol': 'abc'}, {'symbol': 'icon:nope'},
+                      {'symbol': '\x00'}, {'size': 0}, {'size': 5}, {'size': 1.5}, {'size': True},
+                      {'locked': 'yes'}, {'hp': 10}, 'text'):
+            with self.subTest(props=props):
+                self.refused('create', objectId='token-0001', x=0.5, y=0.5, props=props)
+        for object_id in ('party', 'short', 'x' * 65, 'bad id here', None, 12345678):
+            with self.subTest(object_id=object_id):
+                self.assertIn('token id', self.refused('create', objectId=object_id, x=0.5, y=0.5))
+        self.assertIn('beside', self.refused('create', objectId='token-0001', x=2, y=0.5))
+        self.assertEqual(self.markers(), {})
+        self.act('move', x=0.5, y=0.5)
+        for op, fields in (('update', {'objectId': 'party', 'props': {'label': 'x'}}),
+                           ('remove', {'objectIds': ['party']}), ('duplicate', {'objectId': 'token-0002', 'sourceId': 'party'}),
+                           ('remove', {'objectIds': []}), ('remove', {'objectIds': ['missing-token']})):
+            with self.subTest(op=op, fields=fields):
+                self.assertIn('token', self.refused(op, **fields).lower())
+
+    def test_duplicates_are_numbered_and_placed_beside_each_other(self):
+        self.prepare()
+        self.add(label='Goblin', color='green')
+        self.act('duplicate', sourceId='token-0001', objectId='token-0002')
+        self.act('duplicate', sourceId='token-0001', objectId='token-0003')
+        self.act('duplicate', sourceId='token-0001', objectId='token-0003')
+        made = self.markers()
+        self.assertEqual([made[key]['props']['label'] for key in sorted(made)], ['Goblin 1', 'Goblin 2', 'Goblin 3'])
+        self.assertEqual(len({round(m['x'], 6) for m in made.values()}), 3)
+        self.assertEqual({m['props']['color'] for m in made.values()}, {'green'})
+        self.add('token-0004', x=0.1, label='L' * 40)
+        self.act('duplicate', sourceId='token-0004', objectId='token-0005')
+        self.assertEqual([len(self.markers()[key]['props']['label']) for key in ('token-0004', 'token-0005')], [40, 40])
+        self.add('token-0006', x=0.2)
+        self.act('duplicate', sourceId='token-0006', objectId='token-0007')
+        self.assertEqual(self.markers()['token-0007']['props']['label'], '')
+
+    def test_locked_tokens_stay_put_and_undo_never_reverses_a_later_move(self):
+        self.prepare()
+        self.add()
+        self.act('update', objectId='token-0001', props={'locked': True})
+        self.assertIn('locked', self.refused('move', objectId='token-0001', x=0.1, y=0.1))
+        self.act('duplicate', sourceId='token-0001', objectId='token-0002')
+        self.assertFalse(self.markers()['token-0002']['props']['locked'])
+        self.act('update', objectId='token-0001', props={'locked': False})
+        self.act('move', objectId='token-0001', x=0.1, y=0.1)
+        self.act('move', player=self.second, objectId='token-0001', x=0.2, y=0.2)
+        undo = {'objectId': 'token-0001', 'x': 0.5, 'y': 0.5}
+        self.assertIn('moved since', self.refused('move', expect={'x': 0.1, 'y': 0.1}, **undo))
+        self.act('move', expect={'x': 0.2, 'y': 0.2}, **undo)
+        self.assertEqual(self.markers()['token-0001']['x'], 0.5)
+
+    def test_removed_tokens_can_be_restored_and_reject_changes(self):
+        self.prepare()
+        self.add()
+        self.add('token-0002', x=0.7)
+        self.act('move', x=0.3, y=0.3)
+        both = ['token-0001', 'token-0002']
+        removed = self.act('remove', objectIds=both)
+        self.assertEqual(self.markers(), {})
+        self.assertIn(self.upper, removed['tokens'])
+        self.assertEqual(self.act('remove', objectIds=both)['revision'], removed['revision'])
+        for op, fields in (('move', {'x': 0.1, 'y': 0.1}), ('update', {'props': {'label': 'x'}})):
+            self.assertIn('removed', self.refused(op, objectId='token-0001', **fields))
+        self.add()
+        self.assertEqual(self.markers(), {}, 'a retried create does not bring a removed token back')
+        self.act('restore', objectIds=both)
+        self.assertEqual(sorted(self.markers()), both)
+
+    def test_token_size_is_shared_per_map(self):
+        self.prepare()
+        self.assertEqual(self.act('scale', scale=0.08)['scales'], {self.upper: 0.08})
+        for bad in (0, 0.5, '0.1', True, None):
+            self.assertIn('slider', self.refused('scale', scale=bad))
+        server.initialize()
+        self.assertEqual(self.api(f'/api/saves/{self.save_id}/map')['scales'], {self.upper: 0.08})
+
+    def test_a_map_holds_a_limited_number_of_tokens(self):
+        self.prepare()
+        with patch('table_map.MAX_OBJECTS', 2):
+            self.add()
+            self.add('token-0002')
+            self.assertIn('Remove some', self.refused('create', objectId='token-0003', x=0.5, y=0.5))
+            self.assertIn('Remove some', self.refused('duplicate', objectId='token-0003', sourceId='token-0001'))
+            self.act('remove', objectIds=['token-0001'])
+            self.add('token-0003')
+            self.assertIn('Remove some', self.refused('restore', objectIds=['token-0001']))
+
+    def test_markers_on_hidden_maps_are_not_sent_or_changed(self):
+        self.prepare()
+        self.add(label='Secret')
+        with server.LOCK, server.db() as conn:
+            conn.execute('DELETE FROM revealed_assets WHERE save_id=?', (self.save_id,))
+        self.assertNotIn('Secret', json.dumps(self.api(f'/api/saves/{self.save_id}')))
+        self.assertIn('revealed', self.refused('move', objectId='token-0001', x=0.1, y=0.1))
 
 
 if __name__ == '__main__':

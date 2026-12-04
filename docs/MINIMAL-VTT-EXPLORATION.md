@@ -1,8 +1,8 @@
 # Minimal VTT exploration
 
 **Status:** First slice implemented (shared map panel and one manually moved
-party token). Of the combat map plan below, step 1 (changes 1A and 1B) is built;
-step 2 is agreed and planned. Later steps remain exploration only.  
+party token). Of the combat map plan below, step 1 (changes 1A and 1B) and change
+2A are built; 2B and 2C are agreed and planned. Later steps remain exploration only.  
 **Date:** November 9, 2026 (first slice built November 13, 2026)
 
 ## Purpose
@@ -193,7 +193,7 @@ the map shows what humans decide and never decides anything.
 | Step | Contents | State |
 |---|---|---|
 | 1 | Docs, general map objects, faster map updates | Done |
-| 2 | Marker tokens, party deployment, combat layout | Planned |
+| 2 | Marker tokens, party deployment, combat layout | 2A built; 2B and 2C planned |
 | 3 | Turn-order list in the sidebar, linked to tokens | Outline only |
 | 4 | Grid calibration, ruler, snapping, area-of-effect templates | Outline only |
 | 5 | Manual fog of war | Outline only |
@@ -270,7 +270,7 @@ Delay through the Cloudflare tunnel has not been measured.
 
 ## Step 2: tokens and combat layout
 
-### 2A. Marker tokens
+### 2A. Marker tokens (built December 3, 2026)
 
 - **Add token:** label (up to 40 characters, shown under the token), color from
   a fixed palette, symbol (letter, number, or built-in icon), size (1, 2, 3, or
@@ -296,6 +296,24 @@ Delay through the Cloudflare tunnel has not been measured.
 
 **Done when:** two browsers can build and move a monster group; tokens survive
 restart and map switching; invalid input is rejected.
+
+**As built**, where it adds to or differs from the list above:
+
+- **+ Token** places a new token in the middle of the current view. Selecting a
+  token shows Edit, Duplicate, Lock, and Remove in a bar over the top of the map,
+  so the map does not shift under the pointer.
+- With no symbol chosen, a token shows the first letter of its label and any
+  trailing number ("Goblin 2" shows G2).
+- The server numbers duplicates and places each copy in the nearest free spot
+  beside its source. A copy starts unlocked.
+- One **Undo** button reverses this browser's last move, removal, or clear. It
+  and **Clear markers** are disabled, not hidden, when they do not apply. Clear
+  leaves the party token.
+- Token size is stored per map in `saves.map_token_scales` and sets marker
+  tokens only; the party token is unchanged.
+- Long labels on adjacent tokens can overlap.
+- Checked locally in one browser, including simulated touch input. Not yet
+  tried on a touch device or with two devices.
 
 ### 2B. Deploy and gather the party
 

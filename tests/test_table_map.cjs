@@ -1,6 +1,6 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {MapLink,newerMap,fitView,toImage,toStage,zoomAt,pinchView}=require('../web/js/table-map.js');
+const {MapLink,newerMap,symbolText,markerPixels,fitView,toImage,toStage,zoomAt,pinchView}=require('../web/js/table-map.js');
 
 const close=(actual,expected)=>assert.ok(Math.abs(actual-expected)<1e-9,`${actual} != ${expected}`);
 
@@ -19,9 +19,23 @@ test('token coordinates are the same at any pan or zoom',()=>{
   }
 });
 
-test('dragging past the edge keeps the token on the map',()=>{
+test('a token can be parked beside the map but not lost far from it',()=>{
   const view={scale:1,x:10,y:10};
-  assert.deepEqual(toImage(view,100,100,-50,500),{x:0,y:1});
+  assert.deepEqual(toImage(view,100,100,0,125),{x:-0.1,y:1.15});
+  assert.deepEqual(toImage(view,100,100,-50,500),{x:-0.25,y:1.25});
+});
+
+test('a token shows its icon, its characters, or the first letter of its label',()=>{
+  assert.equal(symbolText({symbol:'icon:skull',label:'Goblin'}),'☠');
+  assert.equal(symbolText({symbol:'G2',label:'Goblin'}),'G2');
+  assert.equal(symbolText({symbol:'',label:'goblin'}),'G');
+  assert.equal(symbolText({symbol:'',label:'Goblin 12'}),'G12');
+  assert.equal(symbolText({symbol:'',label:''}),'');
+});
+
+test('tokens scale with the map but stay big enough to grab',()=>{
+  close(markerPixels({scale:2},1000,0.04,2),160);
+  assert.equal(markerPixels({scale:0.01},1000,0.04,1),14);
 });
 
 test('zooming keeps the spot under the cursor in place and respects limits',()=>{

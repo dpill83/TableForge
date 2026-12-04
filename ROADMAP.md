@@ -501,7 +501,7 @@ These are non-goals unless future playtesting creates a specific need.
 
 - [x] shared map with one movable party token
 - [x] step 1: general map objects and faster map updates
-- [ ] step 2: marker tokens, party deployment, combat layout
+- [ ] step 2: marker tokens (done), party deployment, combat layout
 - [ ] step 3: turn-order list linked to tokens
 - [ ] step 4: grid calibration, ruler, area-of-effect templates
 - [ ] step 5: manual fog of war

@@ -652,13 +652,18 @@ table map adds:
 
 - `saves.table_map_asset_id`: the map everyone is viewing, or NULL
 - `saves.map_revision`: advances in the same transaction as every map change
+- `saves.map_token_scales`: JSON of map id to the width of one token space, as a
+  fraction of the image width
 - `map_objects`: one row per object per map, keyed by save, map, and object id,
-  with its kind, 0..1 image coordinates, display properties (JSON), who created
-  and last updated it, and removal attribution. Removal keeps the row.
+  with its kind, image coordinates (0..1 is the image; -0.25..1.25 is allowed for
+  parking beside it), display properties (JSON), who created and last updated it,
+  and removal attribution. Removal keeps the row.
 
 The party marker is the object with id `party`. Older saves kept it in
 `map_tokens`; startup copies those rows once and leaves that table unread, so
-restored older backups migrate the same way. Only objects on revealed maps are
+restored older backups migrate the same way. Added tokens have kind `marker`,
+with `label`, `color`, `symbol` (up to two characters or `icon:<name>`), `size`
+(1 to 4 spaces), and `locked` in their properties. Only objects on revealed maps are
 sent to players. See `MINIMAL-VTT-EXPLORATION.md`.
 
 ---

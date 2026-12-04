@@ -8,11 +8,23 @@ objects, and each object is stored separately. The last committed move wins.
 from contextlib import contextmanager
 import json
 import math
+import re
 import threading
 import time
 
 # Each map has at most one party marker, always under this object id.
 PARTY = 'party'
+# Pieces players add: characters, monsters, scenery.
+MARKER = 'marker'
+COLORS = ('gold', 'red', 'orange', 'green', 'teal', 'blue', 'purple', 'pink', 'gray', 'black')
+ICONS = ('skull', 'sword', 'star', 'heart', 'flag', 'shield', 'fire', 'paw')
+NEW_MARKER = {'label': '', 'color': 'gold', 'symbol': '', 'size': 1, 'locked': False}
+MAX_LABEL = 40
+MAX_OBJECTS = 200
+# Positions may run a quarter of the image past each edge, to park waiting pieces.
+LOWEST, HIGHEST = -0.25, 1.25
+# Width of one space as a fraction of the image width, until maps have a calibrated grid.
+DEFAULT_SCALE, MIN_SCALE, MAX_SCALE = 0.04, 0.01, 0.15
 
 
 class Changes:
@@ -80,6 +92,8 @@ def initialize(conn):
         conn.execute('ALTER TABLE saves ADD COLUMN table_map_asset_id TEXT')
     if 'map_revision' not in columns:
         conn.execute('ALTER TABLE saves ADD COLUMN map_revision INTEGER NOT NULL DEFAULT 0')
+    if 'map_token_scales' not in columns:
+        conn.execute("ALTER TABLE saves ADD COLUMN map_token_scales TEXT NOT NULL DEFAULT '{}'")
     if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='map_tokens'").fetchone():
         # Party positions from before map_objects. The old table stays, unread; OR IGNORE
         # keeps a later move or removal from being overwritten at the next startup.
@@ -101,7 +115,8 @@ def _revealed(conn, save_id, asset_id):
 
 def current(conn, save_id):
     """Player-safe map state: only revealed maps are ever referenced."""
-    save = conn.execute('SELECT table_map_asset_id,map_revision FROM saves WHERE id=?', (save_id,)).fetchone()
+    save = conn.execute('SELECT table_map_asset_id,map_revision,map_token_scales FROM saves WHERE id=?',
+                        (save_id,)).fetchone()
     asset_id = save['table_map_asset_id'] if save else None
     objects, tokens = {}, {}
     for row in conn.execute(
@@ -115,16 +130,96 @@ def current(conn, save_id):
             # The party marker in the shape the current page reads.
             tokens[row['asset_id']] = {'x': row['x'], 'y': row['y'],
                                        'movedBy': row['updated_by'], 'movedAt': row['updated_at']}
+    scales = {key: value for key, value in json.loads(save['map_token_scales'] if save else '{}').items()
+              if _revealed(conn, save_id, key)}
     # Revisions are comparable only within one epoch (this server run, until a restore).
     return {'assetId': asset_id if _revealed(conn, save_id, asset_id) else None,
             'epoch': CHANGES.epoch, 'revision': save['map_revision'] if save else 0,
-            'objects': objects, 'tokens': tokens}
+            'objects': objects, 'tokens': tokens, 'scales': scales}
 
 
 def _coordinate(value):
-    if type(value) not in (int, float) or not math.isfinite(value) or not 0 <= value <= 1:
-        raise ValueError('Token position must be inside the map')
+    if type(value) not in (int, float) or not math.isfinite(value) or not LOWEST <= value <= HIGHEST:
+        raise ValueError('Token position must be on or beside the map')
     return float(value)
+
+
+def _props(raw):
+    """Validate the supplied marker fields; fields left out are not changed."""
+    if not isinstance(raw, dict) or set(raw) - set(NEW_MARKER):
+        raise ValueError('Unknown token detail')
+    props = dict(raw)
+    if 'label' in props:
+        if not isinstance(props['label'], str):
+            raise ValueError('Token labels must be text')
+        props['label'] = ' '.join(props['label'].split())
+        if len(props['label']) > MAX_LABEL:
+            raise ValueError(f'Token labels are limited to {MAX_LABEL} characters')
+    if 'color' in props and props['color'] not in COLORS:
+        raise ValueError('Choose a token color from the list')
+    if 'symbol' in props:
+        if not isinstance(props['symbol'], str):
+            raise ValueError('Token symbols must be text')
+        if props['symbol'].startswith('icon:'):
+            if props['symbol'][5:] not in ICONS:
+                raise ValueError('Choose a token icon from the list')
+        else:
+            props['symbol'] = props['symbol'].strip()
+            if len(props['symbol']) > 2 or not props['symbol'].isprintable():
+                raise ValueError('Token symbols are one or two characters')
+    if 'size' in props and (type(props['size']) is not int or not 1 <= props['size'] <= 4):
+        raise ValueError('Token size is 1 to 4 spaces')
+    if 'locked' in props and type(props['locked']) is not bool:
+        raise ValueError('A token is either locked or unlocked')
+    return props
+
+
+def _new_id(value):
+    # The page chooses ids, so a retried request cannot add a second token.
+    if not isinstance(value, str) or value == PARTY or not re.fullmatch(r'[A-Za-z0-9-]{8,64}', value):
+        raise ValueError('Choose a new token id')
+    return value
+
+
+def _find(conn, save_id, asset_id, object_id):
+    if not isinstance(object_id, str):
+        return None
+    return conn.execute('SELECT * FROM map_objects WHERE save_id=? AND asset_id=? AND id=?',
+                        (save_id, asset_id, object_id)).fetchone()
+
+
+def _marker(conn, save_id, asset_id, object_id):
+    row = _find(conn, save_id, asset_id, object_id)
+    if not row or row['kind'] != MARKER:
+        raise ValueError('Choose a token on this map')
+    if row['removed_at']:
+        raise ValueError('That token was removed from the map')
+    return row
+
+
+def _active(conn, save_id, asset_id):
+    return conn.execute('SELECT * FROM map_objects WHERE save_id=? AND asset_id=? AND removed_at IS NULL',
+                        (save_id, asset_id)).fetchall()
+
+
+def _require_room(conn, save_id, asset_id, adding=1):
+    if len(_active(conn, save_id, asset_id)) + adding > MAX_OBJECTS:
+        raise ValueError(f'A map holds up to {MAX_OBJECTS} tokens. Remove some first.')
+
+
+def _scales(conn, save_id):
+    return json.loads(conn.execute('SELECT map_token_scales FROM saves WHERE id=?', (save_id,)).fetchone()[0])
+
+
+def _insert(conn, save_id, asset_id, object_id, kind, x, y, props, player_id, stamp):
+    conn.execute('INSERT INTO map_objects (save_id,asset_id,id,kind,x,y,props,created_by,updated_by,updated_at) '
+                 'VALUES (?,?,?,?,?,?,?,?,?,?)',
+                 (save_id, asset_id, object_id, kind, x, y, json.dumps(props), player_id, player_id, stamp))
+
+
+def _set_props(conn, row, props, player_id, stamp):
+    conn.execute('UPDATE map_objects SET props=?,updated_by=?,updated_at=? WHERE save_id=? AND asset_id=? AND id=?',
+                 (json.dumps(props), player_id, stamp, row['save_id'], row['asset_id'], row['id']))
 
 
 def _move(conn, save_id, asset_id, player_id, payload, stamp):
@@ -134,26 +229,124 @@ def _move(conn, save_id, asset_id, player_id, payload, stamp):
     if not isinstance(object_id, str):
         raise ValueError('Choose a token on this map')
     x, y = _coordinate(payload.get('x')), _coordinate(payload.get('y'))
-    row = conn.execute('SELECT removed_at FROM map_objects WHERE save_id=? AND asset_id=? AND id=?',
-                       (save_id, asset_id, object_id)).fetchone()
-    if row and not row['removed_at']:
+    row = _find(conn, save_id, asset_id, object_id)
+    if row and row['removed_at']:
+        raise ValueError('That token was removed from the map')
+    if row:
+        if json.loads(row['props']).get('locked'):
+            raise ValueError('That token is locked')
+        expected = payload.get('expect')
+        # Undo names where it expects the token, so it never reverses a later move.
+        if expected is not None and (not isinstance(expected, dict)
+                                     or (expected.get('x'), expected.get('y')) != (row['x'], row['y'])):
+            raise ValueError('That token has moved since')
         conn.execute('UPDATE map_objects SET x=?,y=?,updated_by=?,updated_at=? '
                      'WHERE save_id=? AND asset_id=? AND id=?',
                      (x, y, player_id, stamp, save_id, asset_id, object_id))
-    elif row:
-        raise ValueError('That token was removed from the map')
     elif object_id == PARTY:
         # Moving the party marker for the first time places it.
-        conn.execute('INSERT INTO map_objects (save_id,asset_id,id,kind,x,y,created_by,updated_by,updated_at) '
-                     'VALUES (?,?,?,?,?,?,?,?,?)',
-                     (save_id, asset_id, PARTY, PARTY, x, y, player_id, player_id, stamp))
+        _insert(conn, save_id, asset_id, PARTY, PARTY, x, y, {}, player_id, stamp)
     else:
         raise ValueError('Choose a token on this map')
     touch(conn, save_id)
 
 
+def _create(conn, save_id, asset_id, player_id, payload, stamp):
+    object_id = _new_id(payload.get('objectId'))
+    if _find(conn, save_id, asset_id, object_id):
+        return
+    x, y = _coordinate(payload.get('x')), _coordinate(payload.get('y'))
+    props = {**NEW_MARKER, **_props(payload.get('props', {}))}
+    _require_room(conn, save_id, asset_id)
+    _insert(conn, save_id, asset_id, object_id, MARKER, x, y, props, player_id, stamp)
+    touch(conn, save_id)
+
+
+def _edit(conn, save_id, asset_id, player_id, payload, stamp):
+    row = _marker(conn, save_id, asset_id, payload.get('objectId'))
+    before = json.loads(row['props'])
+    after = {**before, **_props(payload.get('props'))}
+    if after != before:
+        _set_props(conn, row, after, player_id, stamp)
+        touch(conn, save_id)
+
+
+def _free_spot(conn, save_id, asset_id, source, step):
+    """The nearest unoccupied x beside a token, to the right first."""
+    taken = [(row['x'], row['y']) for row in _active(conn, save_id, asset_id)]
+    for distance in range(1, MAX_OBJECTS + 1):
+        for x in (source['x'] + distance * step, source['x'] - distance * step):
+            if LOWEST <= x <= HIGHEST and not any(
+                    abs(x - tx) < step / 2 and abs(source['y'] - ty) < step / 2 for tx, ty in taken):
+                return x
+    return source['x']
+
+
+def _duplicate(conn, save_id, asset_id, player_id, payload, stamp):
+    object_id = _new_id(payload.get('objectId'))
+    if _find(conn, save_id, asset_id, object_id):
+        return
+    source = _marker(conn, save_id, asset_id, payload.get('sourceId'))
+    _require_room(conn, save_id, asset_id)
+    original = json.loads(source['props'])
+    props = {**original, 'locked': False}
+    if props['label']:
+        # "Goblin" becomes "Goblin 1" beside its copy "Goblin 2".
+        numbered = re.fullmatch(r'(.*\S) (\d{1,6})', props['label'])
+        base = numbered[1] if numbered else props['label']
+        pattern = re.compile(re.escape(base) + r' (\d{1,6})')
+        used = [int(found[1]) for row in _active(conn, save_id, asset_id)
+                if (found := pattern.fullmatch(json.loads(row['props']).get('label', '')))]
+        number = max(used, default=0) + 1
+
+        def named(n):
+            return f'{base[:MAX_LABEL - len(str(n)) - 1].rstrip()} {n}'
+
+        if not numbered:
+            _set_props(conn, source, {**original, 'label': named(number)}, player_id, stamp)
+            number += 1
+        props['label'] = named(number)
+    step = _scales(conn, save_id).get(asset_id, DEFAULT_SCALE) * props['size']
+    x = _free_spot(conn, save_id, asset_id, source, step)
+    _insert(conn, save_id, asset_id, object_id, MARKER, x, source['y'], props, player_id, stamp)
+    touch(conn, save_id)
+
+
+def _remove_or_restore(conn, save_id, asset_id, player_id, payload, stamp):
+    ids = payload.get('objectIds')
+    if not isinstance(ids, list) or not 1 <= len(ids) <= MAX_OBJECTS:
+        raise ValueError('Choose tokens on this map')
+    rows = [_find(conn, save_id, asset_id, object_id) for object_id in ids]
+    if any(not row or row['kind'] != MARKER for row in rows):
+        raise ValueError('Choose tokens on this map')
+    removing = payload['op'] == 'remove'
+    # Tokens already in the requested state are left alone, so retries are harmless.
+    changing = {row['id'] for row in rows if bool(row['removed_at']) != removing}
+    if not changing:
+        return
+    if not removing:
+        _require_room(conn, save_id, asset_id, len(changing))
+    for object_id in changing:
+        conn.execute('UPDATE map_objects SET removed_by=?,removed_at=?,updated_by=?,updated_at=? '
+                     'WHERE save_id=? AND asset_id=? AND id=?',
+                     (player_id if removing else None, stamp if removing else None, player_id, stamp,
+                      save_id, asset_id, object_id))
+    touch(conn, save_id)
+
+
+def _rescale(conn, save_id, asset_id, payload):
+    scale = payload.get('scale')
+    if type(scale) not in (int, float) or not math.isfinite(scale) or not MIN_SCALE <= scale <= MAX_SCALE:
+        raise ValueError('Choose a token size within the slider range')
+    scales = _scales(conn, save_id)
+    if scales.get(asset_id) != scale:
+        scales[asset_id] = scale
+        conn.execute('UPDATE saves SET map_token_scales=? WHERE id=?', (json.dumps(scales), save_id))
+        touch(conn, save_id)
+
+
 def update(conn, save_id, player_id, session_id, payload, stamp):
-    """Select the shared map or move an object on a map. Any player may do either."""
+    """Select the shared map or change the objects on a map. Any player may do either."""
     asset_id = payload.get('assetId')
     if not _revealed(conn, save_id, asset_id):
         raise ValueError('Choose a map that has been revealed to the party')
@@ -171,5 +364,15 @@ def update(conn, save_id, player_id, session_id, payload, stamp):
                                                   json.dumps({'assetId': asset_id}), stamp))
     elif op == 'move':
         _move(conn, save_id, asset_id, player_id, payload, stamp)
+    elif op == 'create':
+        _create(conn, save_id, asset_id, player_id, payload, stamp)
+    elif op == 'update':
+        _edit(conn, save_id, asset_id, player_id, payload, stamp)
+    elif op == 'duplicate':
+        _duplicate(conn, save_id, asset_id, player_id, payload, stamp)
+    elif op in ('remove', 'restore'):
+        _remove_or_restore(conn, save_id, asset_id, player_id, payload, stamp)
+    elif op == 'scale':
+        _rescale(conn, save_id, asset_id, payload)
     else:
         raise ValueError('Unknown table map action')
