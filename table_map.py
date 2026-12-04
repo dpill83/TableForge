@@ -5,11 +5,64 @@ Positions are normalized image coordinates (0..1 from the top-left corner), so
 they do not depend on any viewer's zoom or screen size. Each map keeps its own
 objects, and each object is stored separately. The last committed move wins.
 """
+from contextlib import contextmanager
 import json
 import math
+import threading
+import time
 
 # Each map has at most one party marker, always under this object id.
 PARTY = 'party'
+
+
+class Changes:
+    """Wakes live map viewers. It carries no data: each viewer rereads its own save.
+
+    Callers hold the server lock while changing the map, and viewers take that lock
+    to read, so a viewer woken before the commit still reads the committed map.
+    """
+
+    def __init__(self):
+        self.condition = threading.Condition()
+        self.count = 0
+        self.listeners = 0
+        self.epoch = 0
+        self._new_epoch()
+
+    def _new_epoch(self):
+        # Epochs increase, so a browser can tell a late reply from a superseded
+        # database apart from news of its replacement. The clock orders restarts.
+        self.epoch = max(time.time_ns() // 1_000_000, self.epoch + 1)
+
+    @contextmanager
+    def subscribe(self, limit=48):
+        with self.condition:
+            subscribed = self.listeners < limit
+            self.listeners += int(subscribed)
+        try:
+            yield subscribed
+        finally:
+            with self.condition:
+                self.listeners -= int(subscribed)
+
+    def wake(self):
+        with self.condition:
+            self.count += 1
+            self.condition.notify_all()
+
+    def reset(self):
+        """The database was replaced: revisions may repeat or go backwards."""
+        with self.condition:
+            self._new_epoch()
+        self.wake()
+
+    def wait(self, seen, timeout):
+        with self.condition:
+            self.condition.wait_for(lambda: self.count != seen, timeout)
+            return self.count
+
+
+CHANGES = Changes()
 
 
 def initialize(conn):
@@ -38,6 +91,7 @@ def initialize(conn):
 def touch(conn, save_id):
     """Advance the map revision, in the same transaction as the change it counts."""
     conn.execute('UPDATE saves SET map_revision=map_revision+1 WHERE id=?', (save_id,))
+    CHANGES.wake()
 
 
 def _revealed(conn, save_id, asset_id):
@@ -61,8 +115,10 @@ def current(conn, save_id):
             # The party marker in the shape the current page reads.
             tokens[row['asset_id']] = {'x': row['x'], 'y': row['y'],
                                        'movedBy': row['updated_by'], 'movedAt': row['updated_at']}
+    # Revisions are comparable only within one epoch (this server run, until a restore).
     return {'assetId': asset_id if _revealed(conn, save_id, asset_id) else None,
-            'revision': save['map_revision'] if save else 0, 'objects': objects, 'tokens': tokens}
+            'epoch': CHANGES.epoch, 'revision': save['map_revision'] if save else 0,
+            'objects': objects, 'tokens': tokens}
 
 
 def _coordinate(value):
@@ -107,6 +163,8 @@ def update(conn, save_id, player_id, session_id, payload, stamp):
                                'table_map_asset_id IS NOT ?', (asset_id, save_id, asset_id)).rowcount
         if changed:
             touch(conn, save_id)
+            # Choosing the map is table news; moving objects on it is not.
+            conn.execute('UPDATE saves SET updated_at=? WHERE id=?', (stamp, save_id))
         if changed and session_id:
             conn.execute('INSERT INTO session_events (save_id,session_id,player_id,kind,body,created_at) '
                          'VALUES (?,?,?,?,?,?)', (save_id, session_id, player_id, 'table_map_selected',
@@ -115,4 +173,3 @@ def update(conn, save_id, player_id, session_id, payload, stamp):
         _move(conn, save_id, asset_id, player_id, payload, stamp)
     else:
         raise ValueError('Unknown table map action')
-    conn.execute('UPDATE saves SET updated_at=? WHERE id=?', (stamp, save_id))
