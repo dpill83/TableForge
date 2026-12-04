@@ -295,6 +295,15 @@
       this.paint();this.onMove(item.id,{...item.position},before);
     }
   }
-  const api={CONDITIONS,markWords,markBadges,TableMapView,MapLink,newerMap,COLORS,ICONS,DEFAULT_SCALE,initials,symbolText,markerPixels,fitView,toImage,toStage,zoomAt,pinchView};
+  // What a key press asks of the map: 'remove' the selection, 'undo' the last
+  // change, or nothing. Keys typed into a field belong to the field.
+  const keyCommand=event=>{
+    if(event.defaultPrevented||event.repeat||event.altKey||event.shiftKey)return null;
+    if(event.target?.isContentEditable||event.target?.closest?.('input,textarea,select'))return null;
+    const command=event.ctrlKey||event.metaKey;
+    if(!command&&(event.key==='Delete'||event.key==='Backspace'))return 'remove';
+    return command&&event.key?.toLowerCase()==='z'?'undo':null;
+  };
+  const api={keyCommand,CONDITIONS,markWords,markBadges,TableMapView,MapLink,newerMap,COLORS,ICONS,DEFAULT_SCALE,initials,symbolText,markerPixels,fitView,toImage,toStage,zoomAt,pinchView};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.TableForgeMap=api;
 })(typeof window==='undefined'?globalThis:window);
