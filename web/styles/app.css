@@ -328,14 +328,13 @@ textarea{padding:10px;resize:none}
   min-height:0;
   position:relative;
   display:grid;
-  --sidebar-w:260px;--map-w:0px;
-  grid-template-columns:var(--sidebar-w) minmax(0,1fr) var(--map-w);
+  --sidebar-w:260px;
+  grid-template-columns:var(--sidebar-w) minmax(0,1fr) 0px;
   grid-template-rows:minmax(0,1fr) auto;
 }
 #leftSidebar{grid-column:1;grid-row:1/-1}
 .workarea.sidebar-collapsed{--sidebar-w:0px}
 .workarea.sidebar-collapsed #leftSidebar{visibility:hidden;border-right:0}
-.workarea.map-open{--map-w:var(--map-size,clamp(300px,32vw,600px))}
 .sidebar{
   min-width:0;overflow:auto;overscroll-behavior:contain;background:#111419;border-right:1px solid var(--border);
 }
@@ -976,8 +975,10 @@ a.btn{text-decoration:none;display:inline-flex;align-items:center}
   background:#0b0d10;border-left:1px solid var(--border)
 }
 .map-panel.hidden{display:none}
-.map-resize{position:absolute;left:-4px;top:0;bottom:0;width:8px;cursor:col-resize;z-index:5;touch-action:none}
-.map-resize:hover,.map-resize.active{background:rgba(201,154,87,.25)}
+.map-head{grid-row:1}
+.map-tools{grid-row:2}
+.map-stage,.turn-panel{grid-row:3;grid-column:1}
+.map-status{grid-row:4}
 .map-head{display:flex;gap:6px;align-items:center;padding:8px;border-bottom:1px solid var(--border);min-width:0}
 .map-head select{flex:1;min-width:0;width:auto}
 .map-stage{position:relative;overflow:hidden;touch-action:none;cursor:grab;user-select:none}
@@ -1022,10 +1023,22 @@ a.btn{text-decoration:none;display:inline-flex;align-items:center}
 .map-marker.dragging{cursor:grabbing;z-index:4}
 .map-marker.pending{opacity:.75}
 .map-marker.turn .map-marker-face{box-shadow:0 0 0 3px #ffd36b,0 0 14px 6px rgba(255,200,80,.75)}
-.turn-panel{margin:6px 0}
-.turn-panel.hidden,.party-list.hidden{display:none}
-.turn-head{display:flex;align-items:center;gap:6px;padding:2px 2px 6px}
-.turn-head strong{flex:1;font-size:13px}
+/* Turn order floats over the map's upper left and folds to one line. */
+.turn-panel{
+  align-self:start;justify-self:start;z-index:4;width:250px;max-width:calc(100% - 20px);max-height:calc(100% - 20px);
+  margin:10px;padding:8px;display:flex;flex-direction:column;overflow:hidden;
+  background:rgba(14,17,22,.94);border:1px solid var(--border2);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.45)
+}
+.turn-panel.hidden{display:none}
+.turn-head{display:flex;align-items:center;gap:6px}
+.turn-toggle{flex:1;min-width:0;display:flex;align-items:center;gap:6px;padding:2px;border:0;background:none;color:var(--text);font:inherit;text-align:left;cursor:pointer}
+.turn-toggle strong{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.turn-caret{flex:none;color:var(--muted);transition:transform .15s}
+.turn-panel.collapsed{width:auto}
+.turn-panel.collapsed .turn-toggle{flex:0 1 auto}
+.turn-panel.collapsed .turn-caret{transform:rotate(-90deg)}
+.turn-body{min-height:0;overflow:auto;margin-top:8px}
+.turn-panel.collapsed .turn-body{display:none}
 .turn-list{list-style:none;margin:0;padding:0;display:grid;gap:4px}
 .turn-entry{display:flex;align-items:center;gap:6px;padding:5px 6px;border:1px solid var(--border);border-radius:8px}
 .turn-entry.current{border-color:#ffd36b;background:#2a2417}
@@ -1040,9 +1053,7 @@ a.btn{text-decoration:none;display:inline-flex;align-items:center}
 .turn-bar.hidden{display:none}
 .turn-summary{font-size:13px}
 .turn-summary.hidden{display:none}
-/* The sidebar holds Next; offer it by the combat status only when that is put away. */
-.draft-notice .turn-next-bar{display:none}
-.workarea.sidebar-collapsed .draft-notice .turn-next-bar:not(.hidden){display:inline-block}
+.turn-next-bar.hidden{display:none}
 .map-swatches{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 10px}
 .map-swatches label{display:inline-block;width:auto;margin:0}
 .map-swatches input{position:absolute;opacity:0;width:1px;height:1px}
@@ -1056,19 +1067,12 @@ a.btn{text-decoration:none;display:inline-flex;align-items:center}
 .map-empty.hidden{display:none}
 .map-status{min-height:28px;padding:5px 10px;font-size:12px;color:var(--muted);border-top:1px solid var(--border)}
 .map-status.error{color:#f0a3a3}
-@media(max-width:900px){
-  /* Phones and narrow windows: the map covers the chat until closed. */
-  .workarea.map-open{--map-w:0px}
-  .map-panel{grid-column:2/-1;grid-row:1;position:absolute;inset:0;z-index:9;border-left:0}
-  .map-resize{display:none}
-}
 /* Map view: the table map holds the center and chat is a narrow column beside it.
    The composer stays along the bottom, under both. */
 .view-toggle{flex:none;white-space:nowrap}
 .view-toggle.unread{border-color:var(--accent);color:#f1d9b4}
 .workarea.map-view{--chat-w:clamp(300px,28vw,420px);grid-template-columns:var(--sidebar-w) minmax(0,1fr) var(--chat-w)}
 .workarea.map-view .map-panel{grid-column:2;grid-row:1;border-left:0}
-.workarea.map-view .map-resize{display:none}
 .workarea.map-view .main-chat{grid-column:3;grid-row:1;border-left:1px solid var(--border)}
 .workarea.map-view .composer-wrap{grid-column:2/-1}
 .workarea.map-view .feed{padding-left:10px;padding-right:10px}

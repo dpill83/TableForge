@@ -215,19 +215,6 @@
         <div class="sidebar-inner">
           <button class="nav-item active" id="showTable" type="button"><span class="nav-symbol">#</span>table</button>
           <div id="partyList" class="party-list" aria-label="Party"></div>
-          <section id="turnPanel" class="turn-panel hidden" aria-label="Turn order">
-            <div class="turn-head">
-              <strong id="turnRound">Turn order</strong>
-              <button class="btn small" id="turnBack" type="button">Back</button>
-              <button class="btn small primary" id="turnNext" type="button">Start</button>
-            </div>
-            <ol id="turnList" class="turn-list"></ol>
-            <div class="turn-actions">
-              <button class="btn small" id="turnAdd" type="button">+ Combatant</button>
-              <button class="btn small" id="turnParty" type="button">Add party</button>
-            </div>
-            <p id="turnStatus" class="turn-status" role="status"></p>
-          </section>
 
           <details class="sidebar-section" open>
             <summary class="section-title">Reference</summary>
@@ -300,7 +287,6 @@
       </main>
 
       <section id="mapPanel" class="map-panel hidden" aria-label="Table map">
-        <div id="mapResize" class="map-resize" role="separator" aria-orientation="vertical" aria-label="Resize table map" title="Drag to resize"></div>
         <header class="map-head">
           <select id="mapSelect" aria-label="Shared table map"></select>
           <button class="btn small" id="mapPlace" type="button">Place party token</button>
@@ -330,6 +316,21 @@
           <button id="mapToken" class="map-token hidden" type="button" aria-label="Party token. Drag, or use the arrow keys, to move it for everyone."><span aria-hidden="true">◆</span></button>
           <div id="mapEmpty" class="map-empty hidden"></div>
         </div>
+        <section id="turnPanel" class="turn-panel hidden" aria-label="Turn order">
+          <div class="turn-head">
+            <button class="turn-toggle" id="turnToggle" type="button" aria-controls="turnBody" aria-expanded="true" title="Show or hide the turn order"><span class="turn-caret" aria-hidden="true">▾</span><strong id="turnRound">Turn order</strong></button>
+            <button class="btn small" id="turnBack" type="button">Back</button>
+            <button class="btn small primary" id="turnNext" type="button">Start</button>
+          </div>
+          <div id="turnBody" class="turn-body">
+            <ol id="turnList" class="turn-list"></ol>
+            <div class="turn-actions">
+              <button class="btn small" id="turnAdd" type="button">+ Combatant</button>
+              <button class="btn small" id="turnParty" type="button">Add party</button>
+            </div>
+            <p id="turnStatus" class="turn-status" role="status"></p>
+          </div>
+        </section>
         <div id="mapStatus" class="map-status" aria-live="polite"></div>
       </section>
 

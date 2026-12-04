@@ -166,9 +166,9 @@ until implementation is requested.
 
 ## First slice as built
 
-- **Opening it:** Tools → Map toggles a resizable panel beside the chat. On
-  narrow screens it covers the chat until closed. Each viewer's open/closed
-  state and panel width are remembered in their own browser.
+- **Opening it:** first built as a resizable panel beside the chat. Since
+  December 4, 2026, **Tools → Map** opens the map view instead (see "Map view
+  and turn order revised" below).
 - **Choosing the map:** the panel lists only maps already revealed to the party.
   Any player can switch the shared map; Pilot Mode's GM Map dialog also offers
   "Show on table map" for revealed images. Revealing still requires Pilot Mode.
@@ -372,8 +372,8 @@ reporting, and takeover behave as before; layout tests cover the transitions.
   switches by itself.
 - The chosen view is remembered per save in each browser, so a refresh keeps it.
   A browser that first opens a fight in progress gets the map view.
-- Leaving the map view restores the side map panel as it was. **Tools → Map** and
-  the panel's ✕ also leave the map view. Searching brings put-away chat back.
+- **Tools → Map** and the panel's ✕ also leave the map view. Searching brings
+  put-away chat back. (Revised December 4, 2026; see below.)
 - Below 900px, chat starts put away. Below 620px the header drops the app name
   and shrinks search until it is used.
 - Checked locally in one browser: a fight from handoff through aftermath, chat
@@ -384,8 +384,9 @@ reporting, and takeover behave as before; layout tests cover the transitions.
 ### 3. Turn order (built December 3, 2026)
 
 - While humans resolve a fight (including while the outcome is being written),
-  the turn order replaces the party list in the sidebar. Any player may change
-  it; Pilot Mode is not needed.
+  the table keeps a turn order. Any player may change it; Pilot Mode is not
+  needed. First built in the sidebar in place of the party list; since
+  December 4, 2026 it floats over the map (see below).
 - Each fight starts with an empty list. **Add party** adds every character;
   **+ Combatant** adds anyone else, optionally from a token on the current map.
   A selected marker also offers **Add to turns**.
@@ -397,13 +398,30 @@ reporting, and takeover behave as before; layout tests cover the transitions.
   request names the turn it leaves, so two presses cannot skip one. Removing
   whoever is up passes the turn on.
 - The current turn's token is highlighted on the map. The combat status bar names
-  the turn, and offers **Next turn** when the sidebar is closed.
+  the turn.
 - Stored per save and encounter (`turn_orders`). It changes no Ready state, beat,
   or message and is never sent to the AI-DM. Nothing is rolled, tracked, or
   removed automatically.
 - Checked locally in one browser at desktop and phone width, including a number
   being typed while another request changed the list, and a refresh mid-fight.
   Not yet tried on a real device or with two people.
+
+### Map view and turn order revised (December 4, 2026)
+
+After the first table use:
+
+- **Tools → Map** always opens the map view, and **# table** returns to chat.
+  The sidebar marks whichever is in the center. The map is no longer shown in a
+  panel beside chat, so that panel's resize handle and remembered width are gone.
+- The map view starts with chat put away every time. **Show chat** in the header
+  still brings it beside the map, with its count of new messages.
+- The turn order is a panel over the map's upper left that folds to one line
+  (round, whose turn, Back, Next). Folding is remembered per browser; narrow
+  screens start folded. The party rows stay in the sidebar during a fight.
+- With the map out of the center (chat view or a tool), the combat status bar
+  offers **Next turn** beside the turn summary.
+- On narrow screens the sidebar overlay still stays open after choosing an item,
+  as it does for every other sidebar item.
 
 ## Outline of later steps
 

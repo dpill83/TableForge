@@ -626,13 +626,12 @@
   // Single left sidebar. Every width change TableForge makes first captures the
   // paragraph being read; a resize observer restores it after the text reflows.
   const feedAnchor=new TableForgeLayout.FeedAnchor({feed:$('feed'),isFollowing:()=>state.followLatest!==false});
-  // Which of chat or the table map holds the center on this screen. `sideOpen` is
-  // the map panel beside chat; `active` is the map view, where the map is central.
-  const layoutUi={held:null,active:false,sideOpen:false,collapsed:false,seenId:0,dismissed:false};
-  const mapTakesChatSpace=()=>{const map=$('mapPanel');return !layoutUi.active&&!map.classList.contains('hidden')&&getComputedStyle(map).position!=='absolute'?map.getBoundingClientRect().width:0;};
+  // Which of chat or the table map holds the center on this screen. `active` is
+  // the map view; the map is not shown anywhere else.
+  const layoutUi={held:null,active:false,collapsed:true,seenId:0,dismissed:false};
   let storage=null;try{storage=localStorage;}catch{/* Sidebar preferences are not remembered. */}
-  const sidebar=TableForgeLayout.createSidebar({workarea:$('workarea'),sidebar:$('leftSidebar'),toggle:$('sidebarToggle'),divider:$('sidebarResize'),storage,beforeWidthChange:()=>feedAnchor.prepare(),mapWidth:mapTakesChatSpace});
-  // Shared table map: a panel beside chat. Pan and zoom stay on this screen;
+  const sidebar=TableForgeLayout.createSidebar({workarea:$('workarea'),sidebar:$('leftSidebar'),toggle:$('sidebarToggle'),divider:$('sidebarResize'),storage,beforeWidthChange:()=>feedAnchor.prepare()});
+  // Shared table map, shown in the map view. Pan and zoom stay on this screen;
   // the chosen map and the party token are shared through the save.
   const mapUi={assets:[],assetsFor:null,triedFor:null,loading:null,loadError:'',moves:new Map(),sending:null,undo:null,previewScale:null,timer:null,status:'',error:false,selectKey:'',restoredFor:null,revealsFor:null,live:null,seen:new WeakSet()};
   // The shared map arrives in save snapshots, action replies, and live updates,
@@ -651,26 +650,15 @@
   };
   const mapAssetName=asset=>asset.name||asset.path.split('/').at(-1);
   const mapOpen=()=>!$('mapPanel').classList.contains('hidden');
-  const showMapPanel=()=>{
-    const open=layoutUi.sideOpen||layoutUi.active;
-    $('mapPanel').classList.toggle('hidden',!open);$('workarea').classList.toggle('map-open',layoutUi.sideOpen&&!layoutUi.active);sidebar.refresh();
-    document.querySelector('.ref-open[data-ref="map"]')?.classList.toggle('active',open);
-  };
-  const setMapOpen=open=>{
-    if(open!==mapOpen())feedAnchor.prepare();
-    layoutUi.sideOpen=open;showMapPanel();
-    if(state.save)try{const key=`tableforge-map-open:${state.save.save.id}`;if(open)localStorage.setItem(key,'true');else localStorage.removeItem(key);}catch{/* Per-viewer convenience only. */}
-    if(open){mapView.fit();syncTableMap(true);}
-    syncMapLink();
-  };
+  const showMapPanel=()=>{$('mapPanel').classList.toggle('hidden',!layoutUi.active);sidebar.refresh();};
   const restoreTableMap=()=>{
     const saveId=state.save?.save.id;if(!saveId||mapUi.restoredFor===saveId)return;
     mapUi.restoredFor=saveId;mapUi.assets=[];mapUi.assetsFor=null;mapUi.triedFor=null;mapUi.revealsFor=null;mapUi.status='';mapUi.live=null;mapUi.seen=new WeakSet();mapUi.moves.clear();mapUi.undo=null;mapUi.previewScale=null;mapView.setImage(null);
-    let open=false,held=null;
-    try{open=localStorage.getItem(`tableforge-map-open:${saveId}`)==='true';held=TableForgeLayout.parseView(localStorage.getItem(viewKey(saveId)));}catch{/* Starts closed, in chat. */}
-    Object.assign(layoutUi,{held,active:false,collapsed:false,seenId:latestMessageId(),dismissed:false});
+    let held=null;
+    try{held=TableForgeLayout.parseView(localStorage.getItem(viewKey(saveId)));}catch{/* Starts in chat. */}
+    Object.assign(layoutUi,{held,active:false,collapsed:true,seenId:latestMessageId(),dismissed:false});
     $('workarea').classList.remove('map-view','chat-collapsed','tool-open');$('mainChat').inert=false;
-    setMapOpen(open);
+    showMapPanel();syncMapLink();
   };
   // Moves are sent one at a time. Until the server answers, this screen keeps
   // showing each token where it was put.
@@ -826,7 +814,8 @@
   $('mapEdit').onclick=()=>{const marker=selectedMarker();if(marker)markerForm(marker);};
   $('mapLock').onclick=()=>changeSelected(marker=>({op:'update',objectId:marker.id,props:{locked:!marker.props.locked}}),'Couldn’t change the lock');
   // The shared turn order. Players type every number and press every Next.
-  const turnUi={busy:false,status:'',listKey:''};
+  const TURNS_KEY='tableforge-turns-collapsed';
+  const turnUi={busy:false,status:'',listKey:'',collapsed:null};
   const turnOrder=()=>state.save?.turnOrder||null;
   const currentTurn=()=>turnOrder()?.entries.find(entry=>entry.id===turnOrder().current)||null;
   const listedInTurns=(piece,assetId)=>!!turnOrder()?.entries.some(entry=>piece.kind==='character'?
@@ -855,15 +844,21 @@
   }).join('');
   const renderTurns=()=>{
     const order=turnOrder();
-    // During a fight the turn order takes the party list's place.
-    $('turnPanel').classList.toggle('hidden',!order);$('partyList').classList.toggle('hidden',!!order);
+    // Kept over the map; the combat status names the turn, and offers Next while the map is away.
+    const mapShown=layoutUi.active&&!$('mainChat').classList.contains('showing-tool');
+    $('turnPanel').classList.toggle('hidden',!order);
     const summary=TableForgeTurns.turnSummary(order);
     $('turnSummary').textContent=summary;$('turnSummary').classList.toggle('hidden',!summary);
-    $('turnNextBar').classList.toggle('hidden',!order?.entries.length);
-    $('turnBar').classList.toggle('hidden',!order?.entries.length);
+    $('turnNextBar').classList.toggle('hidden',!order?.entries.length||mapShown);
+    $('turnBar').classList.toggle('hidden',!summary&&(!order?.entries.length||mapShown));
     $('turnNextBar').textContent=order?.current?'Next turn':'Start turns';
     if(!order){turnUi.listKey='';turnUi.status='';return;}
-    $('turnRound').textContent=order.round?`Round ${order.round}`:'Turn order';
+    // Open by default, except on narrow screens where it would cover the map.
+    turnUi.collapsed??=flag(TURNS_KEY,!!narrowScreen?.matches);
+    $('turnPanel').classList.toggle('collapsed',turnUi.collapsed);
+    $('turnToggle').setAttribute('aria-expanded',String(!turnUi.collapsed));
+    const current=order.entries.find(entry=>entry.id===order.current);
+    $('turnRound').textContent=(order.round?`Round ${order.round}`:'Turn order')+(turnUi.collapsed&&current?` · ${current.name}`:'');
     $('turnNext').textContent=order.current?'Next':'Start';
     $('turnNext').disabled=$('turnNextBar').disabled=turnUi.busy||!order.entries.length;
     $('turnBack').disabled=turnUi.busy||!order.current||order.round===1&&order.entries[0]?.id===order.current;
@@ -914,6 +909,7 @@
   };
   $('turnNext').onclick=$('turnNextBar').onclick=()=>stepTurn('next');
   $('turnBack').onclick=()=>stepTurn('back');
+  $('turnToggle').onclick=()=>{turnUi.collapsed=!turnUi.collapsed;keepFlag(TURNS_KEY,turnUi.collapsed);renderTurns();};
   $('turnAdd').onclick=()=>turnForm(null);
   $('turnParty').onclick=()=>turnAction({op:'party'});
   $('turnList').addEventListener('click',event=>{
@@ -974,7 +970,7 @@
     mapUi.previewScale=null;renderTableMap();
   };
   const syncTableMap=async(refresh=false)=>{
-    const s=state.save;if(!s||!state.identity||!(mapOpen()||layoutUi.held?.view==='map'))return;
+    const s=state.save;if(!s||!state.identity||layoutUi.held?.view!=='map')return;
     const shared=sharedMap(),key=`${s.save.id}|${state.identity}`;
     const missing=!!shared.assetId&&!(mapUi.assetsFor===key&&mapUi.assets.some(asset=>asset.id===shared.assetId))&&mapUi.triedFor!==shared.assetId;
     // A Pilot revealing or removing a map adds a session event; refresh the list then.
@@ -990,13 +986,11 @@
     }
     renderTableMap();applyLayout();
   };
-  const FOLLOW_KEY='tableforge-follow-combat',CHAT_KEY='tableforge-map-chat-collapsed';
+  const FOLLOW_KEY='tableforge-follow-combat';
   const viewKey=saveId=>`tableforge-center-view:${saveId}`;
   const flag=(key,fallback)=>{try{const value=localStorage.getItem(key);return value===null?fallback:value==='true';}catch{return fallback;}};
   const keepFlag=(key,value)=>{try{localStorage.setItem(key,String(value));}catch{/* Not remembered. */}};
   const narrowScreen=window.matchMedia?.('(max-width:900px)');
-  // On narrow screens chat lies over the map, so the map view starts without it.
-  const startsCollapsed=()=>narrowScreen?.matches?true:flag(CHAT_KEY,false);
   const latestMessageId=()=>state.save?.messages?.at(-1)?.id||0;
   const encounterNow=()=>combatPending()?String(state.save.combat?.id||'combat'):null;
   const holdView=held=>{
@@ -1010,7 +1004,8 @@
     const tool=$('mainChat').classList.contains('showing-tool');
     if(active!==layoutUi.active){
       feedAnchor.prepare();layoutUi.active=active;
-      if(active)layoutUi.collapsed=startsCollapsed();
+      // The map view is the map alone; chat can be brought beside it.
+      if(active)layoutUi.collapsed=true;
       $('workarea').classList.toggle('map-view',active);showMapPanel();
       if(mapOpen())mapView.fit();
       syncMapLink();
@@ -1029,6 +1024,10 @@
     $('chatToggle').classList.toggle('unread',layoutUi.collapsed&&unread>0);
     $('chatToggle').setAttribute('aria-expanded',String(!layoutUi.collapsed));
     $('layoutNotice').classList.toggle('hidden',!blocked||layoutUi.dismissed);
+    // # table means chat in the center; Tools → Map means the map view.
+    $('showTable').classList.toggle('active',!tool&&!active);
+    document.querySelector('.ref-open[data-ref="map"]')?.classList.toggle('active',!tool&&active);
+    renderTurns();
   };
   // Called with every snapshot. Only a fight starting or ending moves the view.
   const syncCombatLayout=()=>{
@@ -1045,7 +1044,6 @@
   const setChatCollapsed=collapsed=>{
     const middle=mapView.center();
     feedAnchor.prepare();layoutUi.collapsed=collapsed;
-    if(!narrowScreen?.matches)keepFlag(CHAT_KEY,collapsed);
     applyLayout();
     // The map's width changed: keep the same spot in its middle, at the same zoom.
     mapView.focusOn(middle);
@@ -1063,14 +1061,14 @@
     $('followCombat').onchange=()=>keepFlag(FOLLOW_KEY,$('followCombat').checked);
   };
   $('layoutNoticeClose').onclick=()=>{layoutUi.dismissed=true;applyLayout();};
-  narrowScreen?.addEventListener?.('change',()=>{if(!layoutUi.active)return;layoutUi.collapsed=startsCollapsed();applyLayout();mapView.fit();});
+  narrowScreen?.addEventListener?.('change',()=>{if(!layoutUi.active)return;applyLayout();mapView.fit();});
   const showOnTableMap=async assetId=>{
     if(!state.save||!state.identity)return;
     const saveId=state.save.save.id;
     try{applyMap(saveId,await request(`saves/${saveId}/table-map`,{playerId:state.identity,op:'select',reply:'map',assetId}));}
     catch(error){notify(error);}
     if(state.save?.save.id!==saveId)return;
-    if(!mapOpen())setMapOpen(true);
+    openMapView();
     syncTableMap();refreshTable(true);
   };
   const mapLink=new TableForgeMap.MapLink({
@@ -1085,7 +1083,7 @@
   setInterval(()=>{syncMapLink();mapLink.tick();},1000);
   $('mapSelect').onchange=()=>{if($('mapSelect').value)showOnTableMap($('mapSelect').value);};
   $('mapFit').onclick=()=>mapView.fit();
-  $('mapClose').onclick=()=>layoutUi.active?chooseView('chat'):setMapOpen(false);
+  $('mapClose').onclick=()=>chooseView('chat');
   $('mapPlace').onclick=()=>{
     if(mapView.position)return mapView.focusToken();
     const party=deployedParty();
@@ -1095,20 +1093,6 @@
     }
     const point=mapView.center();if(!point)return;
     moveToken('party',point);
-  };
-  try{const width=Number(localStorage.getItem('tableforge-map-width'));if(width>0)$('workarea').style.setProperty('--map-size',`${width}px`);}catch{/* Default width. */}
-  $('mapResize').onpointerdown=event=>{
-    const handle=$('mapResize');try{handle.setPointerCapture(event.pointerId);}catch{/* Resizes while over the handle. */}handle.classList.add('active');
-    const resize=move=>{
-      const box=$('workarea').getBoundingClientRect(),limit=Math.min(box.width*0.7,box.width-sidebar.width()-sidebar.config.chatMin);
-      const width=Math.round(Math.min(Math.max(box.right-move.clientX,280),Math.max(280,limit)));
-      feedAnchor.prepare();$('workarea').style.setProperty('--map-size',`${width}px`);return width;
-    };
-    handle.onpointermove=resize;
-    handle.onpointerup=handle.onpointercancel=up=>{
-      const width=resize(up);handle.onpointermove=handle.onpointerup=handle.onpointercancel=null;handle.classList.remove('active');
-      try{localStorage.setItem('tableforge-map-width',String(width));}catch{/* Not remembered. */}
-    };
   };
   const voicePreference=TableForgeReadAloud.voicePreference(localStorage);
   const readAloudUrl=controls=>voicePreference.url(controls.dataset.readAloud);
@@ -2725,13 +2709,12 @@
     showTool('showModuleViewer');
     if(frame.dataset.ready==='true')send();
   };
-  // Tools → Map: the side panel in chat view; in map view, back to the map or to chat.
-  const toggleMap=()=>{
-    if(!layoutUi.active)return setMapOpen(!mapOpen());
-    if($('mainChat').classList.contains('showing-tool'))return showTool(null);
-    chooseView('chat');
-  };
-  document.querySelectorAll('.ref-open').forEach(b=>b.onclick=()=>noteCategories[b.dataset.ref]?openNotes(b.dataset.ref):b.dataset.ref==='map'?toggleMap():b.dataset.ref==='module'?openModuleViewer():modal(`<h3>${esc(b.textContent)}</h3><p>Player-safe reference entries will appear here after discovery tracking is built.</p><div class="actions"><button class="btn" data-close>Close</button></div>`));
+  // Tools → Map always shows the map view; # table returns to chat.
+  function openMapView(){
+    if($('mainChat').classList.contains('showing-tool'))showTool(null);
+    if(layoutUi.held?.view!=='map')chooseView('map');
+  }
+  document.querySelectorAll('.ref-open').forEach(b=>b.onclick=()=>noteCategories[b.dataset.ref]?openNotes(b.dataset.ref):b.dataset.ref==='map'?openMapView():b.dataset.ref==='module'?openModuleViewer():modal(`<h3>${esc(b.textContent)}</h3><p>Player-safe reference entries will appear here after discovery tracking is built.</p><div class="actions"><button class="btn" data-close>Close</button></div>`));
   // The embedded Travel tool can send its rolled log here. The itinerary becomes shared AI-DM
   // context (Pilot only), so only the Travel frame's own origin and window are trusted.
   const TRAVEL_ORIGIN='https://adventure-forge.pages.dev';
@@ -2791,7 +2774,7 @@
     if(layoutUi.active)feedAnchor.prepare();
     applyLayout();
   };
-  $('showTable').onclick=()=>showTool(null);
+  $('showTable').onclick=()=>{showTool(null);if(layoutUi.held?.view==='map')chooseView('chat');};
   $('clearTravelPlan').onclick=async()=>{
     if(!state.pilot||!state.save||!state.identity)return;
     try{state.save=await request(`saves/${state.save.save.id}/travel-plan`,{playerId:state.identity,pilot:true,clear:true});render();}
