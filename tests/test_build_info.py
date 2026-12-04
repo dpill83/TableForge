@@ -6,13 +6,26 @@ import unittest
 import urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import build_info
 import server
 
 
 class BuildInfoTest(unittest.TestCase):
+    def test_version_follows_git_history(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(build_info, 'ROOT', Path(folder)):
+            with patch.object(build_info.subprocess, 'run') as run:
+                self.assertEqual(build_info.release_version(), build_info.RELEASE)
+                run.assert_not_called()
+                (Path(folder) / '.git').mkdir()
+                run.side_effect = [Mock(stdout='false'), Mock(stdout='321')]
+                self.assertEqual(build_info.release_version(), f'{build_info.RELEASE}.321')
+                run.side_effect = [Mock(stdout='true'), Mock(stdout='1')]
+                self.assertEqual(build_info.release_version(), build_info.RELEASE)
+                run.side_effect = FileNotFoundError('git')
+                self.assertEqual(build_info.release_version(), build_info.RELEASE)
+
     def test_changes_and_cross_platform_line_endings(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(build_info, 'ROOT', Path(folder)):
             root = Path(folder)
