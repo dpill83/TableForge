@@ -363,6 +363,8 @@ The group handles:
 
 The AI-DM remains available for rules, intent, and monster behavior questions.
 
+TableForge may display what the group decides, such as token positions and turn order (D-025). It does not run any of these mechanics.
+
 ---
 
 ## D-024 — One Reporter Claims the Combat Outcome
@@ -383,19 +385,32 @@ Afterward, Pilot Mode offers **Correct combat outcome**. It appends a labeled co
 
 ---
 
-## D-025 — TableForge Is Not a VTT by Default
+## D-025 — The Map Shows What Humans Decide; TableForge Is Not a Full VTT
 
-**Decision:** Do not add the following unless later requested by actual play needs:
+**Decision (revised 2026-12-03):** Actual play needs now justify limited map support, so the group can stop leaving TableForge for combat. This replaces the earlier blanket exclusion of an initiative tracker and battle map.
 
-- initiative tracker
-- battle map
+> The map may show what humans decide. It never decides anything.
+
+Allowed:
+
+- shared tokens and markers, including character, monster, and scenery pieces
+- a turn-order list with player-typed initiative numbers, round count, and Next/Back
+- area-of-effect templates, grid calibration, snapping, and a ruler
+- manual fog of war and pings
+- a combat layout that gives the map the main area
+
+Still excluded unless later requested by actual play needs:
+
 - character sheets
-- dice roller
-- HP automation
+- dice roller, including initiative rolling
+- HP tracking or automation
 - automated monster turns
+- movement or rules enforcement, line of sight, lighting
 - full rules engine
 
-TableForge's purpose is orchestration of the shared AI-assisted game, not replacing a VTT.
+Map objects and turn order do not change Ready, beats, or messages, and are not added to AI-DM context. Cartridge assets remain read-only.
+
+The plan and current build status live in `MINIMAL-VTT-EXPLORATION.md`. TableForge's purpose remains orchestration of the shared AI-assisted game.
 
 ---
 
@@ -798,7 +813,7 @@ This keeps progress visible and validates the real workflow early.
 - distributed databases
 - complex migrations
 - marketplace features
-- VTT subsystems
+- VTT subsystems beyond what D-025 allows
 
 The immediate product is a trusted local shared table.
 
@@ -829,7 +844,7 @@ For implementation work, the most important rules are:
 5. Ready auto-advances outside combat.
 6. Pilot can Force Advance.
 7. Combat is human-run and resumes explicitly.
-8. TableForge is not a VTT.
+8. TableForge is not a full VTT: the map shows what humans decide (D-025).
 9. Player reference views must be spoiler-safe.
 10. The save, not the AI provider's chat, is authoritative.
 11. The server owns persistence and AI context.

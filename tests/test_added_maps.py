@@ -101,7 +101,8 @@ class AddedMapTest(unittest.TestCase):
         self.assertEqual(state['tableMap']['assetId'], added['assetId'])
         self.assertIn(added['assetId'], state['tableMap']['tokens'])
         self.api(f'{self.path}/maps/{added["assetId"]}/remove', {'playerId': self.first, 'pilot': True})
-        self.assertEqual(self.api(self.path)['tableMap'], {'assetId': None, 'tokens': {}})
+        shared = self.api(self.path)['tableMap']
+        self.assertEqual((shared['assetId'], shared['objects'], shared['tokens']), (None, {}, {}))
 
     def test_hidden_map_name_never_reaches_public_state(self):
         self.prepare()

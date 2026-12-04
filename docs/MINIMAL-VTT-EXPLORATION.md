@@ -1,7 +1,8 @@
 # Minimal VTT exploration
 
 **Status:** First slice implemented (shared map panel and one manually moved
-party token). Later slices remain exploration only.  
+party token). Of the combat map plan below, change 1A is built; 1B and step 2
+are agreed and planned. Later steps remain exploration only.  
 **Date:** November 9, 2026 (first slice built November 13, 2026)
 
 ## Purpose
@@ -108,8 +109,8 @@ Consider these separately after the basic map proves useful:
 - Player-safe map variants supplied by AdventureForge.
 - More detailed exploration or visibility behavior, if playtesting warrants it.
 
-These ideas do not imply initiative tracking, HP management, dice automation,
-automated monster turns, movement enforcement, or a rules engine.
+These ideas do not imply HP management, dice automation, automated monster
+turns, movement enforcement, or a rules engine. D-025 sets the limit.
 
 ## Spoiler handling
 
@@ -175,7 +176,7 @@ until implementation is requested.
   Drag it (or focus it and use the arrow keys, Shift for bigger steps) to move
   it. Background drag pans; wheel or pinch zooms; Fit shows the whole map.
 - **Sync and storage:** `table_map.py` stores the selected map on the save and
-  one normalized position per map in `map_tokens`. Moves name their map, so a
+  one normalized party position per map (in `map_objects` since change 1A). Moves name their map, so a
   move made as someone switches maps stays on its own map. The last committed
   move wins, records who made it, and reaches other browsers on the next
   refresh. Map selection is logged as a `table_map_selected` session event.
@@ -183,3 +184,172 @@ until implementation is requested.
   change Ready, beats, or messages, and are not sent to the AI-DM.
 - **Tests:** `tests/test_table_map.py` (server rules, restart, deletion) and
   `tests/test_table_map.cjs` (pan/zoom coordinate math).
+
+## Combat map plan (agreed December 3, 2026)
+
+Goal: stop leaving TableForge for OwlBear during combat. D-025 governs scope:
+the map shows what humans decide and never decides anything.
+
+| Step | Contents | State |
+|---|---|---|
+| 1 | Docs, general map objects, faster map updates | Docs and 1A done; 1B planned |
+| 2 | Marker tokens, party deployment, combat layout | Planned |
+| 3 | Turn-order list in the sidebar, linked to tokens | Outline only |
+| 4 | Grid calibration, ruler, snapping, area-of-effect templates | Outline only |
+| 5 | Manual fog of war | Outline only |
+| 6 | AdventureForge image room outlines and player-safe maps; automatic reveal and movement | Outline only |
+
+Uploaded token images and pings are wanted but not yet assigned to a step.
+
+Each numbered slice below is intended to be one reviewable change that leaves
+the app working.
+
+## Step 1: groundwork
+
+### 1A. General map objects (built December 3, 2026)
+
+No visible change; the party token behaves as it does now.
+
+**Storage.** Add `map_objects`, keyed by `(save_id, asset_id, id)`:
+
+- `kind`: `party` (step 2 adds `marker` and `character`)
+- `x`, `y`: normalized image coordinates, as today
+- `props`: JSON for kind-specific display fields
+- `created_by`, `updated_by`, `updated_at`
+- `removed_by`, `removed_at`: removal hides the row so it can be restored
+
+Add `saves.map_revision`, incremented in the same transaction as every map
+change.
+
+**Migration.** At startup copy each `map_tokens` row into a `party` object with
+id `party`, only where that object does not exist. Running it twice changes
+nothing, and a restored older backup migrates the same way. Leave `map_tokens`
+in place, unread.
+
+**Server.** Keep `POST /api/saves/{id}/table-map`. `select` is unchanged. `move`
+takes an optional `objectId` and defaults to `party`, so a tab that has not
+refreshed keeps working. `current()` stays player-safe: it returns objects only
+for revealed maps, plus the revision. The snapshot keeps the existing `tokens`
+shape until the client no longer reads it.
+
+**Also update.** Save deletion in `server.py`, the table list in
+`deploy/kilo/manage_saves.py`, and `docs/SAVE-SPEC.md`.
+
+**Done when:** an existing save shows its party tokens where they were;
+restart, backup, restore, and delete cover the new table; `tests/test_table_map.py`
+passes with added migration cases.
+
+### 1B. Faster map updates
+
+Today every map move bumps `saves.updated_at`, so every browser reloads and
+redraws the whole save on its next 2.5 second poll.
+
+- Add `GET /api/saves/{id}/map` returning only the player-safe map state.
+- Add `GET /api/saves/{id}/map-events`, a server-sent event stream that sends
+  that state when the revision changes, with heartbeats, following the
+  narration stream in `server.py` and `narration_stream.py`. It is on by
+  default and independent of `TABLEFORGE_STREAM_NARRATION`.
+- Object changes bump `map_revision` and not `saves.updated_at`. Selecting or
+  revealing a map still bumps `updated_at`.
+- Map actions return map state, not a full snapshot. The legacy `move` without
+  `objectId` keeps returning a snapshot.
+- The client applies a state only when its revision is newer, whether it came
+  from the stream, a response, or the full poll. The first state after a
+  reconnect is always applied, because a restore can lower the revision. A
+  drag in progress is never overridden.
+- Connect only while the map is visible and the tab is not hidden. Plain HTTP
+  allows a browser about six connections per host, shared by its tabs, and the
+  narration stream uses one.
+- If the stream fails or the listener limit is reached, poll `/map` about once
+  a second while the map is visible.
+- A restore or save deletion wakes listeners so they reload or stop.
+
+**Done when:** a move appears in a second browser within about half a second on
+LAN and through the tunnel; moving tokens does not reload the chat; the
+fallback works with the stream blocked; server restart and reconnect recover.
+
+## Step 2: tokens and combat layout
+
+### 2A. Marker tokens
+
+- **Add token:** label (up to 40 characters, shown under the token), color from
+  a fixed palette, symbol (letter, number, or built-in icon), size (1, 2, 3, or
+  4 spaces).
+- Until grid calibration (step 4), each map has a shared **token size** control
+  that sets the width of one space as a fraction of the image width, so tokens
+  scale with the map on every screen.
+- **Duplicate** numbers labels automatically (Goblin 1, Goblin 2).
+- Edit, **Lock** (ignores drags until unlocked), **Remove**, and **Clear
+  markers** with confirmation. Remove is restorable.
+- **Undo move** reverses this browser's last move if nobody has moved that token
+  since.
+- Allow positions a quarter of the image beyond each edge, so waiting pieces can
+  be parked off the map.
+- Desktop drags immediately. Touch taps to select, then drags, so panning does
+  not grab tokens. Arrow keys move the focused token.
+- Any trusted player may add, edit, move, or remove tokens. Pilot Mode is not
+  required, and hidden tokens wait for fog of war.
+- Server rules: validate every field, limit objects per map (200), patch only
+  the supplied fields, reject changes to removed objects, and accept a
+  client-chosen id so a retried create does not duplicate. Last write wins per
+  object.
+
+**Done when:** two browsers can build and move a monster group; tokens survive
+restart and map switching; invalid input is rejected.
+
+### 2B. Deploy and gather the party
+
+- **Deploy party** replaces the party marker with one `character` token per
+  active player, arranged around it, using the player's portrait or initials.
+  Name and portrait are read from the player, so changes follow through.
+- **Gather party** removes the character tokens and restores one party marker at
+  their center.
+- Repeating either action changes nothing.
+
+**Done when:** deploy and gather round-trip without duplicates, including two
+players pressing the button together.
+
+### 2C. Combat layout
+
+- When combat starts, a browser with **Follow combat** on (default, remembered
+  per browser) gives the map the center column and moves chat to a narrow,
+  collapsible column on the right, with an unread indicator when collapsed.
+  The left sidebar stays.
+- The composer, combat status, and outcome controls remain along the bottom, so
+  OOC questions and reporting work as they do now. Their rules do not change.
+- A header button switches between map and chat layout at any time. A manual
+  choice holds until the next combat start or end.
+- The layout returns once the aftermath has been received. It follows
+  transitions, so ordinary refreshes never override a manual switch.
+- The current shared map is used. With none selected, offer the map picker in
+  the center; with none revealed, stay in chat layout and say why.
+- Opening Cast, Module, Scene, or Travel tools shows them in the center column;
+  closing them returns the map.
+- Below 900px, the map fills the area and chat is a toggle over it.
+
+**Done when:** a full fight, from handoff through aftermath, works on desktop
+and a narrow screen with no need to leave TableForge for positioning; drafts,
+reporting, and takeover behave as before; layout tests cover the transitions.
+
+### Documentation when step 2 ships
+
+Update `AGENTS.md`, `docs/UI-UX.md` (play screen and combat sections), and
+`README.md` to describe the combat layout as built.
+
+## Outline of later steps
+
+- **Turn order:** stored per encounter; entries have a name, a typed number,
+  color, and optional token link; round count, Next/Back, drag to break ties.
+  Next names the turn it advances from, so a double click cannot skip one. It
+  replaces the party list in the sidebar during combat.
+- **Grid and templates:** calibrate one square; ruler and snapping; circle,
+  cone, line, and square templates sized in feet, placed or attached to a token.
+  Store sizes in feet or image pixels, not normalized units, which distort
+  shapes on non-square images.
+- **Fog of war:** Pilot-Mode reveal and re-hide of rectangles and polygons. A
+  browser overlay is honor-system; see "Spoiler handling" above.
+- **Uploaded tokens (unscheduled):** add several images at once, crop each round
+  in the browser, and store them in the save without duplicates.
+- **Pings (unscheduled):** a short-lived "look here" marker, after step 1.
+- **AdventureForge export:** room outlines and grid size in image pixels, plus a
+  player version of each map without labels or secrets.
