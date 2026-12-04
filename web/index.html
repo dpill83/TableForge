@@ -25,32 +25,54 @@
 </section>
 
 <section id="new" class="screen center-screen">
-  <div class="setup-shell">
-    <div class="screen-heading"><button class="btn back" data-go="title">←</button><h2>New Adventure</h2></div>
-    <div class="card pad">
-      <div id="dropZone" class="drop">
+  <div class="setup-shell cartridge-loader">
+    <div class="screen-heading">
+      <button class="btn back" data-go="title" aria-label="Back to title screen">←</button>
+      <div><h2>New Adventure</h2><p class="muted">Insert a cartridge to set up a session.</p></div>
+    </div>
+    <div class="cartridge-layout">
+      <div id="dropZone" class="card drop">
         <div>
-          <strong>Insert Cartridge</strong>
-          <div class="muted">Load one AdventureForge ZIP containing manifest.json, module.md, and run-data.json.</div>
-          <div class="actions" style="justify-content:center">
-            <button class="btn" id="browseFiles" type="button">Load ZIP</button>
-            <a class="btn ghost" href="https://adventure-forge.pages.dev/" target="_blank" rel="noopener">Open AdventureForge</a>
-          </div>
+          <h3>Drop your cartridge here</h3>
+          <p class="muted">Choose one AdventureForge ZIP for TableForge to check.</p>
+          <button class="btn primary" id="browseFiles" type="button">Choose ZIP file</button>
           <div id="cartridgeUploadStatus" class="muted" role="status" aria-live="polite"></div>
         </div>
       </div>
       <input id="filesInput" class="hidden" type="file" accept=".zip,application/zip">
-      <div id="cartridgeSummary" class="hidden" style="margin-top:16px">
-        <div class="row">
-          <div><strong>Dress Rehearsal at Hollow Well</strong><div class="muted" style="font-size:12px">Adventure cartridge detected</div></div>
-          <span class="pill"><span class="dot good"></span>Ready</span>
+      <div id="cartridgeSummary" class="card pad hidden">
+        <div class="cartridge-summary-heading">
+          <h3 id="insertedCartridgeTitle" tabindex="-1"></h3>
+          <span class="pill" role="status" id="cartridgeCheckStatus"></span>
         </div>
-        <div id="manifestBinding" class="binding" style="margin-top:12px"></div>
-        <div class="muted" style="margin-top:14px">Choose which file in the ZIP fills each resource.</div>
-        <div class="grid" style="margin-top:8px"></div>
-        <div class="cartridge-files"><strong>Files in ZIP</strong><ul id="cartridgeFiles"></ul></div>
-        <div class="actions"><button class="btn" id="removeCartridge">Remove</button><button class="btn primary" data-go="setup">Continue</button></div>
+        <div class="actions">
+          <button class="btn primary" data-go="setup">Continue to Setup</button>
+          <button class="btn" id="removeCartridge" type="button">Eject</button>
+        </div>
+        <details id="cartridgeDetails">
+          <summary>Cartridge details <span id="cartridgeDetailStatus"></span></summary>
+          <p class="muted">Choose which file in the ZIP fills each resource.</p>
+          <div id="manifestBinding" class="binding"></div>
+          <div class="grid"></div>
+          <div class="cartridge-files"><strong>Files in ZIP</strong><ul id="cartridgeFiles"></ul></div>
+        </details>
       </div>
+      <aside class="cartridge-help" aria-label="Cartridge help">
+        <div class="card pad">
+          <h3>Inside a cartridge</h3>
+          <dl>
+            <div><dt><code>manifest.json</code></dt><dd>Adventure title and resource paths</dd></div>
+            <div><dt><code>module.md</code></dt><dd>The authored adventure</dd></div>
+            <div><dt><code>run-data.json</code></dt><dd>Adventure data for the AI-DM</dd></div>
+            <div><dt>Stage 3 run prompt</dt><dd>Instructions for the AI-DM</dd></div>
+          </dl>
+        </div>
+        <div class="card pad">
+          <h3 id="cartridgeHelpTitle">No cartridge yet?</h3>
+          <p class="muted" id="cartridgeHelpText">Build an adventure in AdventureForge, then export the cartridge ZIP and bring it back here.</p>
+          <a class="btn ghost" href="https://adventure-forge.pages.dev/" target="_blank" rel="noopener">Open AdventureForge ↗</a>
+        </div>
+      </aside>
     </div>
   </div>
 </section>

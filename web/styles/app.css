@@ -104,11 +104,42 @@ textarea{padding:10px;resize:none}
 .screen-heading h2{margin:0;font-size:27px}
 .back{width:42px;padding:0;font-size:21px}
 .pad{padding:20px}
+.cartridge-loader{width:min(1060px,100%)}
+.cartridge-loader h2,.cartridge-loader #insertedCartridgeTitle{font-family:Georgia,"Times New Roman",serif}
+.cartridge-loader h2{font-size:clamp(30px,4vw,44px)}
+.cartridge-loader h3{margin:0;font-size:17px}
+.cartridge-loader p{margin:8px 0 0;line-height:1.5}
+.cartridge-layout{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:20px;align-items:start}
+.cartridge-help{display:grid;gap:16px}
+.cartridge-help dl{display:grid;gap:12px;margin:14px 0 0;font-size:14px}
+.cartridge-help dt code{color:var(--accent)}
+.cartridge-help dd{margin:3px 0 0;color:var(--muted)}
+.cartridge-help .btn{margin-top:14px}
 .drop{
-  min-height:150px;display:grid;place-items:center;text-align:center;padding:22px;
+  min-height:300px;display:grid;place-items:center;text-align:center;padding:24px;
   border:1px dashed #56606d;border-radius:12px;background:#111419
 }
-.drop strong{display:block;font-size:20px;margin-bottom:6px}
+.drop.dragover{border-color:var(--accent);background:var(--panel2)}
+.drop h3{font-size:24px}
+.drop .btn{margin-top:18px}
+#cartridgeUploadStatus:not(:empty){margin-top:12px;overflow-wrap:anywhere}
+.cartridge-summary-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}
+#insertedCartridgeTitle{font-size:clamp(24px,3vw,34px);overflow-wrap:anywhere}
+#cartridgeCheckStatus[data-tone="ok"]{color:var(--good)}
+#cartridgeCheckStatus[data-tone="warn"]{color:var(--warn)}
+#cartridgeCheckStatus[data-tone="bad"]{color:var(--bad)}
+#cartridgeSummary .actions{justify-content:flex-start}
+#cartridgeSummary button:disabled{cursor:default;opacity:.55}
+#cartridgeDetails{margin-top:20px;border-top:1px solid var(--border);padding-top:14px}
+#cartridgeDetails summary{cursor:pointer}
+#cartridgeDetailStatus{color:var(--warn)}
+#cartridgeDetails .grid,#manifestBinding{margin-top:10px}
+#cartridgeDetails .grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr))}
+#cartridgeDetails .binding{overflow-wrap:anywhere}
+@media(max-width:720px){
+  .cartridge-layout{grid-template-columns:minmax(0,1fr)}
+  .drop{min-height:220px}
+}
 .row{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .binding{padding:11px;border:1px solid var(--border);border-radius:10px;background:#101318}
