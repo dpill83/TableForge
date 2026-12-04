@@ -635,7 +635,7 @@
   const sidebar=TableForgeLayout.createSidebar({workarea:$('workarea'),sidebar:$('leftSidebar'),toggle:$('sidebarToggle'),divider:$('sidebarResize'),storage,beforeWidthChange:()=>feedAnchor.prepare()});
   // Shared table map, shown in the map view. Pan and zoom stay on this screen;
   // the chosen map and the party token are shared through the save.
-  const mapUi={assets:[],assetsFor:null,triedFor:null,loading:null,loadError:'',moves:new Map(),sending:null,undo:null,previewScale:null,timer:null,status:'',error:false,selectKey:'',restoredFor:null,revealsFor:null,live:null,seen:new WeakSet()};
+  const mapUi={assets:[],assetsFor:null,triedFor:null,loading:null,loadError:'',moves:new Map(),sending:null,edits:new Map(),editing:null,editTimer:null,undo:null,previewScale:null,timer:null,status:'',error:false,selectKey:'',restoredFor:null,revealsFor:null,live:null,seen:new WeakSet()};
   // The shared map arrives in save snapshots, action replies, and live updates,
   // in any order. Each report is weighed once against the newest one held.
   const applyMap=(saveId,incoming,live=false)=>{
@@ -655,7 +655,7 @@
   const showMapPanel=()=>{$('mapPanel').classList.toggle('hidden',!layoutUi.active);sidebar.refresh();};
   const restoreTableMap=()=>{
     const saveId=state.save?.save.id;if(!saveId||mapUi.restoredFor===saveId)return;
-    mapUi.restoredFor=saveId;mapUi.assets=[];mapUi.assetsFor=null;mapUi.triedFor=null;mapUi.revealsFor=null;mapUi.status='';mapUi.live=null;mapUi.seen=new WeakSet();mapUi.moves.clear();mapUi.undo=null;mapUi.previewScale=null;setMapTool(null);mapUi.assetShown=null;mapView.setImage(null);
+    mapUi.restoredFor=saveId;mapUi.assets=[];mapUi.assetsFor=null;mapUi.triedFor=null;mapUi.revealsFor=null;mapUi.status='';mapUi.live=null;mapUi.seen=new WeakSet();mapUi.moves.clear();mapUi.edits.clear();mapUi.undo=null;mapUi.previewScale=null;setMapTool(null);mapUi.assetShown=null;mapView.setImage(null);
     let held=null;
     try{held=TableForgeLayout.parseView(localStorage.getItem(viewKey(saveId)));}catch{/* Starts in chat. */}
     Object.assign(layoutUi,{held,active:false,collapsed:true,seenId:latestMessageId(),dismissed:false});
@@ -707,12 +707,59 @@
     clearTimeout(mapUi.timer);mapUi.timer=setTimeout(sendTokenMoves,150);
   };
   const mapView=new TableForgeMap.TableMapView({stage:$('mapStage'),layer:$('mapLayer'),image:$('mapImage'),token:$('mapToken'),markers:$('mapMarkers'),
-    onMove:(id,point,before)=>moveToken(id,snappedMove(id,point),before),onSelect:()=>{mapUi.status='';renderTableMap();},
+    onMove:(id,point,before)=>id.endsWith(END)?resizeShape(id.slice(0,-END.length),point):moveToken(id,snappedMove(id,point),before),onSelect:()=>{mapUi.status='';renderTableMap();},
     onPaint:()=>paintOverlay(),onSketch:(sketch,done)=>sketched(sketch,done)});
   const mapPieces=()=>{const shared=sharedMap();return (shared.objects?.[shared.assetId]||[]).filter(object=>object.kind==='marker'||object.kind==='character');};
   const mapShapes=()=>{const shared=sharedMap();return (shared.objects?.[shared.assetId]||[]).filter(object=>object.kind==='shape');};
   const mapGridNow=()=>{const shared=sharedMap();return shared.grids?.[shared.assetId]||null;};
   const imageSize=()=>({w:$('mapImage').naturalWidth,h:$('mapImage').naturalHeight});
+  // A placed area as this screen should show it: with its changes still on the way.
+  const shownShape=shape=>({...shape,props:{...shape.props,
+    ...(mapUi.editing?.id===shape.id?mapUi.editing.changes:{}),...mapUi.edits.get(shape.id)?.changes}});
+  const shapeNow=id=>{const shape=mapShapes().find(item=>item.id===id);return shape?shownShape(shape):null;};
+  // The second dot on a selected area, at its far end.
+  const END='~end';
+  const endHandle=shape=>{
+    const grid=mapGridNow(),size=imageSize();
+    return {id:shape.id+END,owner:shape.id,kind:'shape',...TableForgeShapes.farEnd(shape,grid,size),spaces:0.45,
+      step:()=>TableForgeShapes.endStep(grid,size),name:`Resize ${TableForgeShapes.describe(shape.props)}`,
+      hint:'Drag, or use the arrow keys, to resize and turn it for everyone.',props:{color:'gold'}};
+  };
+  const editShape=(id,changes)=>{
+    const saveId=state.save?.save.id,assetId=sharedMap().assetId,shape=shapeNow(id);
+    if(!saveId||!assetId||!state.identity||!shape)return;
+    const differing=Object.entries(changes).filter(([key,value])=>shape.props[key]!==value);
+    if(differing.length){
+      // Quick presses are batched: the last value wins, and undo returns to the first.
+      const queued=mapUi.edits.get(id),job=queued||{saveId,assetId,id,playerId:state.identity,changes:{},before:{}};
+      for(const [key,value] of differing){if(!(key in job.before))job.before[key]=shape.props[key];job.changes[key]=value;}
+      mapUi.edits.set(id,job);
+      clearTimeout(mapUi.editTimer);mapUi.editTimer=setTimeout(sendShapeEdits,150);
+    }
+    // Redrawn either way, so a handle dropped between squares returns to the end.
+    renderTableMap();
+  };
+  const sendShapeEdits=async()=>{
+    if(mapUi.editing)return;
+    const job=mapUi.edits.values().next().value;if(!job)return;
+    mapUi.edits.delete(job.id);mapUi.editing=job;
+    try{
+      const next=await request(`saves/${job.saveId}/table-map`,{playerId:job.playerId,op:'update',objectId:job.id,reply:'map',assetId:job.assetId,props:job.changes});
+      if(state.save?.save.id===job.saveId){
+        applyMap(job.saveId,next);mapUi.status='';mapUi.error=false;
+        mapUi.undo={type:'edit',saveId:job.saveId,assetId:job.assetId,id:job.id,before:job.before,after:job.changes};
+      }
+    }catch(error){
+      mapUi.status=`Couldn’t change the area: ${error.message}`;mapUi.error=true;mapUi.edits.delete(job.id);
+    }finally{mapUi.editing=null;}
+    renderTableMap();
+    if(mapUi.edits.size)return sendShapeEdits();
+  };
+  const resizeShape=(id,point)=>{
+    const shape=shapeNow(id),grid=mapGridNow();if(!shape||!grid)return;
+    const start={...shape,...heldMove(id,sharedMap().assetId)?.point};
+    editShape(id,TableForgeShapes.reshape(shape.props.shape,start,point,grid,imageSize())||{});
+  };
   // A shape is moved by the dot at its start.
   const shapeHandle=shape=>({id:shape.id,kind:'shape',x:shape.x,y:shape.y,updatedBy:shape.updatedBy,spaces:0.45,
     step:()=>{const grid=mapGridNow();return grid&&mapView.ready()?TableForgeShapes.anchorStep(grid,imageSize()):null;},name:TableForgeShapes.describe(shape.props),props:{color:shape.props.color}});
@@ -745,8 +792,13 @@
     let html='',over='';
     if(grid){
       for(const shape of mapShapes()){
-        const handle=mapView.item(shape.id);
-        html+=area({...shape,...handle?.position},mapView.selected===shape.id?' selected':'');
+        let drawn={...shownShape(shape),...mapView.item(shape.id)?.position};
+        const end=mapView.item(shape.id+END);
+        if(end&&mapView.dragging(end)){
+          const next=TableForgeShapes.reshape(drawn.props.shape,drawn,end.position,grid,size);
+          if(next)drawn={...drawn,props:{...drawn.props,...next}};
+        }else if(end)mapView.follow(end.id,TableForgeShapes.farEnd(drawn,grid,size));
+        html+=area(drawn,mapView.selected===shape.id?' selected':'');
       }
     }
     const sketch=mapUi.sketch;
@@ -800,7 +852,13 @@
       send(grid);
     };
   };
-  $('mapShapeColor').innerHTML=Object.keys(TableForgeMap.COLORS).map(name=>`<option value="${name}"${name==='red'?' selected':''}>${name}</option>`).join('');
+  $('mapShapeColor').innerHTML=$('mapShapeRecolor').innerHTML=Object.keys(TableForgeMap.COLORS).map(name=>`<option value="${name}"${name==='red'?' selected':''}>${name}</option>`).join('');
+  $('mapShapeRecolor').onchange=()=>editShape(mapView.selected,{color:$('mapShapeRecolor').value});
+  $('mapShapeFeet').onchange=()=>{
+    const field=$('mapShapeFeet'),feet=Number(field.value),id=field.dataset.shape;
+    if(field.value.trim()&&feet>=1&&feet<=1000)return editShape(id,{feet});
+    mapUi.status='A shape runs 1 to 1000 feet.';mapUi.error=true;field.dataset.shape='';renderTableMap();
+  };
   for(const button of document.querySelectorAll('[data-map-tool]'))button.onclick=()=>{
     const tool=button.dataset.mapTool;
     if(mapUi.tool===tool)return setMapTool(null);
@@ -843,8 +901,10 @@
     if(mapUi.assetShown!==(current?.id||null)){mapUi.assetShown=current?.id||null;setMapTool(null);}
     mapView.setImage(current?.url||null);
     // Shape dots come first, so tokens sit above them.
-    const handles=current&&mapGridNow()?mapShapes().map(shapeHandle):[];
-    const markers=current?[...handles,...mapPieces().map(shownPiece)].map(piece=>({...piece,...heldMove(piece.id,current.id)?.point})):[];
+    const areas=current&&mapGridNow()?mapShapes().map(shownShape):[];
+    const markers=current?[...areas.map(shapeHandle),...mapPieces().map(shownPiece)].map(piece=>({...piece,...heldMove(piece.id,current.id)?.point})):[];
+    const chosenArea=areas.find(shape=>shape.id===mapView.selected);
+    if(chosenArea)markers.push(endHandle({...chosenArea,...heldMove(chosenArea.id,current.id)?.point}));
     const deployed=current?deployedParty().length>0:false;
     const scale=current?mapScaleFor(current.id):TableForgeMap.DEFAULT_SCALE;
     mapView.setMarkers(markers,mapUi.previewScale||scale);
@@ -874,13 +934,21 @@
     if(!mapUi.previewScale)$('mapScale').value=String(scale*100);
     const undo=mapUi.undo&&mapUi.undo.saveId===s.save.id&&mapUi.undo.assetId===current?.id?mapUi.undo:null;
     $('mapUndo').disabled=!undo;
-    $('mapUndo').textContent=!undo?'Undo':undo.type==='move'?'Undo move':undo.ids.length>1?'Undo clear':'Undo remove';
+    $('mapUndo').textContent=!undo?'Undo':undo.type==='move'?'Undo move':undo.type==='edit'?'Undo edit':undo.ids.length>1?'Undo clear':'Undo remove';
     const selected=markers.find(marker=>marker.id===mapView.selected)||null;
     $('mapSelection').classList.toggle('hidden',!selected);
     if(selected){
       const area=selected.kind==='shape';
       $('mapSelectionName').textContent=selected.name||selected.props.label||'Unnamed token';
       for(const id of ['mapLock','mapDead','mapConditions'])$(id).classList.toggle('hidden',area);
+      for(const id of ['mapShapeSize','mapShapeRecolor'])$(id).classList.toggle('hidden',!area);
+      if(area){
+        const shape=shapeNow(selected.id),feet=$('mapShapeFeet');
+        feet.step=String(mapGridNow().feet);
+        // A number being typed is left alone while the map updates around it.
+        if(document.activeElement!==feet||feet.dataset.shape!==shape.id){feet.value=String(shape.props.feet);feet.dataset.shape=shape.id;}
+        $('mapShapeRecolor').value=shape.props.color;
+      }
       $('mapLock').textContent=selected.props.locked?'Unlock':'Lock';
       $('mapDead').textContent=selected.props.dead?'Revive':'Dead';
       for(const id of ['mapEdit','mapDuplicate'])$(id).classList.toggle('hidden',selected.kind!=='marker');
@@ -1165,6 +1233,7 @@
   $('mapUndo').onclick=async()=>{
     const undo=mapUi.undo;if(!undo)return;mapUi.undo=null;
     if(undo.type==='move')await mapAction(undo.saveId,{op:'move',assetId:undo.assetId,objectId:undo.id,x:undo.before.x,y:undo.before.y,expect:undo.after},'Couldn’t undo');
+    else if(undo.type==='edit')await mapAction(undo.saveId,{op:'update',assetId:undo.assetId,objectId:undo.id,props:undo.before,expect:undo.after},'Couldn’t undo');
     else await mapAction(undo.saveId,{op:'restore',assetId:undo.assetId,objectIds:undo.ids},'Couldn’t undo');
   };
   $('mapScale').oninput=()=>{mapUi.previewScale=Number($('mapScale').value)/100;renderTableMap();};

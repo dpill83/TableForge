@@ -51,3 +51,36 @@ test('each arrow press moves a snapping shape to the next anchor',()=>{
   press('ArrowDown');assert.deepEqual(where(),[150,125]);
   press('ArrowLeft',true);press('ArrowUp',true);assert.deepEqual(where(),[100,75]);
 });
+
+test('a placed shape is resized and turned from its far end without moving its start',()=>{
+  // The start stays put even if a recalibrated grid left it between anchors.
+  const start=at(110,105);
+  assert.deepEqual(shapes.reshape('cone',start,at(110,305),grid,size),{feet:20,angle:90});
+  assert.deepEqual(shapes.reshape('circle',start,at(10,105),grid,size),{feet:10,angle:0});
+  assert.deepEqual(shapes.reshape('square',start,at(40,200),grid,size),{feet:10,angle:135});
+  assert.equal(shapes.reshape('line',start,at(120,105),grid,size),null,'no smaller than one square');
+});
+
+test('the far end is the rim, tip or opposite corner, and reshaping there changes nothing',()=>{
+  const start=at(500,250);
+  for(const [kind,angle,expected] of [['circle',0,[600,250]],['cone',90,[500,350]],['line',180,[400,250]],['square',-45,[600,150]]]){
+    const shape={...start,props:{shape:kind,feet:10,angle}},end=shapes.farEnd(shape,grid,size);
+    assert.deepEqual([Math.round(end.x*size.w),Math.round(end.y*size.h)],expected,kind);
+    assert.deepEqual(shapes.reshape(kind,start,end,grid,size),{feet:10,angle},kind);
+  }
+});
+
+test('an arrow press on the far end changes a shape by a whole square',()=>{
+  let shape={...at(500,250),props:{shape:'line',feet:10,angle:0}};
+  let item;
+  // As on the page, painting returns the handle to the shape not yet changed.
+  const view={drag:null,paint(){item.position=shapes.farEnd(shape,grid,size);},
+    onMove(id,point){shape={...shape,props:{...shape.props,...shapes.reshape('line',shape,point,grid,size)}};}};
+  const press=key=>{
+    item={id:'s~end',position:shapes.farEnd(shape,grid,size),locked:false,step:()=>shapes.endStep(grid,size)};
+    TableMapView.prototype.key.call(view,item,{key,preventDefault(){}});
+  };
+  press('ArrowRight');assert.equal(shape.props.feet,15);
+  press('ArrowLeft');press('ArrowLeft');assert.equal(shape.props.feet,5);
+  press('ArrowDown');assert.deepEqual([shape.props.feet,shape.props.angle],[5,45],'a sideways press turns it');
+});

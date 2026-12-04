@@ -422,8 +422,32 @@ def mark_token(conn, row, changes, player_id, stamp):
         touch(conn, row['save_id'])
 
 
+def _reshape(conn, row, player_id, payload, stamp):
+    """Resize, turn or recolor a placed area. Its start moves like any other object."""
+    if row['removed_at']:
+        raise ValueError('That area was removed from the map')
+    raw = payload.get('props')
+    if not isinstance(raw, dict) or not raw or set(raw) - {'feet', 'angle', 'color'}:
+        raise ValueError('An area changes in size, direction or color')
+    if 'feet' in raw:
+        _within(raw['feet'], SHORTEST_FEET, LONGEST_FEET, 'A shape runs 1 to 1000 feet')
+    if 'angle' in raw:
+        _within(raw['angle'], -360, 360, 'Choose a direction for the shape')
+    if 'color' in raw and raw['color'] not in COLORS:
+        raise ValueError('Choose a color from the list')
+    expected = payload.get('expect')
+    # Undo names what it expects to find, so it never reverses a later change.
+    before = json.loads(row['props'])
+    if expected is not None and (not isinstance(expected, dict)
+                                 or any(before.get(key) != value for key, value in expected.items())):
+        raise ValueError('That area has changed since')
+    mark_token(conn, row, raw, player_id, stamp)
+
+
 def _edit(conn, save_id, asset_id, player_id, payload, stamp):
     row = _find(conn, save_id, asset_id, payload.get('objectId'))
+    if row and row['kind'] == SHAPE:
+        return _reshape(conn, row, player_id, payload, stamp)
     if not row or row['kind'] != CHARACTER or row['removed_at']:
         row = _marker(conn, save_id, asset_id, payload.get('objectId'))
     changes = _props(payload.get('props'))

@@ -126,7 +126,7 @@
     get position(){return this.party.position;}
     listen(item){
       item.element.addEventListener('keydown',event=>this.key(item,event));
-      item.element.addEventListener('focus',()=>this.select(item.id));
+      item.element.addEventListener('focus',()=>this.select(item.owner||item.id));
     }
     ready(){return this.image.naturalWidth>0&&!!this.image.getAttribute('src');}
     size(){return {w:this.image.naturalWidth,h:this.image.naturalHeight};}
@@ -162,14 +162,16 @@
         }
         const props=marker.props||{};
         item.locked=!!props.locked;item.spaces=marker.spaces||props.size||1;item.step=marker.step||null;
+        // A handle on another object: pressing it keeps that object selected.
+        item.owner=marker.owner||null;
         if(item.locked&&this.dragging(item))this.cancelDrag();
         if(!this.dragging(item))item.position={x:marker.x,y:marker.y};
-        item.element.className=`map-marker${marker.kind==='shape'?' map-shape-handle':''}`;
+        item.element.className=`map-marker${marker.kind==='shape'?' map-shape-handle':''}${marker.owner?' map-shape-end':''}`;
         for(const [name,on] of [['art',!!props.art],['dead',!!props.dead],['locked',item.locked],['selected',this.selected===item.id],['dragging',this.dragging(item)]])
           item.element.classList.toggle(name,on);
         const words=markWords(props);
         item.marks.textContent=markBadges(props).join(' ');item.element.title=words;
-        item.element.setAttribute('aria-label',`${marker.name||props.label||'Unnamed token'}${words?`, ${words}`:''}${item.locked?', locked.':'. Drag, or use the arrow keys, to move it for everyone.'}`);
+        item.element.setAttribute('aria-label',`${marker.name||props.label||'Unnamed token'}${words?`, ${words}`:''}${item.locked?', locked.':`. ${marker.hint||'Drag, or use the arrow keys, to move it for everyone.'}`}`);
         item.face.style.background=COLORS[props.color]||COLORS.gold;
         // A portrait covers the color; the label still names the token.
         item.face.style.backgroundImage=props.image?`url("${props.image}")`:'';
@@ -183,6 +185,12 @@
       this.paint();
     }
     item(id){return id==='party'?this.party:this.items.get(id)||null;}
+    // Keep a handle beside the object it belongs to while that one is dragged.
+    follow(id,point){
+      const item=this.items.get(id);
+      if(!item||this.dragging(item))return;
+      item.position={x:point.x,y:point.y};if(this.ready())this.place(item);
+    }
     select(id){
       if(this.selected===id)return;
       this.item(this.selected)?.element.classList.remove('selected');
@@ -236,10 +244,11 @@
         const from=this.pointAt(at);this.sketch={from,to:from};this.tap=null;this.onSketch(this.sketch,false);
       }else if(this.pointers.size===1){
         const item=this.hit(event.target);
-        if(item&&!item.locked&&(event.pointerType!=='touch'||this.selected===item.id)){
-          this.select(item.id);this.tap=null;
+        const chosen=item&&(item.owner||item.id);
+        if(item&&!item.locked&&(event.pointerType!=='touch'||this.selected===chosen)){
+          this.select(chosen);this.tap=null;
           this.drag={item,before:{...item.position},moved:false};item.element.classList.add('dragging');
-        }else this.tap={id:item?.id||null,from:at,moved:false};
+        }else this.tap={id:chosen||null,from:at,moved:false};
       }else if(this.pointers.size===2){
         this.cancelDrag();this.tap=null;this.pinch=this.pinchState();
         if(this.sketch){this.sketch=null;this.onSketch(null,false);}
@@ -292,7 +301,9 @@
       const own=item.step?.(),size=event.shiftKey?0.05:0.01,times=event.shiftKey?2:1;
       const step=own?{x:own.x*times,y:own.y*times}:{x:size,y:size};
       item.position={x:clamp(before.x+steps[0]*step.x,LOWEST,HIGHEST),y:clamp(before.y+steps[1]*step.y,LOWEST,HIGHEST)};
-      this.paint();this.onMove(item.id,{...item.position},before);
+      // Painting puts a resize handle back on its shape, so note the target first.
+      const to={...item.position};
+      this.paint();this.onMove(item.id,to,before);
     }
   }
   // What a key press asks of the map: 'remove' the selection, 'undo' the last
