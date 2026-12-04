@@ -286,7 +286,8 @@ Delay through the Cloudflare tunnel has not been measured.
 - Allow positions a quarter of the image beyond each edge, so waiting pieces can
   be parked off the map.
 - Desktop drags immediately. Touch taps to select, then drags, so panning does
-  not grab tokens. Arrow keys move the focused token.
+  not grab tokens. Arrow keys move the focused token, and clicking or tapping a
+  token focuses it.
 - Any trusted player may add, edit, move, or remove tokens. Pilot Mode is not
   required, and hidden tokens wait for fog of war.
 - Server rules: validate every field, limit objects per map (200), patch only

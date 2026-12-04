@@ -236,6 +236,13 @@
       for(const item of this.items.values())if(item.element.contains(target))return item;
       return null;
     }
+    // Pressing on the map is handled here rather than by the browser, so the
+    // keyboard is handed to the pressed token, or taken back on a press elsewhere.
+    hold(item){item.element.focus?.({preventScroll:true});}
+    release(){
+      for(const item of [this.party,...this.items.values()])
+        if(item.element===item.element.ownerDocument?.activeElement)item.element.blur();
+    }
     pointerDown(event){
       if(!this.ready()||event.button>0)return;
       try{this.stage.setPointerCapture(event.pointerId);}catch{/* Dragging still works inside the stage. */}
@@ -248,7 +255,8 @@
         if(item&&!item.locked&&(event.pointerType!=='touch'||this.selected===chosen)){
           this.select(chosen);this.tap=null;
           this.drag={item,before:{...item.position},moved:false};item.element.classList.add('dragging');
-        }else this.tap={id:chosen||null,from:at,moved:false};
+          this.hold(item);
+        }else this.tap={id:chosen||null,item,from:at,moved:false};
       }else if(this.pointers.size===2){
         this.cancelDrag();this.tap=null;this.pinch=this.pinchState();
         if(this.sketch){this.sketch=null;this.onSketch(null,false);}
@@ -282,7 +290,10 @@
       if(this.drag){
         const {item,before,moved}=this.drag;this.drag=null;item.element.classList.remove('dragging');
         if(moved)this.onMove(item.id,{...item.position},before);
-      }else if(tap&&!tap.moved&&event.type==='pointerup')this.select(tap.id);
+      }else if(tap&&!tap.moved&&event.type==='pointerup'){
+        this.select(tap.id);
+        if(tap.item)this.hold(tap.item);else this.release();
+      }
     }
     pinchState(){
       const [a,b]=[...this.pointers.values()];
