@@ -195,7 +195,7 @@ the map shows what humans decide and never decides anything.
 | 1 | Docs, general map objects, faster map updates | Done |
 | 2 | Marker tokens, party deployment, combat layout | Done |
 | 3 | Turn-order list in the sidebar, linked to tokens | Done |
-| 4 | Grid calibration, ruler, snapping, area-of-effect templates | Outline only |
+| 4 | Grid calibration, ruler, snapping, area-of-effect templates | Done, except token snapping and token-attached templates |
 | 5 | Manual fog of war | Outline only |
 | 6 | AdventureForge image room outlines and player-safe maps; automatic reveal and movement | Outline only |
 
@@ -461,12 +461,29 @@ After the first table use:
   reached. Nothing else happens: no sound, and no turn is advanced.
 - The limit carries into the save's next fight. There is no pause.
 
-## Outline of later steps
+### 4. Grid, ruler and areas (built December 4, 2026)
 
-- **Grid and templates:** calibrate one square; ruler and snapping; circle,
-  cone, line, and square templates sized in feet, placed or attached to a token.
-  Store sizes in feet or image pixels, not normalized units, which distort
-  shapes on non-square images.
+- The sidebar's **# table** item is now **Chat**.
+- **Set grid:** drag a box across a block of the map's printed squares, say how
+  many squares wide it is and how many feet one covers (5 by default). The grid
+  is shared per map, can be changed or removed, and sets the token size to one
+  square.
+- **Ruler:** drag between two squares to read the distance both on the grid
+  (diagonals count as one square) and in a straight line. It is drawn only on
+  the measuring player's screen.
+- **Circle, Cone, Line, Square:** drag on the map to size a shared area in whole
+  squares. A circle is sized by radius, a cone is as wide at its end as it is
+  long, a line is one square wide, and a square stays aligned with the grid.
+  Starts snap to corners, edge middles and square middles. The tool turns off
+  after one shape.
+- An area is moved by the dot at its start and removed from the selection bar or
+  with **Clear shapes**; both can be undone. To resize or turn one, remove it and
+  draw it again.
+- Areas and grids are map objects: they change no Ready state, beat or message,
+  decide nothing about who is inside, and are never sent to the AI-DM.
+- Not built: snapping tokens to squares, and areas attached to a token.
+
+## Outline of later steps
 - **Fog of war:** Pilot-Mode reveal and re-hide of rectangles and polygons. A
   browser overlay is honor-system; see "Spoiler handling" above.
 - **Uploaded tokens (unscheduled):** add several images at once, crop each round

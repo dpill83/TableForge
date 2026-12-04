@@ -105,8 +105,10 @@
   // The party token and any markers over a pannable, zoomable image. Mouse and pen
   // drag a token at once; touch selects it first, so panning never grabs a token.
   class TableMapView {
-    constructor({stage,layer,image,token,markers,onMove,onSelect=()=>{},onViewChange=()=>{}}){
-      Object.assign(this,{stage,layer,image,token,markers,onMove,onSelect,onViewChange});
+    constructor({stage,layer,image,token,markers,onMove,onSelect=()=>{},onViewChange=()=>{},onPaint=()=>{},onSketch=()=>{}}){
+      Object.assign(this,{stage,layer,image,token,markers,onMove,onSelect,onViewChange,onPaint,onSketch});
+      // While drawing, one pointer drags out a measurement instead of panning.
+      this.drawing=false;this.sketch=null;
       this.view={scale:1,x:0,y:0};this.pointers=new Map();this.drag=null;this.tap=null;this.selected=null;
       this.party={id:'party',element:token,position:null,locked:false};this.items=new Map();this.scale=DEFAULT_SCALE;
       this.image.addEventListener('load',()=>{this.fit();});
@@ -131,7 +133,7 @@
     limits(){const fit=fitView(this.stage.clientWidth,this.stage.clientHeight,this.size().w,this.size().h).scale;return [fit*0.5,Math.max(fit*8,2)];}
     setImage(url){
       if(this.image.getAttribute('src')===url)return;
-      this.cancelDrag();this.party.position=null;this.setMarkers([],this.scale);this.select(null);
+      this.cancelDrag();this.sketch=null;this.party.position=null;this.setMarkers([],this.scale);this.select(null);
       if(url)this.image.setAttribute('src',url);else this.image.removeAttribute('src');
       this.paint();
     }
@@ -159,20 +161,21 @@
           this.items.set(marker.id,item);this.markers.append(element);this.listen(item);
         }
         const props=marker.props||{};
-        item.locked=!!props.locked;item.spaces=props.size||1;
+        item.locked=!!props.locked;item.spaces=marker.spaces||props.size||1;
         if(item.locked&&this.dragging(item))this.cancelDrag();
         if(!this.dragging(item))item.position={x:marker.x,y:marker.y};
-        item.element.className='map-marker';
+        item.element.className=`map-marker${marker.kind==='shape'?' map-shape-handle':''}`;
         for(const [name,on] of [['dead',!!props.dead],['locked',item.locked],['selected',this.selected===item.id],['dragging',this.dragging(item)]])
           item.element.classList.toggle(name,on);
         const words=markWords(props);
         item.marks.textContent=markBadges(props).join(' ');item.element.title=words;
-        item.element.setAttribute('aria-label',`${props.label||'Unnamed token'}${words?`, ${words}`:''}${item.locked?', locked.':'. Drag, or use the arrow keys, to move it for everyone.'}`);
+        item.element.setAttribute('aria-label',`${marker.name||props.label||'Unnamed token'}${words?`, ${words}`:''}${item.locked?', locked.':'. Drag, or use the arrow keys, to move it for everyone.'}`);
         item.face.style.background=COLORS[props.color]||COLORS.gold;
         // A portrait covers the color; the label still names the token.
         item.face.style.backgroundImage=props.image?`url("${props.image}")`:'';
         item.face.style.backgroundSize='cover';item.face.style.backgroundPosition='center';
         item.face.textContent=props.image?'':symbolText(props);item.label.textContent=props.label||'';
+        if(marker.kind==='shape')item.element.title=marker.name;
       }
       this.paint();
     }
@@ -208,7 +211,14 @@
         item.element.style.setProperty('--token',`${markerPixels(this.view,this.size().w,this.scale,item.spaces)}px`);
         this.place(item);
       }
+      this.onPaint();
     }
+    // Turning drawing on or off drops whatever was being dragged out.
+    setDrawing(on){
+      this.drawing=on;this.sketch=null;this.stage.classList.toggle('drawing',on);
+      if(on){this.cancelDrag();this.select(null);}
+    }
+    pointAt(at){return toImage(this.view,this.size().w,this.size().h,at.x,at.y);}
     local(event){const box=this.stage.getBoundingClientRect();return {x:event.clientX-box.left,y:event.clientY-box.top};}
     hit(target){
       if(this.position&&this.token.contains(target))return this.party;
@@ -219,20 +229,27 @@
       if(!this.ready()||event.button>0)return;
       try{this.stage.setPointerCapture(event.pointerId);}catch{/* Dragging still works inside the stage. */}
       const at=this.local(event);this.pointers.set(event.pointerId,at);
-      if(this.pointers.size===1){
+      if(this.pointers.size===1&&this.drawing){
+        const from=this.pointAt(at);this.sketch={from,to:from};this.tap=null;this.onSketch(this.sketch,false);
+      }else if(this.pointers.size===1){
         const item=this.hit(event.target);
         if(item&&!item.locked&&(event.pointerType!=='touch'||this.selected===item.id)){
           this.select(item.id);this.tap=null;
           this.drag={item,before:{...item.position},moved:false};item.element.classList.add('dragging');
         }else this.tap={id:item?.id||null,from:at,moved:false};
-      }else if(this.pointers.size===2){this.cancelDrag();this.tap=null;this.pinch=this.pinchState();}
+      }else if(this.pointers.size===2){
+        this.cancelDrag();this.tap=null;this.pinch=this.pinchState();
+        if(this.sketch){this.sketch=null;this.onSketch(null,false);}
+      }
       event.preventDefault();
     }
     pointerMove(event){
       if(!this.pointers.has(event.pointerId))return;
       const last=this.pointers.get(event.pointerId),now=this.local(event);this.pointers.set(event.pointerId,now);
       if(this.tap&&Math.hypot(now.x-this.tap.from.x,now.y-this.tap.from.y)>6)this.tap.moved=true;
-      if(this.drag){
+      if(this.sketch&&this.pointers.size===1){
+        this.sketch={from:this.sketch.from,to:this.pointAt(now)};this.onSketch(this.sketch,false);
+      }else if(this.drag){
         this.drag.item.position=toImage(this.view,this.size().w,this.size().h,now.x,now.y);this.drag.moved=true;this.paint();
       }else if(this.pointers.size===2&&this.pinch){
         const next=this.pinchState();
@@ -245,6 +262,11 @@
       if(!this.pointers.delete(event.pointerId))return;
       this.pinch=null;
       const tap=this.tap;this.tap=null;
+      if(this.sketch){
+        const sketch=this.sketch;this.sketch=null;
+        this.onSketch(event.type==='pointerup'?sketch:null,true);
+        return;
+      }
       if(this.drag){
         const {item,before,moved}=this.drag;this.drag=null;item.element.classList.remove('dragging');
         if(moved)this.onMove(item.id,{...item.position},before);

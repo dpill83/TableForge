@@ -16,6 +16,12 @@ import time
 PARTY = 'party'
 # Pieces players add: monsters, helpers, scenery.
 MARKER = 'marker'
+# An area-of-effect outline. It covers ground; it decides nothing about who is on it.
+SHAPE = 'shape'
+SHAPES = ('circle', 'cone', 'line', 'square')
+SHORTEST_FEET, LONGEST_FEET = 1, 1000
+# A map's grid: one square's side and one corner, as fractions of the image width.
+SMALLEST_SQUARE, LARGEST_SQUARE = 0.005, 0.5
 # One piece per player while the party is deployed. Name and portrait come from the player.
 CHARACTER = 'character'
 CHARACTER_ID = 'character-'
@@ -108,6 +114,8 @@ def initialize(conn):
         conn.execute('ALTER TABLE saves ADD COLUMN map_revision INTEGER NOT NULL DEFAULT 0')
     if 'map_token_scales' not in columns:
         conn.execute("ALTER TABLE saves ADD COLUMN map_token_scales TEXT NOT NULL DEFAULT '{}'")
+    if 'map_grids' not in columns:
+        conn.execute("ALTER TABLE saves ADD COLUMN map_grids TEXT NOT NULL DEFAULT '{}'")
     if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='map_tokens'").fetchone():
         # Party positions from before map_objects. The old table stays, unread; OR IGNORE
         # keeps a later move or removal from being overwritten at the next startup.
@@ -129,7 +137,7 @@ def _revealed(conn, save_id, asset_id):
 
 def current(conn, save_id):
     """Player-safe map state: only revealed maps are ever referenced."""
-    save = conn.execute('SELECT table_map_asset_id,map_revision,map_token_scales FROM saves WHERE id=?',
+    save = conn.execute('SELECT table_map_asset_id,map_revision,map_token_scales,map_grids FROM saves WHERE id=?',
                         (save_id,)).fetchone()
     asset_id = save['table_map_asset_id'] if save else None
     objects, tokens = {}, {}
@@ -148,12 +156,12 @@ def current(conn, save_id):
             # The party marker in the shape the current page reads.
             tokens[row['asset_id']] = {'x': row['x'], 'y': row['y'],
                                        'movedBy': row['updated_by'], 'movedAt': row['updated_at']}
-    scales = {key: value for key, value in json.loads(save['map_token_scales'] if save else '{}').items()
-              if _revealed(conn, save_id, key)}
+    scales, grids = ({key: value for key, value in json.loads(save[column] if save else '{}').items()
+                      if _revealed(conn, save_id, key)} for column in ('map_token_scales', 'map_grids'))
     # Revisions are comparable only within one epoch (this server run, until a restore).
     return {'assetId': asset_id if _revealed(conn, save_id, asset_id) else None,
             'epoch': CHANGES.epoch, 'revision': save['map_revision'] if save else 0,
-            'objects': objects, 'tokens': tokens, 'scales': scales}
+            'objects': objects, 'tokens': tokens, 'scales': scales, 'grids': grids}
 
 
 def _coordinate(value):
@@ -235,6 +243,63 @@ def _require_room(conn, save_id, asset_id, adding=1):
 
 def _scales(conn, save_id):
     return json.loads(conn.execute('SELECT map_token_scales FROM saves WHERE id=?', (save_id,)).fetchone()[0])
+
+
+def _grids(conn, save_id):
+    return json.loads(conn.execute('SELECT map_grids FROM saves WHERE id=?', (save_id,)).fetchone()[0])
+
+
+def _within(value, low, high, message):
+    if type(value) not in (int, float) or not math.isfinite(value) or not low <= value <= high:
+        raise ValueError(message)
+    return value
+
+
+def _calibrate(conn, save_id, asset_id, payload):
+    """Record, or forget, where a map's squares fall and how many feet one covers."""
+    grid = payload.get('grid')
+    grids = _grids(conn, save_id)
+    if grid is not None:
+        if not isinstance(grid, dict) or set(grid) != {'size', 'x', 'y', 'feet'}:
+            raise ValueError('Mark a block of squares on the map')
+        size = _within(grid['size'], SMALLEST_SQUARE, LARGEST_SQUARE, 'Those squares are too small or too large')
+        grid = {'size': size,
+                'x': _within(grid['x'], -LARGEST_SQUARE, LARGEST_SQUARE, 'That grid corner is off the map'),
+                'y': _within(grid['y'], -LARGEST_SQUARE, LARGEST_SQUARE, 'That grid corner is off the map'),
+                'feet': _within(grid['feet'], SHORTEST_FEET, LONGEST_FEET, 'A square covers 1 to 1000 feet')}
+    if grids.get(asset_id) == grid:
+        return
+    if grid is None:
+        grids.pop(asset_id, None)
+    else:
+        grids[asset_id] = grid
+    conn.execute('UPDATE saves SET map_grids=? WHERE id=?', (json.dumps(grids), save_id))
+    if grid:
+        # Tokens start out one square wide; the slider can still change them.
+        scales = _scales(conn, save_id)
+        scales[asset_id] = min(max(grid['size'], MIN_SCALE), MAX_SCALE)
+        conn.execute('UPDATE saves SET map_token_scales=? WHERE id=?', (json.dumps(scales), save_id))
+    touch(conn, save_id)
+
+
+def _shape(conn, save_id, asset_id, player_id, payload, stamp):
+    object_id = _new_id(payload.get('objectId'))
+    if _find(conn, save_id, asset_id, object_id):
+        return
+    if asset_id not in _grids(conn, save_id):
+        raise ValueError('Set the grid on this map first')
+    x, y = _coordinate(payload.get('x')), _coordinate(payload.get('y'))
+    raw = payload.get('props')
+    if not isinstance(raw, dict) or set(raw) != {'shape', 'feet', 'angle', 'color'} or raw['shape'] not in SHAPES:
+        raise ValueError('Choose a circle, cone, line or square')
+    if raw['color'] not in COLORS:
+        raise ValueError('Choose a color from the list')
+    props = {'shape': raw['shape'], 'color': raw['color'],
+             'feet': _within(raw['feet'], SHORTEST_FEET, LONGEST_FEET, 'A shape runs 1 to 1000 feet'),
+             'angle': _within(raw['angle'], -360, 360, 'Choose a direction for the shape'), 'locked': False}
+    _require_room(conn, save_id, asset_id)
+    _insert(conn, save_id, asset_id, object_id, SHAPE, x, y, props, player_id, stamp)
+    touch(conn, save_id)
 
 
 def _insert(conn, save_id, asset_id, object_id, kind, x, y, props, player_id, stamp):
@@ -377,7 +442,7 @@ def _remove_or_restore(conn, save_id, asset_id, player_id, payload, stamp):
     if not isinstance(ids, list) or not 1 <= len(ids) <= MAX_OBJECTS:
         raise ValueError('Choose tokens on this map')
     rows = [_find(conn, save_id, asset_id, object_id) for object_id in ids]
-    if any(not row or row['kind'] != MARKER for row in rows):
+    if any(not row or row['kind'] not in (MARKER, SHAPE) for row in rows):
         raise ValueError('Choose tokens on this map')
     removing = payload['op'] == 'remove'
     # Tokens already in the requested state are left alone, so retries are harmless.
@@ -501,6 +566,10 @@ def update(conn, save_id, player_id, session_id, payload, stamp):
         _remove_or_restore(conn, save_id, asset_id, player_id, payload, stamp)
     elif op == 'scale':
         _rescale(conn, save_id, asset_id, payload)
+    elif op == 'grid':
+        _calibrate(conn, save_id, asset_id, payload)
+    elif op == 'shape':
+        _shape(conn, save_id, asset_id, player_id, payload, stamp)
     elif op == 'deploy':
         _deploy(conn, save_id, asset_id, player_id, payload, stamp)
     elif op == 'gather':

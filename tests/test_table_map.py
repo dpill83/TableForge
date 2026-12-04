@@ -44,7 +44,7 @@ class TableMapTest(unittest.TestCase):
         path = f'/api/saves/{save_id}/table-map'
         self.assertEqual(self.api(f'/api/saves/{save_id}')['tableMap'],
                          {'assetId': None, 'epoch': table_map.CHANGES.epoch, 'revision': 0,
-                          'objects': {}, 'tokens': {}, 'scales': {}})
+                          'objects': {}, 'tokens': {}, 'scales': {}, 'grids': {}})
         # Unrevealed cartridge images cannot be shared or marked, even by a Pilot.
         for op in ({'op': 'select'}, {'op': 'move', 'x': 0.5, 'y': 0.5}):
             self.assertIn('revealed', self.api_error(path, {'playerId': first, 'assetId': upper, 'pilot': True, **op})['error'])
@@ -276,6 +276,75 @@ class TableMapTest(unittest.TestCase):
             table_map.CHANGES.listeners = full
         self.assertEqual(caught.exception.code, 503)
         caught.exception.close()
+
+
+class AreaTest(unittest.TestCase):
+    setUp = test_flow.FlowTest.setUp
+    tearDown = test_flow.FlowTest.tearDown
+    api = test_flow.FlowTest.api
+    api_error = test_flow.FlowTest.api_error
+    cartridge_zip = test_flow.FlowTest.cartridge_zip
+    mapped_save = TableMapTest.mapped_save
+    reveal = TableMapTest.reveal
+
+    def prepare(self):
+        self.save_id, self.first, self.second, self.upper, self.lower = self.mapped_save()
+        self.reveal(self.save_id, self.first, self.upper)
+
+    def body(self, op, **fields):
+        return {'playerId': self.first, 'assetId': self.upper, 'op': op, **fields}
+
+    def act(self, op, **fields):
+        return self.api(f'/api/saves/{self.save_id}/table-map', self.body(op, **fields))['tableMap']
+
+    def refused(self, op, **fields):
+        return self.api_error(f'/api/saves/{self.save_id}/table-map', self.body(op, **fields))['error']
+
+    def area(self, object_id='shape-0001', **props):
+        return self.act('shape', objectId=object_id, x=0.5, y=0.5,
+                        props={'shape': 'cone', 'feet': 15, 'angle': 90, 'color': 'red', **props})
+
+    def shapes(self, state):
+        return [item for item in state['objects'].get(self.upper, []) if item['kind'] == 'shape']
+
+    def test_a_grid_is_shared_per_map_and_sizes_the_tokens(self):
+        self.prepare()
+        self.assertEqual(self.act('select')['grids'], {})
+        self.assertIn('grid on this map first', self.refused('shape', objectId='shape-0001', x=0.5, y=0.5, props={}))
+        grid = {'size': 0.05, 'x': 0.01, 'y': 0.02, 'feet': 5}
+        state = self.act('grid', grid=grid)
+        self.assertEqual((state['grids'][self.upper], state['scales'][self.upper]), (grid, 0.05))
+        # Squares wider than the token slider reaches leave tokens at its end.
+        self.assertEqual(self.act('grid', grid={**grid, 'size': 0.3})['scales'][self.upper], table_map.MAX_SCALE)
+        for bad in ({'size': 0.001}, {'size': 0.9}, {'feet': 0}, {'feet': True}, {'x': 2}, {'extra': 1}):
+            self.refused('grid', grid={**grid, **bad})
+        self.assertNotIn(self.upper, self.act('grid', grid=None)['grids'])
+
+    def test_areas_are_placed_moved_and_removed_like_other_objects(self):
+        self.prepare()
+        self.act('grid', grid={'size': 0.05, 'x': 0, 'y': 0, 'feet': 5})
+        made = self.shapes(self.area())
+        self.assertEqual(made[0]['props'], {'shape': 'cone', 'feet': 15, 'angle': 90, 'color': 'red', 'locked': False})
+        # A retried request adds nothing.
+        self.assertEqual(len(self.shapes(self.area())), 1)
+        for bad in ({'shape': 'blob'}, {'feet': 0}, {'feet': 1001}, {'angle': 720}, {'color': '#fff'}, {'damage': 8}):
+            self.refused('shape', objectId='shape-0002', x=0.5, y=0.5,
+                         props={'shape': 'cone', 'feet': 15, 'angle': 90, 'color': 'red', **bad})
+        self.assertEqual(self.shapes(self.act('move', objectId='shape-0001', x=0.2, y=0.3))[0]['x'], 0.2)
+        # An area is not a token: it cannot be renamed, marked or copied.
+        self.refused('update', objectId='shape-0001', props={'label': 'Fire'})
+        self.refused('duplicate', sourceId='shape-0001', objectId='shape-0003')
+        self.assertEqual(self.shapes(self.act('remove', objectIds=['shape-0001'])), [])
+        self.assertEqual(len(self.shapes(self.act('restore', objectIds=['shape-0001']))), 1)
+
+    def test_areas_stay_out_of_the_table_story(self):
+        self.prepare()
+        before = self.api(f'/api/saves/{self.save_id}')
+        self.act('grid', grid={'size': 0.05, 'x': 0, 'y': 0, 'feet': 5})
+        self.area()
+        after = self.api(f'/api/saves/{self.save_id}')
+        for key in ('messages', 'players', 'checkpoint', 'events'):
+            self.assertEqual(after[key], before[key])
 
 
 class MarkerTest(unittest.TestCase):

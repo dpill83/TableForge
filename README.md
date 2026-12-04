@@ -485,7 +485,7 @@ Players should not manually manage scene IDs or reply targets.
 Keep this light. Drag its right divider to resize it; drag past the minimum or use the upper-left toggle to hide it. Width and collapsed state are remembered per browser.
 
 ```text
-# table
+Chat
 [party rows with Ready/combat state]
 
 Reference
@@ -573,7 +573,7 @@ Loads map assets from the cartridge.
 
 Player-facing map visibility depends on whether the map has actually been acquired/revealed in the save.
 
-Players share a table map with a party token, added markers, and **Deploy party** / **Gather party**. When a fight starts the map takes the center of the screen and chat moves aside until the aftermath arrives; **Tools → Map** and **# table** switch at any time, and **Follow combat** in Options turns the automatic switch off.
+Players share a table map with a party token, added markers, and **Deploy party** / **Gather party**. After **Set grid**, they can measure with a ruler and draw shared circle, cone, line and square areas sized in feet. When a fight starts the map takes the center of the screen and chat moves aside until the aftermath arrives; **Tools → Map** and **Chat** switch at any time, and **Follow combat** in Options turns the automatic switch off.
 
 ---
 
