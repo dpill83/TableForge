@@ -3,6 +3,20 @@
    normalized image coordinates (0..1), so every screen agrees on it. */
 (function(root){
   const clamp=(value,low,high)=>Math.min(high,Math.max(low,value));
+  // Tokens may sit a quarter of the image past each edge. Matches the server.
+  const LOWEST=-0.25,HIGHEST=1.25,DEFAULT_SCALE=0.04;
+  const COLORS={gold:'#a87b3d',red:'#b23c36',orange:'#bf6d17',green:'#3b7f4a',teal:'#217d77',
+    blue:'#3a69b4',purple:'#7650ac',pink:'#b4557f',gray:'#6c747e',black:'#23272d'};
+  const ICONS={skull:'☠',sword:'⚔',star:'★',heart:'♥',flag:'⚑',shield:'⛨',fire:'🔥',paw:'🐾'};
+  // With no symbol chosen, "Goblin 2" shows G2 so numbered copies can be told apart.
+  const symbolText=props=>{
+    if(props.symbol?.startsWith('icon:'))return ICONS[props.symbol.slice(5)]||'';
+    if(props.symbol)return props.symbol;
+    const label=props.label||'',first=[...label][0]?.toUpperCase()||'',number=label.match(/\s(\d{1,2})$/)?.[1]||'';
+    return first+number;
+  };
+  // On-screen diameter of a marker; never too small to grab.
+  const markerPixels=(view,imageW,scale,spaces)=>Math.max(14,scale*spaces*imageW*view.scale);
   // A view maps image pixels to stage pixels: stage = image*scale + offset.
   const fitView=(stageW,stageH,imageW,imageH)=>{
     if(!(stageW>0&&stageH>0&&imageW>0&&imageH>0))return {scale:1,x:0,y:0};
@@ -10,8 +24,8 @@
     return {scale,x:(stageW-imageW*scale)/2,y:(stageH-imageH*scale)/2};
   };
   const toImage=(view,imageW,imageH,stageX,stageY)=>({
-    x:clamp((stageX-view.x)/(view.scale*imageW),0,1),
-    y:clamp((stageY-view.y)/(view.scale*imageH),0,1)});
+    x:clamp((stageX-view.x)/(view.scale*imageW),LOWEST,HIGHEST),
+    y:clamp((stageY-view.y)/(view.scale*imageH),LOWEST,HIGHEST)});
   const toStage=(view,imageW,imageH,point)=>({x:view.x+point.x*imageW*view.scale,y:view.y+point.y*imageH*view.scale});
   // Zoom around a stage point so the spot under the cursor stays put.
   const zoomAt=(view,stageX,stageY,factor,minScale,maxScale)=>{
@@ -81,10 +95,13 @@
     }
   }
 
+  // The party token and any markers over a pannable, zoomable image. Mouse and pen
+  // drag a token at once; touch selects it first, so panning never grabs a token.
   class TableMapView {
-    constructor({stage,layer,image,token,onMove,onViewChange=()=>{}}){
-      Object.assign(this,{stage,layer,image,token,onMove,onViewChange});
-      this.view={scale:1,x:0,y:0};this.position=null;this.dragging=false;this.pointers=new Map();
+    constructor({stage,layer,image,token,markers,onMove,onSelect=()=>{},onViewChange=()=>{}}){
+      Object.assign(this,{stage,layer,image,token,markers,onMove,onSelect,onViewChange});
+      this.view={scale:1,x:0,y:0};this.pointers=new Map();this.drag=null;this.tap=null;this.selected=null;
+      this.party={id:'party',element:token,position:null,locked:false};this.items=new Map();this.scale=DEFAULT_SCALE;
       this.image.addEventListener('load',()=>{this.fit();});
       stage.addEventListener('pointerdown',event=>this.pointerDown(event));
       stage.addEventListener('pointermove',event=>this.pointerMove(event));
@@ -94,22 +111,66 @@
         const box=stage.getBoundingClientRect();
         this.setView(zoomAt(this.view,event.clientX-box.left,event.clientY-box.top,Math.exp(-event.deltaY*0.0015),...this.limits()));
       },{passive:false});
-      token.addEventListener('keydown',event=>this.key(event));
+      this.listen(this.party);
       if(typeof ResizeObserver==='function')new ResizeObserver(()=>this.paint()).observe(stage);
+    }
+    get position(){return this.party.position;}
+    listen(item){
+      item.element.addEventListener('keydown',event=>this.key(item,event));
+      item.element.addEventListener('focus',()=>this.select(item.id));
     }
     ready(){return this.image.naturalWidth>0&&!!this.image.getAttribute('src');}
     size(){return {w:this.image.naturalWidth,h:this.image.naturalHeight};}
     limits(){const fit=fitView(this.stage.clientWidth,this.stage.clientHeight,this.size().w,this.size().h).scale;return [fit*0.5,Math.max(fit*8,2)];}
     setImage(url){
       if(this.image.getAttribute('src')===url)return;
-      this.cancelDrag();this.position=null;
+      this.cancelDrag();this.party.position=null;this.setMarkers([],this.scale);this.select(null);
       if(url)this.image.setAttribute('src',url);else this.image.removeAttribute('src');
       this.paint();
     }
     fit(){if(!this.ready())return;this.setView(fitView(this.stage.clientWidth,this.stage.clientHeight,this.size().w,this.size().h));}
     setView(view){this.view=view;this.paint();this.onViewChange(view);}
+    dragging(item){return this.drag?.item===item;}
     // Server positions never override a drag in progress.
-    setPosition(point){if(!this.dragging){this.position=point?{x:point.x,y:point.y}:null;this.paint();}}
+    setPosition(point){if(!this.dragging(this.party)){this.party.position=point?{x:point.x,y:point.y}:null;this.paint();}}
+    setMarkers(list,scale){
+      this.scale=scale||DEFAULT_SCALE;
+      const keep=new Set(list.map(marker=>marker.id));
+      for(const [id,item] of this.items)if(!keep.has(id)){
+        if(this.dragging(item))this.cancelDrag();
+        item.element.remove();this.items.delete(id);
+        if(this.selected===id)this.select(null);
+      }
+      for(const marker of list){
+        let item=this.items.get(marker.id);
+        if(!item){
+          const page=this.markers.ownerDocument,element=page.createElement('button');
+          element.type='button';
+          const face=page.createElement('span'),label=page.createElement('span');
+          face.className='map-marker-face';label.className='map-marker-label';element.append(face,label);
+          item={id:marker.id,element,face,label,position:null};
+          this.items.set(marker.id,item);this.markers.append(element);this.listen(item);
+        }
+        const props=marker.props||{};
+        item.locked=!!props.locked;item.spaces=props.size||1;
+        if(item.locked&&this.dragging(item))this.cancelDrag();
+        if(!this.dragging(item))item.position={x:marker.x,y:marker.y};
+        item.element.className='map-marker';
+        for(const [name,on] of [['locked',item.locked],['selected',this.selected===item.id],['dragging',this.dragging(item)]])
+          item.element.classList.toggle(name,on);
+        item.element.setAttribute('aria-label',`${props.label||'Unnamed token'}${item.locked?', locked.':'. Drag, or use the arrow keys, to move it for everyone.'}`);
+        item.face.style.background=COLORS[props.color]||COLORS.gold;
+        item.face.textContent=symbolText(props);item.label.textContent=props.label||'';
+      }
+      this.paint();
+    }
+    item(id){return id==='party'?this.party:this.items.get(id)||null;}
+    select(id){
+      if(this.selected===id)return;
+      this.item(this.selected)?.element.classList.remove('selected');
+      this.selected=id;this.item(id)?.element.classList.add('selected');
+      this.onSelect(id);
+    }
     center(){
       if(!this.ready())return null;
       return toImage(this.view,this.size().w,this.size().h,this.stage.clientWidth/2,this.stage.clientHeight/2);
@@ -119,30 +180,47 @@
       const at=toStage(this.view,this.size().w,this.size().h,this.position);
       this.setView({...this.view,x:this.view.x+this.stage.clientWidth/2-at.x,y:this.view.y+this.stage.clientHeight/2-at.y});
     }
+    place(item){
+      const at=toStage(this.view,this.size().w,this.size().h,item.position);
+      item.element.style.left=`${at.x}px`;item.element.style.top=`${at.y}px`;
+    }
     paint(){
       const ready=this.ready();
       this.layer.style.transform=`translate(${this.view.x}px,${this.view.y}px) scale(${this.view.scale})`;
       this.token.classList.toggle('hidden',!ready||!this.position);
-      if(ready&&this.position){
-        const at=toStage(this.view,this.size().w,this.size().h,this.position);
-        this.token.style.left=`${at.x}px`;this.token.style.top=`${at.y}px`;
+      if(ready&&this.position)this.place(this.party);
+      for(const item of this.items.values()){
+        item.element.classList.toggle('hidden',!ready);
+        if(!ready)continue;
+        item.element.style.setProperty('--token',`${markerPixels(this.view,this.size().w,this.scale,item.spaces)}px`);
+        this.place(item);
       }
     }
     local(event){const box=this.stage.getBoundingClientRect();return {x:event.clientX-box.left,y:event.clientY-box.top};}
+    hit(target){
+      if(this.position&&this.token.contains(target))return this.party;
+      for(const item of this.items.values())if(item.element.contains(target))return item;
+      return null;
+    }
     pointerDown(event){
       if(!this.ready()||event.button>0)return;
       try{this.stage.setPointerCapture(event.pointerId);}catch{/* Dragging still works inside the stage. */}
-      this.pointers.set(event.pointerId,this.local(event));
-      if(this.pointers.size===1&&this.token.contains(event.target)&&this.position){
-        this.dragging=true;this.moved=false;this.before={...this.position};this.token.classList.add('dragging');
-      }else if(this.pointers.size===2){this.cancelDrag();this.pinch=this.pinchState();}
+      const at=this.local(event);this.pointers.set(event.pointerId,at);
+      if(this.pointers.size===1){
+        const item=this.hit(event.target);
+        if(item&&!item.locked&&(event.pointerType!=='touch'||this.selected===item.id)){
+          this.select(item.id);this.tap=null;
+          this.drag={item,before:{...item.position},moved:false};item.element.classList.add('dragging');
+        }else this.tap={id:item?.id||null,from:at,moved:false};
+      }else if(this.pointers.size===2){this.cancelDrag();this.tap=null;this.pinch=this.pinchState();}
       event.preventDefault();
     }
     pointerMove(event){
       if(!this.pointers.has(event.pointerId))return;
       const last=this.pointers.get(event.pointerId),now=this.local(event);this.pointers.set(event.pointerId,now);
-      if(this.dragging){
-        this.position=toImage(this.view,this.size().w,this.size().h,now.x,now.y);this.moved=true;this.paint();
+      if(this.tap&&Math.hypot(now.x-this.tap.from.x,now.y-this.tap.from.y)>6)this.tap.moved=true;
+      if(this.drag){
+        this.drag.item.position=toImage(this.view,this.size().w,this.size().h,now.x,now.y);this.drag.moved=true;this.paint();
       }else if(this.pointers.size===2&&this.pinch){
         const next=this.pinchState();
         this.setView(pinchView(this.view,this.pinch,next,...this.limits()));this.pinch=next;
@@ -153,27 +231,29 @@
     pointerUp(event){
       if(!this.pointers.delete(event.pointerId))return;
       this.pinch=null;
-      if(this.dragging){
-        this.dragging=false;this.token.classList.remove('dragging');
-        if(this.moved)this.onMove({...this.position},{...this.before});
-      }
+      const tap=this.tap;this.tap=null;
+      if(this.drag){
+        const {item,before,moved}=this.drag;this.drag=null;item.element.classList.remove('dragging');
+        if(moved)this.onMove(item.id,{...item.position},before);
+      }else if(tap&&!tap.moved&&event.type==='pointerup')this.select(tap.id);
     }
     pinchState(){
       const [a,b]=[...this.pointers.values()];
       return {x:(a.x+b.x)/2,y:(a.y+b.y)/2,distance:Math.max(1,Math.hypot(a.x-b.x,a.y-b.y))};
     }
     cancelDrag(){
-      if(this.dragging){this.position=this.before;this.dragging=false;this.token.classList.remove('dragging');}
+      if(!this.drag)return;
+      const {item,before}=this.drag;item.position=before;this.drag=null;item.element.classList.remove('dragging');
     }
-    key(event){
+    key(item,event){
       const steps={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[event.key];
-      if(!steps||!this.position||this.dragging)return;
+      if(!steps||!item.position||item.locked||this.drag)return;
       event.preventDefault();
-      const step=event.shiftKey?0.05:0.01,before={...this.position};
-      this.position={x:clamp(before.x+steps[0]*step,0,1),y:clamp(before.y+steps[1]*step,0,1)};
-      this.paint();this.onMove({...this.position},before);
+      const step=event.shiftKey?0.05:0.01,before={...item.position};
+      item.position={x:clamp(before.x+steps[0]*step,LOWEST,HIGHEST),y:clamp(before.y+steps[1]*step,LOWEST,HIGHEST)};
+      this.paint();this.onMove(item.id,{...item.position},before);
     }
   }
-  const api={TableMapView,MapLink,newerMap,fitView,toImage,toStage,zoomAt,pinchView};
+  const api={TableMapView,MapLink,newerMap,COLORS,ICONS,DEFAULT_SCALE,symbolText,markerPixels,fitView,toImage,toStage,zoomAt,pinchView};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.TableForgeMap=api;
 })(typeof window==='undefined'?globalThis:window);
