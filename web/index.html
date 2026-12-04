@@ -178,6 +178,8 @@
       </div>
 
       <div class="top-actions">
+        <button class="btn small view-toggle" id="viewToggle" type="button">Map view</button>
+        <button class="btn small view-toggle hidden" id="chatToggle" type="button" aria-controls="mainChat">Hide chat</button>
         <label class="top-search" for="messageSearch">
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="m21 21-4.6-4.6m2.1-5.4a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0Z"></path>
@@ -313,6 +315,10 @@
           <button class="btn small" id="combatOutcomeOpen" type="button">Report combat outcome</button>
           <button class="btn small hidden" id="combatTakeover" type="button">Take over outcome</button>
           <button class="btn small warn hidden" id="combatRetry" type="button">Retry aftermath</button>
+        </div>
+        <div id="layoutNotice" class="draft-notice hidden" role="status">
+          <span>No maps have been revealed to the party, so the chat layout stays. A player in Pilot Mode can reveal one from <strong>GM Map</strong>.</span>
+          <button class="btn small" id="layoutNoticeClose" type="button">Dismiss</button>
         </div>
         <div id="draftNotice" class="draft-notice hidden" role="status">
           <button class="btn small warn" id="keepDraft" type="button">Keep for this beat</button>

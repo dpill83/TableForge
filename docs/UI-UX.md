@@ -368,6 +368,8 @@ Recommended layout:
 
 The sidebar runs the full height below the top bar, beside both the chat and the composer, so the composer stays centered under the conversation. When the shared table map is open it sits to the right of the chat column.
 
+**Map view** swaps the two: the map takes the center, chat becomes a narrow column on the right that can be put away (with a new-message count), and the composer spans both. The top bar switches views. A browser following combat enters the map view when a fight starts and leaves it once the aftermath arrives; a view chosen by hand holds until then. Open tools take the center and return the map when closed. Below 900px the map fills the area and chat toggles over it. With no revealed map, the chat view stays and says why.
+
 The sidebar is resized by dragging its right divider and hidden or restored with the persistent toggle at the upper left of the top bar. Dragging past the minimum width collapses it. Width and collapsed state are remembered per browser, separately from saves. In windows too narrow for the minimum sidebar plus a usable chat column, the sidebar becomes an overlay that starts closed.
 
 ---
@@ -772,7 +774,7 @@ Do not use confirmation for normal all-Ready auto-advance.
 
 # 21. Combat Mode
 
-An explicit AI-DM handoff signal or manual Pilot entry activates Combat Mode. Humans run combat; TableForge does not track HP or dice or enforce tactical mechanics. A shared combat map layout and a player-entered turn-order list are planned (D-025, `MINIMAL-VTT-EXPLORATION.md`); neither is built yet.
+An explicit AI-DM handoff signal or manual Pilot entry activates Combat Mode. Humans run combat; TableForge does not track HP or dice or enforce tactical mechanics. The map view in section 9 puts the shared map in the center during a fight. A player-entered turn-order list is planned but not built (D-025, `MINIMAL-VTT-EXPLORATION.md`).
 
 IC composing, IC Send/attachments, and normal Force Advance are disabled. Preserve
 unsent IC drafts. Players can switch to OOC to ask public questions and attach

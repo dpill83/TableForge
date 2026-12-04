@@ -42,6 +42,31 @@
   };
   const serializePrefs=prefs=>JSON.stringify({width:Math.round(prefs.width),collapsed:!!prefs.collapsed});
 
+  /* Which of chat or the table map holds the center. `held` is this browser's
+     choice so far; `encounter` names the unfinished fight, or is null. The view
+     changes by itself only when a fight starts or ends, so a choice made by
+     hand survives refreshes until then. With follow off it never changes. */
+  const combatView=(held,{encounter,follow})=>{
+    if(!held)return {encounter,view:encounter&&follow?'map':'chat'};
+    if(held.encounter===encounter)return held;
+    return {encounter,view:follow?(encounter?'map':'chat'):held.view};
+  };
+  const parseView=raw=>{
+    try{
+      const value=JSON.parse(raw);
+      if(value&&(value.view==='map'||value.view==='chat')&&(value.encounter===null||typeof value.encounter==='string'))
+        return {encounter:value.encounter,view:value.view};
+    }catch{/* Start fresh. */}
+    return null;
+  };
+  // A wanted map view needs a map to show. Until the list of revealed maps is
+  // known, chat stays put; `blocked` means there is none to show.
+  const centerMap=({view,shared,revealed})=>({
+    active:view==='map'&&(!!shared||revealed>0),
+    blocked:view==='map'&&!shared&&revealed===0});
+  // Messages from others that arrived since the chat was last on screen.
+  const unreadCount=(messages,seenId,me)=>messages.filter(message=>message.id>seenId&&message.player_id!==me).length;
+
   /* Reading-position anchor. Stored as data (row ID, block index, offset from
      the feed's top edge) because routine renders may rebuild the feed DOM. */
   const ROW_SELECTOR='.feed-inner > .message[id]';
@@ -256,6 +281,6 @@
     };
   }
 
-  const api={DEFAULTS,STORAGE_KEY,maxWidth,isOverlay,dragStep,keyWidth,parsePrefs,serializePrefs,captureAnchor,anchorTop,FeedAnchor,createSidebar};
+  const api={DEFAULTS,STORAGE_KEY,maxWidth,isOverlay,dragStep,keyWidth,parsePrefs,serializePrefs,combatView,parseView,centerMap,unreadCount,captureAnchor,anchorTop,FeedAnchor,createSidebar};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.TableForgeLayout=api;
 })(typeof window==='undefined'?globalThis:window);

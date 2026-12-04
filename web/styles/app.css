@@ -1009,6 +1009,37 @@ a.btn{text-decoration:none;display:inline-flex;align-items:center}
   .map-panel{grid-column:2/-1;grid-row:1;position:absolute;inset:0;z-index:9;border-left:0}
   .map-resize{display:none}
 }
+/* Map view: the table map holds the center and chat is a narrow column beside it.
+   The composer stays along the bottom, under both. */
+.view-toggle{flex:none;white-space:nowrap}
+.view-toggle.unread{border-color:var(--accent);color:#f1d9b4}
+.workarea.map-view{--chat-w:clamp(300px,28vw,420px);grid-template-columns:var(--sidebar-w) minmax(0,1fr) var(--chat-w)}
+.workarea.map-view .map-panel{grid-column:2;grid-row:1;border-left:0}
+.workarea.map-view .map-resize{display:none}
+.workarea.map-view .main-chat{grid-column:3;grid-row:1;border-left:1px solid var(--border)}
+.workarea.map-view .composer-wrap{grid-column:2/-1}
+.workarea.map-view .feed{padding-left:10px;padding-right:10px}
+/* Put away without changing width, so the reading position survives. */
+.workarea.map-view.chat-collapsed{--chat-w:0px}
+.workarea.map-view.chat-collapsed .main-chat{width:360px;justify-self:end;visibility:hidden;border-left:0}
+.workarea.map-view.tool-open .map-panel{visibility:hidden}
+.workarea.map-view.tool-open .main-chat{grid-column:2/-1;width:auto;justify-self:stretch;visibility:visible;z-index:10}
+@media(max-width:900px){
+  /* Chat is a toggle over the map. */
+  .workarea.map-view{grid-template-columns:var(--sidebar-w) minmax(0,1fr) 0px}
+  .workarea.map-view .map-panel{grid-column:2/-1;position:relative;inset:auto}
+  .workarea.map-view .main-chat,.workarea.map-view.chat-collapsed .main-chat{grid-column:2/-1;width:auto;justify-self:stretch;z-index:10;border-left:0}
+  .workarea.map-view.tool-open .main-chat{visibility:visible}
+}
+@media(max-width:620px){
+  /* Room for the view buttons: the name steps aside and search shrinks until used. */
+  .app-brand{display:none}
+  .view-toggle{padding-left:7px;padding-right:7px;font-size:12px}
+  .top-actions{gap:5px;padding-right:6px;margin-left:auto}
+  .top-actions .top-search{width:40px}
+  .top-actions .top-search:focus-within{width:170px}
+  .top-actions:has(.top-search:focus-within) .view-toggle{display:none}
+}
 
 /* Dark scrollbars. Chromium and Safari use the ::-webkit-scrollbar pseudo-
    elements (no arrow buttons, rounded thumb). Chromium 121+ ignores those
