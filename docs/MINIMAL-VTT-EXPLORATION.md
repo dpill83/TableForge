@@ -426,6 +426,14 @@ After the first table use:
 - On narrow screens the sidebar overlay still stays open after choosing an item,
   as it does for every other sidebar item.
 
+### Token names and the selection bar (December 4, 2026)
+
+- A turn linked to a map token shares that token's name and color: editing
+  either one changes both. A turn typed in without choosing a token stays
+  separate, and a removed token still names its turn.
+- The selected token's actions float at the bottom of the map. They first sat in
+  a bar across the top, which covered the turn order.
+
 ## Outline of later steps
 
 - **Grid and templates:** calibrate one square; ruler and snapping; circle,

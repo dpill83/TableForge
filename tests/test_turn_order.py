@@ -154,6 +154,46 @@ class TurnOrderTest(unittest.TestCase):
         self.assertEqual((added['id'], added['name'], added['color'], added['tokenId']),
                          (f'character-{self.first}', 'George', 'blue', None))
 
+    def test_a_linked_turn_and_its_token_share_one_name_and_color(self):
+        self.fight()
+        self.reveal(self.save_id, self.first, self.upper)
+        table = f'/api/saves/{self.save_id}/table-map'
+        token = {'playerId': self.first, 'assetId': self.upper, 'objectId': 'token-0001'}
+        self.api(table, {**token, 'op': 'create', 'x': 0.5, 'y': 0.5, 'props': {'label': 'Thrall', 'color': 'red'}})
+        self.add('entry-link', 'Thrall', 12, color='red', link={'assetId': self.upper, 'tokenId': 'token-0001'})
+        self.add('entry-free', 'Thrall', 3, color='red')
+
+        def shared():
+            marker = next(o for o in self.api(f'/api/saves/{self.save_id}/map')['objects'][self.upper]
+                          if o['id'] == 'token-0001')
+            listed = [(e['name'], e['color']) for e in self.order()['entries']]
+            return (marker['props']['label'], marker['props']['color']), listed
+
+        # Renamed on the map: the linked turn follows, and pages are told to reload it.
+        before = self.api(f'/api/saves/{self.save_id}')['save']['updated_at']
+        self.api(table, {**token, 'op': 'update', 'props': {'label': 'Thrall boss', 'color': 'purple'}})
+        marker, listed = shared()
+        self.assertEqual(listed, [('Thrall boss', 'purple'), ('Thrall', 'red')])
+        self.assertNotEqual(self.api(f'/api/saves/{self.save_id}')['save']['updated_at'], before)
+
+        # Renamed in the turn order, including back to the first name: the token follows.
+        self.act('update', entryId='entry-link', name='Thrall', color='purple')
+        marker, listed = shared()
+        self.assertEqual((marker, listed[0]), (('Thrall', 'purple'),) * 2)
+        # A number alone, or an unlinked turn, leaves the token as it is.
+        self.act('update', entryId='entry-link', number=1)
+        self.act('update', entryId='entry-free', name='Someone else')
+        self.assertEqual(shared()[0], ('Thrall', 'purple'))
+        # Copying a token numbers the original; its turn follows and pages are told.
+        before = self.api(f'/api/saves/{self.save_id}')['save']['updated_at']
+        self.api(table, {'playerId': self.first, 'assetId': self.upper, 'op': 'duplicate',
+                         'sourceId': 'token-0001', 'objectId': 'token-0002'})
+        self.assertEqual(sorted(self.names()), ['Someone else', 'Thrall 1'])
+        self.assertNotEqual(self.api(f'/api/saves/{self.save_id}')['save']['updated_at'], before)
+        # A removed token still names its turn.
+        self.api(table, {'playerId': self.first, 'assetId': self.upper, 'op': 'remove', 'objectIds': ['token-0001']})
+        self.assertIn('Thrall 1', self.names())
+
     def test_the_list_changes_nothing_else_and_ends_with_the_fight(self):
         self.fight()
         before = self.api(f'/api/saves/{self.save_id}')

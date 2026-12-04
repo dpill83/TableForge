@@ -674,7 +674,8 @@ sent to players. See `MINIMAL-VTT-EXPLORATION.md`.
 The turn order is stored in `turn_orders`: one row per save and combat
 encounter, holding the ordered entries (name, player-typed number or none,
 color, and the player or map token it stands for), the current entry, and the
-round. A character's name is read from the player. It is sent to pages only
+round. A character's name is read from the player, and
+a linked token's name and color from the token. It is sent to pages only
 while its fight is open, and never to the AI-DM. It is a table aid, not a
 combat log.
 
