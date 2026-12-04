@@ -1009,7 +1009,7 @@ a.btn{text-decoration:none;display:inline-flex;align-items:center}
 .map-scale{display:flex;gap:6px;align-items:center;margin:0 0 0 auto;font-size:12px;color:var(--muted)}
 .map-scale input{width:90px}
 .map-tools button:disabled,.map-scale input:disabled{opacity:.45;cursor:default}
-.map-tools [data-map-tool][aria-pressed="true"],#mapLinesButton[aria-expanded="true"]{border-color:var(--accent);background:#3a2e1a;color:#f1d9b4}
+.map-tools [data-map-tool][aria-pressed="true"],#mapSnap[aria-pressed="true"],#mapLinesButton[aria-expanded="true"]{border-color:var(--accent);background:#3a2e1a;color:#f1d9b4}
 #mapShapeColor{width:auto;padding:3px 4px;font-size:12px;text-transform:capitalize}
 #mapGrid{margin-left:auto}
 /* Floats over the map's upper right, so opening it never shifts the map. */

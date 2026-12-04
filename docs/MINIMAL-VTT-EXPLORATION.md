@@ -195,7 +195,7 @@ the map shows what humans decide and never decides anything.
 | 1 | Docs, general map objects, faster map updates | Done |
 | 2 | Marker tokens, party deployment, combat layout | Done |
 | 3 | Turn-order list in the sidebar, linked to tokens | Done |
-| 4 | Grid calibration, ruler, snapping, area-of-effect templates | Done, except token snapping and token-attached templates |
+| 4 | Grid calibration, ruler, snapping, area-of-effect templates | Done, except token-attached templates |
 | 5 | Manual fog of war | Outline only |
 | 6 | AdventureForge image room outlines and player-safe maps; automatic reveal and movement | Outline only |
 
@@ -479,8 +479,8 @@ After the first table use:
 - **Circle, Cone, Line, Square:** drag on the map to size a shared area in whole
   squares. A circle is sized by radius, a cone is as wide at its end as it is
   long, a line is one square wide, and a square stays aligned with the grid.
-  Starts snap to corners, edge middles and square middles. The tool turns off
-  after one shape.
+  With snapping on, starts land on corners, edge middles and square middles.
+  The tool turns off after one shape.
 - An area is moved by the dot at its start and removed from the selection bar,
   with **Delete**, or with **Clear shapes**; both can be undone. Selecting it
   adds a dot at its far end that resizes and turns it, and the bar sets its size
@@ -490,14 +490,20 @@ After the first table use:
   (built); (2) resize, turn and recolor a placed area
   (built); (3) drawn grid lines,
   shared per map, with color, opacity, thickness and style (built); (4) a
-  per-browser snap switch for tokens and areas.
+  per-browser snap switch for tokens and areas (built).
+- **Snap to grid:** on by default once a map has a grid, and remembered per
+  browser. Tokens settle where they cover whole squares (an odd number of spaces
+  centers on a square, an even number on a corner) when dragged, moved with the
+  arrow keys, added, resized, duplicated, deployed or gathered. Area starts and
+  the ruler's ends snap too. Off, they go where they are put; area sizes are
+  still whole squares. Switching it moves nothing already on the map.
 - **Grid lines:** off until someone turns them on in the **Grid lines** panel.
   Dashes and dots repeat the same way in every square, with fewer to a square
   when squares are small for their thickness. Removing a map's grid forgets its
   line settings.
 - Areas and grids are map objects: they change no Ready state, beat or message,
   decide nothing about who is inside, and are never sent to the AI-DM.
-- Not built: snapping tokens to squares, and areas attached to a token.
+- Not built: areas attached to a token.
 
 ## Outline of later steps
 - **Fog of war:** Pilot-Mode reveal and re-hide of rectangles and polygons. A

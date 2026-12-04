@@ -77,7 +77,7 @@ test('an arrow press on the far end changes a shape by a whole square',()=>{
   const view={drag:null,paint(){item.position=shapes.farEnd(shape,grid,size);},
     onMove(id,point){shape={...shape,props:{...shape.props,...shapes.reshape('line',shape,point,grid,size)}};}};
   const press=key=>{
-    item={id:'s~end',position:shapes.farEnd(shape,grid,size),locked:false,step:()=>shapes.endStep(grid,size)};
+    item={id:'s~end',position:shapes.farEnd(shape,grid,size),locked:false,step:()=>shapes.squareStep(grid,size)};
     TableMapView.prototype.key.call(view,item,{key,preventDefault(){}});
   };
   press('ArrowRight');assert.equal(shape.props.feet,15);
@@ -116,4 +116,30 @@ test('dashes and dots repeat the same way in every square',()=>{
   // Thick strokes on the same squares space out instead of running together.
   const thick=style=>shapes.gridLines({...grid,lines:{show:true,style,width:5}},size,view,stage).dash;
   assert.deepEqual([thick('dashed'),thick('dotted')],[[12.5,12.5],[0,12.5]]);
+});
+
+test('tokens settle to cover whole squares',()=>{
+  const where=(point,spaces)=>{const found=shapes.snapToken(point,spaces,grid,size);return [Math.round(found.x*size.w),Math.round(found.y*size.h)];};
+  // One and three spaces center on a square; two and four on a corner.
+  assert.deepEqual(where(at(112,97),1),[125,75]);
+  assert.deepEqual(where(at(112,97),3),[125,75]);
+  assert.deepEqual(where(at(112,97),2),[100,100]);
+  assert.deepEqual(where(at(138,130),4),[150,150]);
+  // Squares reaching past the parking area leave the token a square inside it.
+  const edge=shapes.snapToken({x:1.25,y:-0.25},1,{...grid,size:0.4},size);
+  assert.ok(edge.x<=1.25&&edge.y>=-0.25);
+});
+
+test('with snapping off an area starts where it was drawn, still sized in squares',()=>{
+  const made=shapes.shapeFromDrag('circle',at(113,87),at(311,87),grid,size,false);
+  assert.deepEqual(made,{...at(113,87),props:{shape:'circle',feet:20,angle:0}});
+});
+
+test('each arrow press moves a snapping token one square',()=>{
+  const view={drag:null,paint(){},onMove(id,point){item.position=shapes.snapToken(point,1,grid,size);}};
+  const item={id:'t',position:at(125,75),locked:false,step:()=>shapes.squareStep(grid,size)};
+  const press=(key,shiftKey=false)=>TableMapView.prototype.key.call(view,item,{key,shiftKey,preventDefault(){}});
+  const where=()=>[Math.round(item.position.x*size.w),Math.round(item.position.y*size.h)];
+  press('ArrowRight');press('ArrowDown');assert.deepEqual(where(),[175,125]);
+  press('ArrowLeft',true);assert.deepEqual(where(),[75,125]);
 });

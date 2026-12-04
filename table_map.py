@@ -507,6 +507,55 @@ def _free_spot(conn, save_id, asset_id, source, step):
     return source['x']
 
 
+def _snap_grid(conn, save_id, asset_id, payload):
+    """The grid to settle new pieces on, when the asking browser snaps to it."""
+    return _grids(conn, save_id).get(asset_id) if payload.get('snap') is True else None
+
+
+def _aspect(payload):
+    # The page knows the image's shape (width over height); the server does not.
+    aspect = payload.get('aspect', 1)
+    if type(aspect) not in (int, float) or not math.isfinite(aspect) or not 0.05 <= aspect <= 20:
+        raise ValueError('The map image shape is out of range')
+    return aspect
+
+
+def _settle(grid, x, y, spaces, aspect):
+    """The nearest place where a token this many spaces wide covers whole squares."""
+    def axis(value, corner, side):
+        # An odd width centers on a square, an even one on a corner.
+        origin = corner + (side / 2 if spaces % 2 else 0)
+        found = origin + math.floor((value - origin) / side + 0.5) * side
+        if found > HIGHEST:
+            found -= side
+        if found < LOWEST:
+            found += side
+        return found
+
+    return (axis(x, grid['x'], grid['size']),
+            axis(y, grid['y'] * aspect, grid['size'] * aspect))
+
+
+def _open_square(grid, x, y, aspect, taken):
+    """Settle a one-space token, moving over to the nearest square none of `taken` holds."""
+    near_x, near_y = _settle(grid, x, y, 1, aspect)
+    side_x, side_y = grid['size'], grid['size'] * aspect
+    # Among the squares within this many of the nearest, one is free if any is.
+    reach = range(-len(taken), len(taken) + 1)
+    free = []
+    for across in reach:
+        for down in reach:
+            at_x, at_y = near_x + across * side_x, near_y + down * side_y
+            if (LOWEST - 1e-9 <= at_x <= HIGHEST + 1e-9 and LOWEST - 1e-9 <= at_y <= HIGHEST + 1e-9
+                    and not any(abs(at_x - tx) < side_x / 2 and abs(at_y - ty) < side_y / 2 for tx, ty in taken)):
+                free.append((across * across + down * down, down, across, at_x, at_y))
+    if not free:
+        # More characters than squares: some must share.
+        return near_x, near_y
+    at_x, at_y = min(free)[3:]
+    return min(max(at_x, LOWEST), HIGHEST), min(max(at_y, LOWEST), HIGHEST)
+
+
 def _duplicate(conn, save_id, asset_id, player_id, payload, stamp):
     object_id = _new_id(payload.get('objectId'))
     if _find(conn, save_id, asset_id, object_id):
@@ -533,8 +582,13 @@ def _duplicate(conn, save_id, asset_id, player_id, payload, stamp):
             number += 1
         props['label'] = named(number)
     step = _scales(conn, save_id).get(asset_id, DEFAULT_SCALE) * props['size']
-    x = _free_spot(conn, save_id, asset_id, source, step)
-    _insert(conn, save_id, asset_id, object_id, MARKER, x, source['y'], props, player_id, stamp)
+    near = {'x': source['x'], 'y': source['y']}
+    grid = _snap_grid(conn, save_id, asset_id, payload)
+    if grid:
+        near['x'], near['y'] = _settle(grid, near['x'], near['y'], props['size'], _aspect(payload))
+        step = grid['size'] * props['size']
+    x = _free_spot(conn, save_id, asset_id, near, step)
+    _insert(conn, save_id, asset_id, object_id, MARKER, x, near['y'], props, player_id, stamp)
     touch(conn, save_id)
 
 
@@ -613,25 +667,34 @@ def _deploy(conn, save_id, asset_id, player_id, payload, stamp):
     party = _find(conn, save_id, asset_id, PARTY)
     if not party or party['removed_at']:
         raise ValueError('Place the party token first')
-    # The page knows the image's shape (width over height); the server does not.
-    aspect = payload.get('aspect', 1)
-    if type(aspect) not in (int, float) or not math.isfinite(aspect) or not 0.05 <= aspect <= 20:
-        raise ValueError('The map image shape is out of range')
+    aspect = _aspect(payload)
     players = [row['id'] for row in conn.execute('SELECT id FROM players WHERE save_id=? ORDER BY rowid', (save_id,))]
     _require_room(conn, save_id, asset_id, len(players) - 1)
     step = _scales(conn, save_id).get(asset_id, DEFAULT_SCALE)
+    grid = _snap_grid(conn, save_id, asset_id, payload)
+    if grid:
+        # The ring starts at least a square wide, so most settle apart by themselves.
+        step = max(step, grid['size'])
     _hide(conn, party, player_id, stamp)
+    taken = []
     for member, (x, y) in zip(players, _ring((party['x'], party['y']), len(players), step, aspect)):
+        if grid:
+            # Coarse squares can still draw two to one place, as at the map's edge.
+            x, y = _open_square(grid, x, y, aspect, taken)
+            taken.append((x, y))
         _put(conn, save_id, asset_id, CHARACTER_ID + member, CHARACTER, x, y,
              {'playerId': member, 'locked': False}, player_id, stamp)
     touch(conn, save_id)
 
 
-def _gather(conn, save_id, asset_id, player_id, stamp):
+def _gather(conn, save_id, asset_id, player_id, payload, stamp):
     characters = _deployed(conn, save_id, asset_id)
     if not characters:
         return
     x, y = (sum(row[axis] for row in characters) / len(characters) for axis in ('x', 'y'))
+    grid = _snap_grid(conn, save_id, asset_id, payload)
+    if grid:
+        x, y = _settle(grid, x, y, 1, _aspect(payload))
     for row in characters:
         _hide(conn, row, player_id, stamp)
     _put(conn, save_id, asset_id, PARTY, PARTY, x, y, {}, player_id, stamp)
@@ -676,6 +739,6 @@ def update(conn, save_id, player_id, session_id, payload, stamp):
     elif op == 'deploy':
         _deploy(conn, save_id, asset_id, player_id, payload, stamp)
     elif op == 'gather':
-        _gather(conn, save_id, asset_id, player_id, stamp)
+        _gather(conn, save_id, asset_id, player_id, payload, stamp)
     else:
         raise ValueError('Unknown table map action')

@@ -4,6 +4,8 @@
    shapes keep their proportions on maps that are not square. */
 (function(root){
   const KINDS=['circle','cone','line','square'];
+  // How far past the image's edges a token may be parked, as the server allows.
+  const LOWEST=-0.25,HIGHEST=1.25;
   const toPixels=(point,size)=>({x:point.x*size.w,y:point.y*size.h});
   const toPoint=(pixels,size)=>({x:pixels.x/size.w,y:pixels.y/size.h});
   // A grid stores one square's side and one corner as fractions of the image width.
@@ -13,6 +15,15 @@
   const snap=(point,grid,size,step,offset)=>{
     const side=square(grid,size),at=toPixels(point,size);
     return toPoint({x:snapTo(at.x,grid.x*size.w+offset*side,step*side),y:snapTo(at.y,grid.y*size.w+offset*side,step*side)},size);
+  };
+  // One square along each side.
+  const squareStep=(grid,size)=>({x:grid.size,y:square(grid,size)/size.h});
+  // A token settles where it covers whole squares: an odd width centers on a
+  // square, an even one on a corner. It stays within where tokens may be parked.
+  const snapToken=(point,spaces,grid,size)=>{
+    const found=snap(point,grid,size,1,spaces%2?0.5:0),step=squareStep(grid,size);
+    const parked=(value,by)=>value>HIGHEST?value-by:value<LOWEST?value+by:value;
+    return {x:parked(found.x,step.x),y:parked(found.y,step.y)};
   };
   // Shapes start on a corner, an edge middle or a square's middle.
   const snapAnchor=(point,grid,size)=>snap(point,grid,size,0.5,0);
@@ -42,8 +53,8 @@
     return {feet:Math.min(1000,squares*grid.feet),angle:Math.round(angle)};
   };
   // A drag from a new shape's start to its far end.
-  const shapeFromDrag=(kind,from,to,grid,size)=>{
-    const origin=snapAnchor(from,grid,size),made=reshape(kind,origin,to,grid,size);
+  const shapeFromDrag=(kind,from,to,grid,size,snapped=true)=>{
+    const origin=snapped?snapAnchor(from,grid,size):{x:from.x,y:from.y},made=reshape(kind,origin,to,grid,size);
     return made&&{x:origin.x,y:origin.y,props:{shape:kind,...made}};
   };
 
@@ -72,8 +83,6 @@
     const {x,y}=toPixels(shape,size),length=shape.props.feet*pixelsPerFoot(grid,size),turn=shape.props.angle*Math.PI/180;
     return toPoint({x:x+Math.cos(turn)*length,y:y+Math.sin(turn)*length},size);
   };
-  // One arrow press on that end: a whole square.
-  const endStep=(grid,size)=>({x:grid.size,y:square(grid,size)/size.h});
 
   // Lines drawn over a grid. They start off, as many maps print their own.
   const NEW_LINES={show:false,color:'black',opacity:0.5,width:1,style:'solid'};
@@ -117,6 +126,6 @@
     return {size:fraction,x:corner(Math.min(a.x,b.x)),y:corner(Math.min(a.y,b.y)),feet};
   };
 
-  const api={KINDS,NEW_LINES,LINE_STYLES,linesOf,gridLines,pixelsPerFoot,anchorStep,snapAnchor,snapCenter,measure,measureText,reshape,shapeFromDrag,farEnd,endStep,outline,describe,gridFromDrag};
+  const api={KINDS,NEW_LINES,LINE_STYLES,linesOf,gridLines,pixelsPerFoot,squareStep,anchorStep,snapAnchor,snapCenter,snapToken,measure,measureText,reshape,shapeFromDrag,farEnd,outline,describe,gridFromDrag};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.TableForgeShapes=api;
 })(typeof window==='undefined'?globalThis:window);
