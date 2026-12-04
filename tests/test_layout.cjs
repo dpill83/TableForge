@@ -310,3 +310,14 @@ test('unread counts only newer messages from others',()=>{
   assert.equal(unreadCount(messages,1,'me'),2);
   assert.equal(unreadCount(messages,4,'me'),0);
 });
+
+test('choosing an item can put away the floating sidebar, and never the docked one',()=>{
+  const dom=fakeSidebarDom();const api=dom.make();
+  api.dismiss();
+  assert.equal(dom.toggle.attributes['aria-expanded'],'true');
+  dom.setViewport(500);dom.win.listeners.resize.forEach(fn=>fn());dom.flush();
+  dom.toggle.dispatch('click');
+  assert.equal(dom.toggle.attributes['aria-expanded'],'true');
+  api.dismiss();
+  assert.equal(dom.toggle.attributes['aria-expanded'],'false');
+});

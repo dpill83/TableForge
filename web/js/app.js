@@ -1063,8 +1063,6 @@
     $('mainChat').inert=hidden;
     if(!hidden&&!(active&&tool))layoutUi.seenId=latestMessageId();
     const unread=TableForgeLayout.unreadCount(s.messages||[],layoutUi.seenId,state.identity);
-    $('viewToggle').textContent=active?'Chat view':'Map view';
-    $('viewToggle').title=active?'Put the chat back in the center':'Put the table map in the center';
     $('chatToggle').classList.toggle('hidden',!active||tool);
     $('chatToggle').textContent=layoutUi.collapsed?(unread?`Show chat (${unread} new)`:'Show chat'):'Hide chat';
     $('chatToggle').classList.toggle('unread',layoutUi.collapsed&&unread>0);
@@ -1094,10 +1092,6 @@
     // The map's width changed: keep the same spot in its middle, at the same zoom.
     mapView.focusOn(middle);
     if(!collapsed&&state.followLatest!==false)scrollFeedToLatest();
-  };
-  $('viewToggle').onclick=()=>{
-    if(!layoutUi.active&&$('mainChat').classList.contains('showing-tool'))showTool(null);
-    chooseView(layoutUi.active?'chat':'map');
   };
   $('chatToggle').onclick=()=>setChatCollapsed(!layoutUi.collapsed);
   // Searching is reading chat, so bring it back if it is put away.
@@ -1129,7 +1123,6 @@
   setInterval(()=>{syncMapLink();mapLink.tick();},1000);
   $('mapSelect').onchange=()=>{if($('mapSelect').value)showOnTableMap($('mapSelect').value);};
   $('mapFit').onclick=()=>mapView.fit();
-  $('mapClose').onclick=()=>chooseView('chat');
   $('mapPlace').onclick=()=>{
     if(mapView.position)return mapView.focusToken();
     const party=deployedParty();
@@ -2759,6 +2752,7 @@
   function openMapView(){
     if($('mainChat').classList.contains('showing-tool'))showTool(null);
     if(!layoutUi.active)chooseView('map');
+    sidebar.dismiss();
   }
   document.querySelectorAll('.ref-open').forEach(b=>b.onclick=()=>noteCategories[b.dataset.ref]?openNotes(b.dataset.ref):b.dataset.ref==='map'?openMapView():b.dataset.ref==='module'?openModuleViewer():modal(`<h3>${esc(b.textContent)}</h3><p>Player-safe reference entries will appear here after discovery tracking is built.</p><div class="actions"><button class="btn" data-close>Close</button></div>`));
   // The embedded Travel tool can send its rolled log here. The itinerary becomes shared AI-DM
@@ -2823,7 +2817,7 @@
     if(layoutUi.active)feedAnchor.prepare();
     applyLayout();
   };
-  $('showTable').onclick=()=>{showTool(null);if(layoutUi.held?.view==='map')chooseView('chat');};
+  $('showTable').onclick=()=>{showTool(null);if(layoutUi.held?.view==='map')chooseView('chat');sidebar.dismiss();};
   $('clearTravelPlan').onclick=async()=>{
     if(!state.pilot||!state.save||!state.identity)return;
     try{state.save=await request(`saves/${state.save.save.id}/travel-plan`,{playerId:state.identity,pilot:true,clear:true});render();}

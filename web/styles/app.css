@@ -1117,7 +1117,7 @@ a.btn{text-decoration:none;display:inline-flex;align-items:center}
   .workarea.map-view.tool-open .main-chat{visibility:visible}
 }
 @media(max-width:620px){
-  /* Room for the view buttons: the name steps aside and search shrinks until used. */
+  /* Room for the chat button: the name steps aside and search shrinks until used. */
   .app-brand{display:none}
   .view-toggle{padding-left:7px;padding-right:7px;font-size:12px}
   .top-actions{gap:5px;padding-right:6px;margin-left:auto}
