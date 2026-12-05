@@ -2581,18 +2581,20 @@
     if(transcript.level==='cap'||transcript.level==='ceiling') flags.push({level:'info',text:`${count(transcript.unsummarizedChars)} characters of chat are not yet summarized. The next Advance summarizes older history first, then narrates.`});
     if(transcript.summarized) flags.push({level:'info',text:`${plural(transcript.summarized,'earlier message')} are represented by the saved summary instead of verbatim.`});
     if(module.staleLocation) flags.push({level:'warn',text:'The saved party location no longer exists in this cartridge. Approach is used until a Pilot picks the right area.'});
+    if(report.missingTreasureDetails?.length) flags.push({level:'warn',text:`The cartridge has missing or incomplete loot definitions. ${report.missingTreasureDetails.join(' · ')}`});
     if(report.opening?.withheldCompanionFiles?.length) flags.push({level:'info',text:`Opening stage: ${report.opening.stage}. ${plural(report.opening.withheldCompanionFiles.length,'companion file')} withheld until exploration so future outcomes cannot be mistaken for history.`});
     if(!flags.some(flag=>flag.level==='warn')) flags.unshift({level:'ok',text:module.mode==='opening'?'Only the authored current opening material is sent. Later scenes are withheld until play reaches them.':module.mode==='focused'?'Nothing is unexpectedly omitted. Module sections outside the current focus are left out by design; see Module focus below.':'Nothing is omitted. The full module and every unsummarized message are sent.'});
     return flags;
   };
   const contextKey=()=>state.save?state.save.save.id+'|'+state.save.save.updated_at:'';
+  const contextPath=()=>`saves/${state.save.save.id}/context?playerId=${encodeURIComponent(state.identity||'')}&pilot=true`;
   let contextFlagKey='';
   const refreshContextFlag=async()=>{
     const button=$('reviewContext'),key=contextKey();
     if(!state.pilot||!key||key===contextFlagKey||!state.save.cartridge.available)return;
     contextFlagKey=key;
     try{
-      const preview=await request('saves/'+state.save.save.id+'/context');
+      const preview=await request(contextPath());
       state.locations=preview.report.locations||[];renderLocation();
       const warnings=contextFlags(preview.report).filter(flag=>flag.level==='warn').length;
       const transcript=preview.report.transcript,level=transcript.level==='ceiling'?'cap':transcript.level||'ok';
@@ -2630,7 +2632,7 @@
     if(!state.pilot||!state.save)return;
     modal('<h3>Review Context</h3><p>Loading the next AI-DM request…</p>','wide');
     let preview;
-    try{preview=await request('saves/'+state.save.save.id+'/context');}
+    try{preview=await request(contextPath());}
     catch(error){$('modalRoot').querySelector('.modal p').textContent=error.message;return;}
     const {report,summary,messages,runtime}=preview,total=messages.reduce((sum,m)=>sum+m.content.length,0);
     const prompt=report.narrationPrompt,upgrade=preview.promptUpdate;

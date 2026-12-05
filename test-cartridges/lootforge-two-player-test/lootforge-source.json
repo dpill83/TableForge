@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "contentRevision": "b3f0f68fdb9f7999ab5f78b929f1b930a02ccd61e917e6571ee06a3e85871c3d",
+  "eligibleItems": [
+    {
+      "id": 154,
+      "name": "Potion of Healing",
+      "description": "This potion is a magic item. As a Bonus Action, you can drink it or administer it to another creature within 5 feet of yourself. The creature that drinks the magical red fluid in this vial regains 2d4 + 2 Hit Points.",
+      "value": 50,
+      "value_raw": "50. gp",
+      "rarity": "Common",
+      "tier": 1,
+      "category": "Potion",
+      "author": "Dungeon Master’s Guide",
+      "properties": "Dungeon Master’s Guide, pg. 228",
+      "rewardType": "consumable",
+      "concreteBaseForm": "Vial of red liquid",
+      "rulesText": "Drink it as a Bonus Action or use that action to give it to a creature within 5 feet. The drinker regains 2d4 + 2 Hit Points and the dose is spent.",
+      "attunement": {
+        "required": false
+      }
+    },
+    {
+      "name": "Cloak of Protection",
+      "rarity": "Uncommon",
+      "category": "Wondrous Item",
+      "value": 400,
+      "tier": 2,
+      "description": "You gain a +1 bonus to Armor Class and saving throws while you wear this cloak.",
+      "author": "Dungeon Master’s Guide",
+      "requirements": "requires attunement",
+      "properties": [
+        "Dungeon Master’s Guide, pg. 159"
+      ],
+      "id": 3046,
+      "rewardType": "permanent",
+      "concreteBaseForm": "Shoulder cloak",
+      "rulesText": "While wearing the cloak, add 1 to your Armor Class and to each saving throw.",
+      "attunement": {
+        "required": true
+      }
+    }
+  ],
+  "endpoint": "https://dnd-tools-hub.pages.dev/api/loot-table"
+}

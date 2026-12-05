@@ -1,6 +1,6 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
-const {noteMatches} = require('../web/js/adventure-records.js');
+const {noteMatches,renderLootItem} = require('../web/js/adventure-records.js');
 
 test('links a legacy NPC note only when its title identifies one tracked NPC', () => {
   const npc = {id:'npc-a',category:'npc',fields:{title:'Masked Courier'}};
@@ -10,4 +10,24 @@ test('links a legacy NPC note only when its title identifies one tracked NPC', (
   assert.equal(noteMatches([{...npc,fields:{title:'Mara',aliases:'Masked Courier'}}],[note]).get(npc.id),note);
   assert.equal(noteMatches([npc,{...npc,id:'npc-b'}],[note]).size,0);
   assert.equal(noteMatches([npc],[note,{...note,id:102}]).size,0);
+});
+
+test('shows distinct matching loot, its published state, and shared narration links', () => {
+  const escape = value => String(value).replaceAll('<', '&lt;');
+  const known = renderLootItem({status:'Identified',details:[
+    {text:'Red vial (item 1).',messageId:10},
+    {text:'Potion of Healing. <Recover> Hit Points.',messageId:12},
+    {text:'Sale value 20 gp.',messageId:12},
+  ]}, escape);
+  const consumed = renderLootItem({status:'Consumed',details:[
+    {text:'Red vial (item 2).',messageId:10},
+    {text:'Your wounds close.',messageId:14},
+  ]}, escape);
+  assert.match(known, /Red vial \(item 1\).*Identified/s);
+  assert.match(known, /Potion of Healing\. &lt;Recover>/);
+  assert.match(known, /Sources \(2\)/);
+  assert.equal((known.match(/data-source="message-12"/g)||[]).length, 1);
+  assert.match(consumed, /Red vial \(item 2\).*Consumed/s);
+  assert.match(consumed, /data-source="message-14"/);
+  assert.doesNotMatch(consumed, /Potion of Healing|Sale value/);
 });

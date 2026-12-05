@@ -132,6 +132,27 @@ TableForge compares the score and records any public notice with its basis for l
 OOC questions. A missing or ambiguous score cannot qualify. Conditional prose and
 active searches continue through ordinary adjudication.
 
+#### LootForge item reveals
+
+`run-data.json` may include frozen LootForge records in `treasureItems`. Keep the
+names in `rooms[].treasure` and include `roomNumber` and zero-based `treasureIndex`
+on each placed record. A record without these fields can match a named treasure
+entry when the room is unambiguous. Repeat the record for each physical copy.
+The numeric `id` identifies a catalog entry. The room and slot identify a
+physical instance within a save. TableForge also reads legacy item records and
+cartridges with treasure names only.
+
+Frozen records use `name`, `concreteBaseForm`, `rarity`, `category`, `rewardType`,
+`rulesText`, `attunement`, `valueGp`, and optional `specialRevealConditions` text.
+TableForge uses the Waterdeep rarity table and half-price resale. LootForge's
+`valueGp` is catalog data. Keep exceptions explicit in `specialRevealConditions`
+and label any gated sections of `rulesText`, such as `Curse:` or `Sentience:`.
+Missing definitions appear as source gaps in Pilot Mode's Review Context.
+
+The AI-DM adjudicates IC actions and supplies reveal metadata with narration.
+TableForge validates and saves accepted reveals with the narration in the same
+transaction. The shared Loot journal and public OOC use those published facts.
+
 ### Optional
 
 The following resources enhance TableForge but should not prevent an adventure from starting if absent:

@@ -41,7 +41,8 @@ def preview_text(text):
             name = fragment[1:].strip()
             possible = any(candidate.startswith(name) for candidate in CONTROL_NAMES)
         else:
-            possible = 'tableforge-choices'.startswith(fragment.lstrip('\x60~').lstrip())
+            partial = fragment.lstrip('\x60~').lstrip()
+            possible = any(name.startswith(partial) for name in ('tableforge-choices', 'tableforge-item-reveals'))
         if possible:
             return text[:tail.start()].rstrip()
     return text.rstrip()

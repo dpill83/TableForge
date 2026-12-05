@@ -12,6 +12,7 @@ authored prose, split on its `##`/`###` headings. Sections are matched by conven
 """
 import json
 import cartridge_geometry
+import treasure
 import passive_discovery
 import re
 import zipfile
@@ -97,6 +98,7 @@ class Adventure:
         if errors:
             raise ValueError('Invalid cartridge geometry: ' + '; '.join(errors))
         self.run_data = run_data
+        self.treasure_items = treasure.read_items(run_data)
         self.module_text = module_text
         self.optional_resources = optional_resources or {}
         self.sections = merge_area_sections(split_sections(module_text))
@@ -319,8 +321,9 @@ class Adventure:
 
     def structured_context(self, focus):
         """Supply Stage 3's authored numbers and opening data with the same room focus."""
+        run_data = {key: value for key, value in self.run_data.items() if key != treasure.RESOURCE}
         if not self.focused:
-            return self.run_data
+            return run_data
         titles = {item['title'] for item in focus['included']}
         areas = {s['key'] for s in self.sections if s['kind'] == 'area' and s['title'] in titles}
         creatures = {s['key'] for s in self.sections if s['kind'] == 'stat' and s['title'] in titles}
@@ -333,7 +336,7 @@ class Adventure:
             stats = {name: block for name, block in stats.items() if stat_name(name) in creatures}
         connections = [c for c in self.run_data.get('connections', [])
                        if any(e.get('roomNumber') in areas for e in c['endpoints'])]
-        return {**{key: value for key, value in self.run_data.items() if key not in ('rooms', 'statBlocks', 'connections')},
+        return {**{key: value for key, value in run_data.items() if key not in ('rooms', 'statBlocks', 'connections')},
                 **({'connections': connections} if self.run_data.get('geometryVersion') == 1 else {}),
                 'rooms': [room for room in self.run_data.get('rooms', []) if room.get('roomNumber') in areas],
                 'statBlocks': stats}

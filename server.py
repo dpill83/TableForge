@@ -37,6 +37,7 @@ import opening_flow
 import runtime_prompts
 import table_map
 import turn_order
+import treasure
 import passive_discovery
 import public_questions
 import read_aloud
@@ -518,11 +519,15 @@ def validate_bindings(files, resources, require_manifest=True):
             except UnicodeDecodeError:
                 invalid[role] = 'File must contain UTF-8 text'
     if module_path in files and run_data and 'module.md' not in invalid and 'run-data.json' not in invalid:
-        adventure = module_context.Adventure(files[module_path].decode('utf-8'), run_data)
-        if adventure.rooms and not adventure.focused:
-            absent = sorted(set(adventure.rooms) - set(adventure.area_sections))
-            warnings['module.md'] = ('Full module will be sent because these run-data rooms have no matching '
-                                     'Area headings: ' + ', '.join(map(str, absent)))
+        try:
+            adventure = module_context.Adventure(files[module_path].decode('utf-8'), run_data)
+        except ValueError as error:
+            invalid['run-data.json'] = str(error)
+        else:
+            if adventure.rooms and not adventure.focused:
+                absent = sorted(set(adventure.rooms) - set(adventure.area_sections))
+                warnings['module.md'] = ('Full module will be sent because these run-data rooms have no matching '
+                                         'Area headings: ' + ', '.join(map(str, absent)))
     setup_players = []
     if run_data:
         for character in run_data.get('party') or []:
@@ -724,6 +729,7 @@ def snapshot(conn, save_id, pilot_player_id=None):
         message['choices'] = json.loads(message.pop('choices_json') or 'null')
         if message['id'] in questions:
             message['ooc'] = questions[message['id']]
+    events = [dict(row) for row in conn.execute('SELECT * FROM session_events WHERE save_id=? ORDER BY id', (save_id,))]
     result = {
         'save': dict(save),
         'combat': combat.current(conn, save_id),
@@ -735,12 +741,13 @@ def snapshot(conn, save_id, pilot_player_id=None):
         'messages': messages,
         'pilot': private_ask_messages(conn, save_id, pilot_player_id) if pilot_player_id else [],
         'sessions': sessions,
-        'events': [dict(row) for row in conn.execute('SELECT * FROM session_events WHERE save_id=? ORDER BY id', (save_id,))],
+        'events': events,
         'checkpoint': checkpoint,
         'summary': {**summary, 'combat_report_ids': json.loads(summary['combat_report_ids'])} if summary else None,
         'facts': facts.visible(conn, save_id),
         'chapters': chapters.visible(conn, dict(save)),
         'adventureRecords': adventure_records.visible(conn, save_id),
+        'lootJournal': treasure.journal(events),
         'chapterSuggestion': json.loads(save['chapter_suggestion']) if save['chapter_suggestion'] else None,
         'notes': [dict(row) for row in conn.execute(
             'SELECT id,category,title,body,created_by,created_at,updated_by,updated_at,revision,client_key FROM party_notes '
@@ -1004,13 +1011,17 @@ def record_travel_plan(conn, save_id, payload):
     return snapshot(conn, save_id)
 
 
-def context_preview(conn, save_id):
+def context_preview(conn, save_id, player_id=None, pilot=False):
     """The exact provider payload the next advance would send, with everything left out."""
     state = snapshot(conn, save_id)
     if not state['cartridge']['available']:
         raise ValueError('Locate the cartridge to review AI context')
     context = ai.build_context(state, DATA)
-    report = context.pop('report')
+    report = context['report']
+    if report['treasureRecordCount']:
+        if not pilot:
+            raise ValueError('Enable Pilot Mode to review private item context')
+        require_player(state, player_id)
     update, update_error = None, None
     try:
         candidate, _ = cartridge_prompt_for(state)
@@ -1463,9 +1474,10 @@ def set_location(conn, state, location, player_id, source, arrival=None, arrival
 
 
 def publish_advance(conn, save_id, text, override=None, accepted_combat_outcome=False, start=None,
-                    *, streamed=False, ending_combat=False, passive_entry=None):
+                    *, streamed=False, ending_combat=False, treasure_items=(), passive_entry=None):
     session = active_session(conn, save_id)
     state = snapshot(conn, save_id)
+    text, reveal_requests = treasure.extract(text)
     text, room_observers = passive_discovery.extract(text)
     text, combat_started = combat.extract(text)
     # Aftermath narration ends the fight it reports. A fresh initiative call here would
@@ -1510,13 +1522,23 @@ def publish_advance(conn, save_id, text, override=None, accepted_combat_outcome=
             public_prose,
             passive_entry['rooms'], None if room_observers else state['save'].get('location')):
         raise ValueError('The AI-DM included a hidden observation before TableForge checked it. Retry the beat.')
+    if treasure_items and treasure.premature_disclosure(public_prose, treasure_items, state['events']):
+        raise ValueError('The AI-DM included an unpublished item detail. Retry the beat.')
     narration_pacing.validate_public_narration(text)
     notices = []
     if passive_entry and marked and room_observers and location in passive_entry['rooms']:
         notices = passive_discovery.resolve(
             passive_entry['rooms'][location], room_observers, passive_entry['roster'],
             passive_discovery.published(state['events']))
-    if notices:
+    reveals = []
+    if reveal_requests and treasure_items and not repeated_combat:
+        _, contributed = ai.split_beat([m for m in state['messages'] if m['kind'] != 'ooc'])
+        contributions = {m['id']: m['player_id'] for m in contributed
+                         if not ending_combat and m['kind'] == 'player' and m['player_id']}
+        locations = {state['save'].get('location'), location if marked else None}
+        reveals = treasure.resolve(reveal_requests, {item['id']: item for item in treasure_items},
+                                   state['events'], locations, contributions, accepted_combat_outcome)
+    if notices or reveals:
         lines = text.splitlines()
         decision = next((index for index, line in enumerate(lines) if
                          narration_pacing.DECISION_LINE.match(line.strip())), len(lines))
@@ -1524,7 +1546,7 @@ def publish_advance(conn, save_id, text, override=None, accepted_combat_outcome=
             decision -= 1
         observations = [f"**{narration_choices.markdown_text(notice['character'])}**\n\n{notice['notice']}"
                         for notice in notices]
-        details = '\n\n'.join(observations)
+        details = '\n\n'.join(observations + [reveal['text'] for reveal in reveals])
         text = '\n\n'.join(part for part in ('\n'.join(lines[:decision]).strip(), details,
                                              '\n'.join(lines[decision:]).strip()) if part)
     text = narration_choices.public_body(text, choices, state['players'])
@@ -1539,6 +1561,10 @@ def publish_advance(conn, save_id, text, override=None, accepted_combat_outcome=
         'INSERT INTO messages (save_id,session_id,kind,name,body,created_at,choices_json) VALUES (?,?,?,?,?,?,?)',
         (save_id, session['id'], 'ai', 'AI-DM', text, stamp, json.dumps(choices) if choices else None),
     ).lastrowid
+    if reveals:
+        conn.execute('INSERT INTO session_events (save_id,session_id,kind,body,created_at) VALUES (?,?,?,?,?)',
+                     (save_id, session['id'], treasure.EVENT,
+                      json.dumps({'messageId': message_id, 'reveals': reveals}), stamp))
     if notices:
         conn.execute('INSERT INTO session_events (save_id,session_id,kind,body,created_at) VALUES (?,?,?,?,?)',
                      (save_id, session['id'], passive_discovery.EVENT,
@@ -1935,8 +1961,10 @@ class Handler(BaseHTTPRequestHandler):
                         saves.append(item)
                     return self.respond({'saves': saves})
             if len(parts) == 4 and parts[:2] == ['api', 'saves'] and parts[3] == 'context':
+                query = parse_qs(urlparse(self.path).query)
                 with LOCK, db() as conn:
-                    return self.respond(context_preview(conn, parts[2]))
+                    return self.respond(context_preview(conn, parts[2], query.get('playerId', [None])[0],
+                                                        query.get('pilot') == ['true']))
             if len(parts) == 4 and parts[:2] == ['api', 'saves'] and parts[3] == 'ask':
                 query = parse_qs(urlparse(self.path).query)
                 with LOCK, db() as conn:
@@ -2654,8 +2682,8 @@ class Handler(BaseHTTPRequestHandler):
 
             def capture_text(delta):
                 nonlocal draft, visible, last_update
-                if context.get('passiveEntry'):
-                    # Publish these scenes after hidden observations have been checked.
+                if context.get('passiveEntry') or context.get('privateLoot'):
+                    # Publish these scenes after hidden observations and item reveals have been checked.
                     return
                 now = time.monotonic()
                 if combat_deadline is not None and now >= combat_deadline:
@@ -2855,31 +2883,37 @@ class Handler(BaseHTTPRequestHandler):
         ensure_memory(save_id, payload)
         override = {}
 
+        treasure_items = []
         passive_entry = {}
 
         def begin(conn, save_id, payload):
             context = begin_advance(conn, save_id, payload)
             override.update(context.pop('override', {}))
+            treasure_items.extend(context.get('treasureItems', []))
             passive_entry.update(context.get('passiveEntry', {}))
             return context
 
         def publish(conn, save_id, text, *, streamed=False):
-            return publish_advance(conn, save_id, text, override or None, streamed=streamed, passive_entry=passive_entry)
+            return publish_advance(conn, save_id, text, override or None, streamed=streamed,
+                                   treasure_items=treasure_items, passive_entry=passive_entry)
 
         return self.run_generation(save_id, begin, publish, payload, allow_preview=True)
 
     def handle_start(self, save_id, payload):
         start = {}
+        treasure_items = []
         passive_entry = {}
 
         def begin(conn, save_id, payload):
             context, details = begin_start(conn, save_id, payload)
             start.update(details)
+            treasure_items.extend(context.get('treasureItems', []))
             passive_entry.update(context.get('passiveEntry', {}))
             return context
 
         def publish(conn, save_id, text, *, streamed=False):
-            return publish_advance(conn, save_id, text, start=start, streamed=streamed, passive_entry=passive_entry)
+            return publish_advance(conn, save_id, text, start=start, streamed=streamed,
+                                   treasure_items=treasure_items, passive_entry=passive_entry)
 
         return self.run_generation(save_id, begin, publish, payload, allow_preview=True)
 
@@ -2893,6 +2927,7 @@ class Handler(BaseHTTPRequestHandler):
         if not retry:
             schedule_adventure_records(save_id)
         accepted = {}
+        treasure_items = []
         passive_entry = {}
 
         def still_claimed(conn, state):
@@ -2906,6 +2941,7 @@ class Handler(BaseHTTPRequestHandler):
             state = snapshot(conn, save_id)
             still_claimed(conn, state)
             context = ai.build_context(state, DATA)
+            treasure_items.extend(context.get('treasureItems', []))
             passive_entry.update(context.get('passiveEntry', {}))
             resume = context.get('combatResume') or {}
             accepted['outcome'] = bool(resume.get('outcome') and not resume.get('skipped'))
@@ -2917,7 +2953,7 @@ class Handler(BaseHTTPRequestHandler):
             conn.execute("UPDATE combat_handoffs SET phase='complete' WHERE id=?", (handoff_id,))
             conn.execute("UPDATE saves SET mode='normal' WHERE id=?", (save_id,))
             result = publish_advance(conn, save_id, text, accepted_combat_outcome=accepted['outcome'],
-                                     streamed=streamed, ending_combat=True,
+                                     streamed=streamed, ending_combat=True, treasure_items=treasure_items,
                                      passive_entry=passive_entry)
             message_id = result['messages'][-1]['id']
             conn.execute('UPDATE combat_handoffs SET message_id=? WHERE id=?', (message_id, handoff_id))
