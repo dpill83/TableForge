@@ -2777,6 +2777,31 @@
     });
   };
   $('pilotMap').onclick=openMaps;
+  const mountAdventureRecords=(saveId,options)=>{
+    const save=()=>state.save?.save.id===saveId?state.save:null;
+    const canEdit=()=>!!save()?.players.some(player=>player.id===state.identity);
+    const adopt=next=>{
+      if(save()&&next.save.updated_at>=state.save.save.updated_at){state.save=next;render();}
+    };
+    return TableForgeAdventureRecords.mount({...options,save,canEdit,canScan:()=>canEdit()&&state.pilot,notify,esc,
+      confirmAction:message=>confirm(message),
+      send:async body=>{
+        try{adopt(await request(`saves/${saveId}/adventure-records`,{...body,playerId:state.identity,pilot:state.pilot}));}
+        catch(error){
+          if(error.code==='adventure_record_conflict'){
+            try{adopt(await request(`saves/${saveId}`));}catch(fetchError){notify(fetchError);}
+          }
+          throw error;
+        }
+      },
+      viewSource:id=>{
+        const row=$(id);
+        if(!row)return notify(Error('This source is unavailable in the shared chat.'));
+        $('modalRoot').querySelector('[data-close]')?.click();
+        row.tabIndex=-1;row.focus({preventScroll:true});row.scrollIntoView({block:'center'});
+      },
+    });
+  };
   // NPCs, Locations, and Notes are shared: any player may add, edit, or delete, with autosave and conflict checks.
   const notesSessions=new Map();
   let sharedNotesDialog=null;
@@ -2809,7 +2834,7 @@
     const config=noteCategories[ref],category=config.category;
     const s=state.save,session=notesSession();if(!s||!session)return;
     let editing=null,listMarkup='',draftMarkup='';
-    modal(`<h3>${esc(config.heading)}</h3><p class="muted">${esc(config.intro)}</p><div id="sharedNotes"><div id="sharedNoteEditor"></div><div id="sharedNoteDrafts"></div><div class="note-list" id="sharedNoteList"></div><div class="actions"><button class="btn primary" id="sharedNoteAdd">Add ${esc(config.noun)}</button><button class="btn" data-close>Close</button></div></div>`,'wide');
+    modal(`<h3>${esc(config.heading)}</h3><p class="muted">${esc(config.intro)}</p><div id="sharedNotes"><div id="sharedNoteEditor"></div><div id="sharedNoteDrafts"></div>${category==='npc'?'<div id="npcRecordEditor"></div><div id="npcRecords"><div class="note-list" data-record-category="npc"></div></div>':''}<div class="note-list" id="sharedNoteList"></div><div class="actions"><button class="btn primary" id="sharedNoteAdd">Add ${esc(config.noun)}</button><button class="btn" data-close>Close</button></div></div>`,'wide');
     // modal() binds Close buttons present at creation time.
     const root=$('sharedNotes');
     const currentNotes=()=>state.save?.save.id===s.save.id?(state.save.notes||[]).filter(n=>n.category===category):[];
@@ -2828,19 +2853,17 @@
       };
       refresh();$('sharedNoteTitle').focus();
     };
-    const refresh=()=>{
-      if(!root.isConnected)return;
+    const name=id=>s.players.find(p=>p.id===id)?.character||s.players.find(p=>p.id===id)?.name||'a player';
+    const renderNote=(n,standalone=true)=>`<section class="${standalone?'note-card':'record-linked-note'}" data-note="${n.id}"><div class="row">${standalone?`<strong>${esc(n.title)}</strong>`:''}<span class="note-actions"><button class="btn small note-edit">Edit note</button><button class="btn small warn note-remove">Delete note</button></span></div><div class="markdown-body">${TableForgeMarkdown.render(n.body||'')}</div><div class="muted note-meta">Last edited by ${esc(name(n.updated_by||n.created_by))} · ${esc(when(n.updated_at))}</div></section>`;
+    const bindNotes=container=>{
       const notes=currentNotes();
-      const name=id=>s.players.find(p=>p.id===id)?.character||s.players.find(p=>p.id===id)?.name||'a player';
-      const nextList=notes.map(n=>`<section class="note-card" data-note="${n.id}"><div class="row"><strong>${esc(n.title)}</strong><span class="note-actions"><button class="btn small note-edit">Edit</button><button class="btn small warn note-remove">Delete</button></span></div><div class="markdown-body">${TableForgeMarkdown.render(n.body||'')}</div><div class="muted note-meta">Last edited by ${esc(name(n.updated_by||n.created_by))} · ${esc(when(n.updated_at))}</div></section>`).join('')||`<p>No ${esc(category==='npc'?config.heading:config.heading.toLowerCase())} recorded yet.</p>`;
-      if(nextList!==listMarkup){$('sharedNoteList').innerHTML=nextList;listMarkup=nextList;}
-      $('sharedNoteList').querySelectorAll('.note-edit').forEach(b=>b.onclick=()=>{
+      container.querySelectorAll('.note-edit').forEach(b=>b.onclick=()=>{
         const n=notes.find(n=>n.id===Number(b.closest('[data-note]').dataset.note));
         const d=[...session.drafts.values()].find(d=>d.id===n.id);
         if(d&&!d.dirty&&!d.op&&!session.running.has(d.key))session.discard(d);
         editor(d&&(d.dirty||d.op)?d:session.edit(n));
       });
-      $('sharedNoteList').querySelectorAll('.note-remove').forEach(b=>b.onclick=async()=>{
+      container.querySelectorAll('.note-remove').forEach(b=>b.onclick=async()=>{
         const n=notes.find(n=>n.id===Number(b.closest('[data-note]').dataset.note));
         const drafts=[...session.drafts.values()].filter(d=>d.id===n.id);
         if(drafts.some(d=>session.running.has(d.key)))return notify(Error('Wait for this note to finish saving before deleting it.'));
@@ -2851,6 +2874,17 @@
           if(editing?.id===n.id){editing=null;$('sharedNoteEditor').replaceChildren();}refresh();
         }catch(error){notify(error);}
       });
+    };
+    const npcRecords=category==='npc'?mountAdventureRecords(s.save.id,{
+      panel:$('npcRecords'),editor:$('npcRecordEditor'),renderNote,bindNotes,
+    }):null;
+    const refresh=()=>{
+      if(!root.isConnected)return;
+      const notes=currentNotes();
+      const linked=npcRecords?.refresh(notes);
+      const nextList=notes.filter(n=>!linked?.has(n.id)).map(n=>renderNote(n)).join('')
+        ||(category==='npc'?'':`<p>No ${esc(config.heading.toLowerCase())} recorded yet.</p>`);
+      if(nextList!==listMarkup){$('sharedNoteList').innerHTML=nextList;listMarkup=nextList;bindNotes($('sharedNoteList'));}
       const pending=[...session.drafts.values()].filter(d=>(d.dirty||d.op||d.conflict)&&d!==editing&&draftCategory(d)===category);
       const nextDrafts=pending.map(d=>`<p><button class="btn small" data-draft="${esc(d.key)}">Continue draft: ${esc(d.title||'Untitled '+config.noun)}</button> <span>${esc(d.status)}</span></p>`).join('');
       if(nextDrafts!==draftMarkup){$('sharedNoteDrafts').innerHTML=nextDrafts;draftMarkup=nextDrafts;}
@@ -2876,8 +2910,11 @@
     const s=state.save;if(!s)return;
     const saveId=s.save.id;
     let editing=null,markup='';
-    modal(`<h3>Journal</h3><p class="muted">What the table has established in play. TableForge keeps it up to date as it condenses older chat, and the AI-DM reads the open facts every turn.</p><div id="journal"><div class="section-title">Story so far</div><div id="journalStory" class="journal-story"></div><div class="section-title">Facts</div><div id="journalFacts" class="journal-facts"></div><div id="journalAdd"></div><div class="actions"><button class="btn" data-close>Close</button></div></div>`,'wide');
+    modal(`<h3>Journal</h3><div id="journal"><div class="section-title">Story so far</div><div id="journalStory" class="journal-story"></div><div class="section-title">Facts</div><div id="journalFacts" class="journal-facts"></div><div id="journalAdd"></div><div id="journalRecordEditor"></div><div id="journalRecords"><details class="journal-records"><summary>Loot</summary><div class="note-list" data-record-category="loot"></div></details><details class="journal-records"><summary>Encounters</summary><div class="note-list" data-record-category="encounter"></div></details></div><div id="journalRecordProgress" class="record-progress"></div><div class="actions"><button class="btn" data-close>Close</button></div></div>`,'wide');
     const root=$('journal');
+    const records=mountAdventureRecords(saveId,{
+      panel:$('journalRecords'),editor:$('journalRecordEditor'),progress:$('journalRecordProgress'),
+    });
     const name=id=>state.save?.players.find(p=>p.id===id)?.character||'a Pilot';
     const send=async body=>{
       try{
@@ -2925,6 +2962,7 @@
     };
     const refresh=(force=false)=>{
       if(!root.isConnected)return;
+      records.refresh();
       if(editingRecap===null)renderStory();
       if(editing!==null&&!force)return;  // Never clobber a fact being edited.
       const all=state.save?.save.id===saveId?state.save.facts||[]:[];

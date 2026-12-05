@@ -924,6 +924,24 @@ body.sidebar-dragging iframe{pointer-events:none}
 .note-card{padding:11px;border:1px solid var(--border);border-radius:10px;background:#101318}
 .note-card .markdown-body{margin-top:6px;font-size:14px}
 .note-meta{margin-top:6px;font-size:12px}
+.journal-records{margin-top:12px;padding:10px 0;border-top:1px solid var(--border)}
+.journal-records>summary,.record-sources>summary{cursor:pointer}
+.journal-records>.note-list,#npcRecords{margin-top:8px}
+.record-status{margin:4px 0;font-size:13px;font-weight:600}
+.record-fields{display:flex;flex-wrap:wrap;gap:4px 16px;margin:6px 0;font-size:13px}
+.record-fields>div{display:flex;gap:5px;flex-wrap:wrap}
+.record-fields dt,.record-sources{color:var(--muted)}
+.record-fields dd{margin:0;overflow-wrap:anywhere}
+.record-details{margin:6px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.record-sources{margin-top:8px;font-size:13px}
+.record-sources ul{display:flex;flex-wrap:wrap;gap:5px;padding:0;list-style:none}
+.record-player-note{margin-top:12px;padding-top:8px;border-top:1px solid var(--border)}
+.record-player-note h5{margin:0 0 6px}
+.record-progress{display:flex;align-items:center;flex-wrap:wrap;gap:8px;font-size:13px}
+.record-progress-text:empty,.record-error:empty{display:none}
+.record-editor{margin-bottom:12px}
+.record-editor h4,.record-error{margin:0}
+.message[id]:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .note-actions{display:flex;gap:6px}
 .journal-facts{display:grid;gap:12px;margin:8px 0 12px}
 .journal-group h4{margin:0 0 6px;font-size:13px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}

@@ -81,7 +81,7 @@ PUBLIC_CHECK_INSTRUCTIONS = '''\n\nTableForge public discovery and ability-check
 # questions in NPC dialogue and rhetorical questions are not decision boundaries.
 # The model prompt above, not this narrow parser, handles more subtle cases.
 DECISION_LINE = re.compile(
-    r'(?:what (?:do|will) (?:each of )?you (?:do|say|say or ask|try)'
+    r'(?:what (?:do|will) (?:each of )?you (?:do|say|say or ask|try)(?: next)?'
     r'|how do (?:each of )?you (?:respond|react)'
     r'|what (?:is|will be) your next move'
     r'|do you (?:accept|agree to) [^?]+)\?', re.IGNORECASE,

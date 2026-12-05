@@ -12,6 +12,7 @@ authored prose, split on its `##`/`###` headings. Sections are matched by conven
 """
 import json
 import cartridge_geometry
+import passive_discovery
 import re
 import zipfile
 from pathlib import Path
@@ -109,6 +110,7 @@ class Adventure:
                 section['kind'], section['key'] = 'core', None
         self.area_sections = {s['key']: s for s in self.sections if s['kind'] == 'area' and s['key'] in self.rooms}
         self.focused = bool(self.rooms) and set(self.rooms) <= set(self.area_sections)
+        self.passive_notices = passive_discovery.read(self.rooms) if self.focused else {}
         self.stat_sections = {s['key']: s for s in self.sections if s['kind'] == 'stat'}
         self.stat_aliases = {}
         for name in self.stat_sections:
@@ -183,7 +185,14 @@ class Adventure:
                         stats.setdefault(name, f'referenced by {alias} in Area {number} ({source})')
         return areas, stats
 
-    def assemble(self, location, queries=()):
+    def passive_section(self, section, pending, location):
+        room = section['key']
+        if section['kind'] != 'area' or room not in pending:
+            return section['text']
+        return passive_discovery.project_section(section['text'], pending[room], self.rooms[room],
+                                                entering=room != location)
+
+    def assemble(self, location, queries=(), pending=None):
         """Return the module text to send and a report of what was included and why."""
         if not self.focused:
             return self.module_text, {'mode': 'full', 'location': location, 'included': [], 'excluded': []}
@@ -218,24 +227,26 @@ class Adventure:
         # Core first and in authored order keeps the cacheable prefix stable; focus follows.
         core = [s for s in self.sections if reasons.get(id(s)) == 'core']
         focus = [s for s in self.sections if id(s) in reasons and reasons[id(s)] != 'core']
-        text = ''.join(s['text'] for s in core)
+        pending = pending or {}
+        parts = {id(s): self.passive_section(s, pending, location) for s in core + focus}
+        text = ''.join(parts[id(s)] for s in core)
         if focus:
             label = self.area_name(location) if location is not None else 'Approach'
             text += ('\n\n# Current focus\n\nTracked party location: ' + label + '.\n'
                      'Additional sections are reference material, not evidence that the party has moved '
                      'or discovered their contents. Resolve declared actions using the transcript.\n\n'
-                     + ''.join(s['text'] for s in focus))
+                     + ''.join(parts[id(s)] for s in focus))
         report = {
             'mode': 'focused',
             'location': location,
             'locationLabel': self.area_name(location) if location is not None else 'Approach',
-            'included': [{'title': s['title'] or 'Introduction', 'reason': reasons[id(s)], 'chars': len(s['text'])}
+            'included': [{'title': s['title'] or 'Introduction', 'reason': reasons[id(s)], 'chars': len(parts[id(s)])}
                          for s in core + focus],
             'excluded': [s['title'] for s in self.sections if id(s) not in reasons],
         }
         return text, report
 
-    def opening_assemble(self, stage):
+    def opening_assemble(self, stage, pending=None):
         """Expose the authored scene for this opening stage, not later scenes.
 
         An opening is never evidence of arrival or discovery. In particular,
@@ -272,14 +283,15 @@ class Adventure:
             if reason:
                 reasons[id(section)] = reason
         selected = [section for section in self.sections if id(section) in reasons]
-        module = ''.join(section['text'] for section in selected)
+        parts = {id(s): self.passive_section(s, pending or {}, None) for s in selected}
+        module = ''.join(parts[id(s)] for s in selected)
         module += ('\n\n# Current opening focus\n\nThe saved opening stage is ' + stage + '. '
                    'Later cartridge material is deliberately withheld. An authored scene '
                    'is never proof that any player has acted or traveled.\n')
         report = {
             'mode': 'opening', 'location': None, 'locationLabel': 'Approach', 'openingStage': stage,
             'included': [{'title': s['title'] or 'Introduction', 'reason': reasons[id(s)],
-                          'chars': len(s['text'])} for s in selected],
+                          'chars': len(parts[id(s)])} for s in selected],
             'excluded': [s['title'] for s in self.sections if id(s) not in reasons],
         }
         return module, report
