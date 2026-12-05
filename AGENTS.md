@@ -556,6 +556,12 @@ That raises the minor version. Leave it off fixes, tweaks, refactors and documen
 
 ---
 
+## Review guidelines
+
+- Do not report a missing `Release: feature` line, or anything else about commit messages or version markers. The commit you see during review may not be the author's real commit, and these findings have repeatedly been wrong. The author checks versioning separately.
+
+---
+
 ## Development Principles
 
 1. Prefer the simplest implementation that supports the agreed workflow.
