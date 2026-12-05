@@ -52,6 +52,8 @@ DISTINCTIVE_SHARED = 3
 STRICT_DISTINCTIVE_SHARED = 1
 OVERLAP_RATIO = 0.6
 MIN_SHARED = 3
+# Unpublished ordinary property sentences of at least this many words may not be quoted in prose.
+PROPERTY_SENTENCE_WORDS = 4
 INSTRUCTIONS = '''The authored treasure records are private reference. An item in a nearby area or treasure list
 is not proof that it is visible, found, handled, or held. Keep found items separate from items a character takes.
 Use the visible name in prose until a fuller identity is established. Do not invent value, powers, or additional loot.
@@ -590,11 +592,13 @@ def premature_disclosure(text, items, events, pending=()):
         name = item.get('identifiedName')
         if name and words(name) != words(item['visibleName']):
             private.append(name)
-        properties = item.get('properties')
-        if properties and not item.get('definitionMissing') and not item.get('gated'):
+        properties = item.get('ordinaryProperties') if item.get('gated') else item.get('properties')
+        if properties and not item.get('definitionMissing') and 'identified' not in mine:
+            # Each authored sentence is private on its own, so one quoted power cannot slip through.
+            # Very short sentences ("Drink it.") are too ordinary to count.
             private.append(properties)
-        elif item.get('gated') and item.get('ordinaryProperties') and 'identified' not in mine:
-            private.append(item['ordinaryProperties'])
+            private += [sentence for sentence in sentences(unmarked(properties))
+                        if len(words(sentence).split()) >= PROPERTY_SENTENCE_WORDS]
         if any((phrase := words(candidate)).strip() and phrase in public
                and not any(phrase in fact for fact in revealed) for candidate in private):
             return True
@@ -701,6 +705,9 @@ def resolve(records, items, events, locations, contributions, combat_outcome=Fal
         detail = None
         properties = None
         extra = {}
+        if stage == 'handled' and 'handled' in previous and record.get('taken') is True:
+            # A pickup reported on an already handled item still records possession.
+            stage = 'taken'
         take = stage == 'handled' and record.get('taken') is True and 'taken' not in previous
         if stage == 'seen':
             description = item['visibleDescription']

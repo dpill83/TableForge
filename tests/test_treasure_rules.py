@@ -281,6 +281,15 @@ class LocationAndRestTest(unittest.TestCase):
         reveals, _ = table.beat([act(CLOAK, 'handled', 1, taken=True)], {1: 'bram'})
         self.assertEqual([r['key'] for r in reveals], ['handled', 'taken'])
 
+    def test_a_pickup_after_earlier_handling_records_possession(self):
+        table = found(self.items, FIRST_VIAL)
+        reveals, _ = table.beat([act(FIRST_VIAL, 'handled', 3, taken=True)], {3: 'mira'})
+        self.assertEqual([r['key'] for r in reveals], ['taken'])
+        table.locations = {5}
+        reveals, _ = table.beat([act(FIRST_VIAL, 'identified', 4, method='identify',
+                                     attempt=rest(1, casting='spell', eligible=True))], {4: 'mira'})
+        self.assertEqual([r['key'] for r in reveals], ['identified'])
+
     def test_one_declaration_backs_only_one_short_rest(self):
         table = found(self.items, FIRST_VIAL, SECOND_VIAL)
         first, _ = table.beat([act(FIRST_VIAL, 'identified', 7, method='shortRest', attempt=rest())], {7: 'bram'})
@@ -312,6 +321,23 @@ class RejectionLogTest(unittest.TestCase):
             'no item with this ID is in the current focus', 'the record is not an object with an itemId',
             'unknown stage'])
         self.assertEqual(refused[0]['number'], 1)
+
+
+class PropertyDisclosureTest(unittest.TestCase):
+    def test_prose_cannot_quote_one_unpublished_property_sentence(self):
+        items = read_one(boots(rulesText='Your steps make no sound. You have advantage on Dexterity checks '
+                                         'to move silently. Wear them.'))[0]
+        table = found(items, 'loot-1-0')
+        for prose in ('Your steps make no sound.', 'You have advantage on Dexterity checks to move silently.'):
+            with self.subTest(prose=prose):
+                self.assertTrue(treasure.premature_disclosure(prose, list(items.values()), table.events))
+        self.assertFalse(treasure.premature_disclosure('You wear them.', list(items.values()), table.events))
+        table.beat([act('loot-1-0', 'observed', 3, observation='Your steps make no sound.')], {3: 'mira'})
+        self.assertFalse(treasure.premature_disclosure('Your steps make no sound.', list(items.values()),
+                                                       table.events))
+        table.beat([act('loot-1-0', 'identified', 4, method='shortRest', attempt=rest())], {4: 'mira'})
+        self.assertFalse(treasure.premature_disclosure('You have advantage on Dexterity checks to move silently.',
+                                                       list(items.values()), table.events))
 
 
 class PriceTableTest(unittest.TestCase):
