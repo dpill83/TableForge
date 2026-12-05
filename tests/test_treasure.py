@@ -1,7 +1,9 @@
 """Structured cartridge loot through narrated play and public OOC."""
+import base64
 import json
 import unittest
 import uuid
+from pathlib import Path
 from unittest.mock import patch
 
 import ai
@@ -12,6 +14,7 @@ import test_public_questions
 import treasure
 
 
+TEST_CARTRIDGE = Path(__file__).resolve().parent.parent / 'test-cartridges' / 'lootforge-two-player-test.zip'
 MODULE = '# Weeping Contract fixture\n## Areas\n### Area 2: Hall\nWet pillars.\n### Area 4: Vault\nDust.'
 
 
@@ -39,9 +42,9 @@ ORDINARY = {'id': 'spear-ordinary', 'roomNumber': 4, 'treasureIndex': 0, 'visibl
             'magical': False, 'valueGp': 1}
 
 
-def marker(entries, prose='The party checks the gear.\n\nWhat do you do next?'):
+def marker(entries, prose='The party checks the gear.\n\nWhat do you do next?', area=2):
     return (prose + '\n\n```tableforge-item-reveals\n' + json.dumps({'reveals': entries})
-            + '\n```\n[Location: Area 2]')
+            + f'\n```\n[Location: Area {area}]')
 
 
 def reveal(item_id, stage, **extra):
@@ -60,7 +63,7 @@ def attempt(minutes, start=0, **extra):
 def catalog_item(item_id, name, base, rules, **extra):
     return {'id': item_id, 'name': name, 'concreteBaseForm': base, 'rulesText': rules,
             'rarity': 'Rare', 'category': 'Wondrous Item', 'rewardType': 'permanent',
-            'attunement': {'required': False}, 'valueGp': 99999, **extra}
+            'attunement': {'required': False}, 'value': 99999, 'value_raw': '99,999. gp', **extra}
 
 
 class TreasureFlowTest(unittest.TestCase):
@@ -179,6 +182,8 @@ class TreasureFlowTest(unittest.TestCase):
                       if r['itemId'] == first_vial and r['key'] == 'identified')
         self.assertEqual((detail['tableValueGp'], detail['resaleValueGp']), (40, 20))
         self.assertNotIn('99999', str(identified['lootJournal']))
+        self.assertNotIn('99,999', str(identified['lootJournal']))
+        self.assertNotIn('99999', str(identified['events']))
 
         ooc = test_flow.FakeProvider('Use the properties the party has learned so far.')
         board = identified['save']['beat']
@@ -294,8 +299,9 @@ class TreasureFlowTest(unittest.TestCase):
                                    history, {4}, {1: 'player'})
         self.assertIn('ordinary gear', results[0]['text'])
         self.assertIn('Sale value 0.5 gp', results[0]['text'])
+        # Resale rounds down to a whole copper piece.
         self.assertEqual(treasure.price_text({**ORDINARY, 'valueGp': 0.25}),
-                         'Table value 0.25 gp. Sale value 0.125 gp.')
+                         'Table value 0.25 gp. Sale value 0.12 gp.')
         self.assertEqual(narration_stream.preview_text('Narration\n```tableforge-item'), 'Narration')
         self.assertEqual(narration_stream.preview_text('Narration\n```tableforge-item-reveals\n{'), 'Narration')
 
@@ -323,20 +329,23 @@ class TreasureFlowTest(unittest.TestCase):
         history = [{'kind': treasure.EVENT, 'body': json.dumps({'reveals': found})}]
         short = action('armor', 'identified', 2, method='shortRest', attempt=attempt(60))
         spell = action('armor', 'identified', 2, method='identify', attempt=attempt(1, casting='spell', eligible=True))
-        for record in (
-            {**short, 'sourceMessageId': 1},
-            {**short, 'accessible': False},
-            {**short, 'attempt': attempt(60, duringLongRest=True)},
-            {**short, 'attempt': attempt(59)},
-            {**short, 'attempt': attempt(60, contactThroughout=False)},
-            {**spell, 'attempt': attempt(10, casting='ritual', eligible=True)},
-            {**spell, 'attempt': attempt(11, casting='ritual', eligible=False)},
+        for record, reason in (
+            ({**short, 'sourceMessageId': 1}, 'no current IC contribution'),
+            ({**short, 'accessible': False}, 'does not confirm access'),
+            ({**short, 'attempt': attempt(60, duringLongRest=True)}, 'duringLongRest:false'),
+            ({**short, 'attempt': attempt(59)}, 'at least 60 minutes'),
+            ({**short, 'attempt': attempt(60, contactThroughout=False)}, 'contact throughout'),
+            ({**spell, 'attempt': attempt(10, casting='ritual', eligible=True)}, 'exactly 11 minutes'),
+            ({**spell, 'attempt': attempt(2, casting='spell', eligible=True)}, 'exactly 1 minute'),
+            ({**spell, 'attempt': attempt(11, casting='ritual', eligible=False)}, 'not confirmed eligible'),
         ):
             with self.subTest(record=record):
-                self.assertEqual(treasure.resolve([record], items, history, set(), {2: 'player'}), [])
+                refused = []
+                self.assertEqual(treasure.resolve([record], items, history, {2}, {2: 'player'}, rejected=refused), [])
+                self.assertIn(reason, refused[0]['reason'])
         duplicate_cast = {**spell, 'itemId': 'dagger'}
         extra_cast = {**duplicate_cast, 'attempt': attempt(1, start=1, casting='spell', eligible=True)}
-        actual = treasure.resolve([spell, duplicate_cast, extra_cast], items, history, set(), {2: 'player'})
+        actual = treasure.resolve([spell, duplicate_cast, extra_cast], items, history, {2}, {2: 'player'})
         self.assertEqual([r['itemId'] for r in actual], ['armor', 'dagger'])
 
     def test_missing_lootforge_definitions_are_pilot_source_gaps(self):
@@ -364,6 +373,128 @@ class TreasureFlowTest(unittest.TestCase):
         with patch('ai.current_provider', return_value=test_flow.FakeProvider(leak)):
             self.assertIn('unpublished item detail', self.api_error(path + '/start', {'playerId': player})['error'])
         self.assertEqual(self.api(path)['lootJournal'], [])
+
+    def upload_zip(self, path):
+        return self.api('/api/cartridges', {'kind': 'zip', 'data': base64.b64encode(path.read_bytes()).decode()})
+
+    def test_two_players_keep_the_cloak_curse_hidden_until_its_trigger(self):
+        cartridge = self.upload_zip(TEST_CARTRIDGE)
+        self.assertEqual((cartridge['missing'], cartridge['invalid'], cartridge['warnings']), ([], {}, {}))
+        save = self.api('/api/saves', {'cartridgeId': cartridge['id'], 'players': [
+            {'name': 'P1', 'character': 'Mira Vale'}, {'name': 'P2', 'character': 'Bram Stone'}]})
+        save_id = save['save']['id']
+        path = f'/api/saves/{save_id}'
+        mira, bram = [p['id'] for p in save['players']]
+        vial, other_vial, cloak = 'loot-1-0', 'loot-1-1', 'loot-1-2'
+
+        def send(player, text):
+            return self.api(path + '/messages', {'playerId': player, 'text': text})['messages'][-1]['id']
+
+        def advance(records, prose):
+            for player in (mira, bram):
+                state = self.api(path + '/ready', {'playerId': player, 'ready': True})
+            with patch('ai.current_provider', return_value=test_flow.FakeProvider(marker(records, prose, 1))):
+                return self.api(path + '/advance', {'beat': state['save']['beat']})
+
+        def refused():
+            report = self.api(path + f'/context?pilot=true&playerId={mira}')['report']
+            return [entry['reason'] for entry in report.get('rejectedReveals', {}).get('rejected', [])]
+
+        with patch('ai.current_provider', return_value=test_flow.FakeProvider(marker(
+                [reveal(item_id, 'seen') for item_id in (vial, other_vial, cloak)], 'The bench holds three finds.', 1))):
+            self.api(path + '/start', {'playerId': mira})
+        taking = send(mira, 'I put both vials and the cloak in our shared bag.')
+        advance([action(item_id, 'handled', taking, taken=True) for item_id in (vial, other_vial, cloak)],
+                'The finds go into the bag.')
+
+        rest_msg = send(bram, 'I hold the cloak through a Short Rest.')
+        cast = send(mira, 'I cast Identify on the left vial, using my pearl and a spell slot.')
+        rested = advance([
+            action(cloak, 'identified', rest_msg, method='shortRest', attempt=attempt(60), conditionMet=True,
+                   learned='Once attuned, the clasp locks and the wearer cannot take it off until Remove Curse.'),
+            action(cloak, 'exception', rest_msg, method='shortRest', triggerMet=True),
+            action(vial, 'identified', cast, method='identify', attempt=attempt(1, casting='spell', eligible=True)),
+        ], 'An hour passes quietly.')
+        body = rested['messages'][-1]['body']
+        self.assertIn('Shoulder cloak (item 3) is Cloak of Protection', body)
+        self.assertIn('Vial of red liquid (item 1) is Potion of Healing', body)
+        for hidden in ('clasp', 'curse', 'anchor', 'Remove'):
+            self.assertNotIn(hidden, str(rested['lootJournal']))
+        self.assertEqual([row['status'] for row in rested['lootJournal']], ['Identified', 'Handled', 'Identified'])
+        self.assertEqual(len(refused()), 1)
+        self.assertNotIn(treasure.REJECTION_EVENT, {event['kind'] for event in rested['events']})
+
+        ritual = send(mira, 'I cast Identify as a ritual on the cloak, holding it for the whole casting.')
+        advance([action(cloak, 'exception', ritual, method='identify', triggerMet=True)],
+                'Eleven minutes later the ritual ends.')
+        self.assertIn('does not let identify', refused()[0])
+
+        attune = send(bram, 'I take a separate Short Rest to attune to the cloak.')
+        attuned = advance([action(cloak, 'attuned', attune, method='shortRest', attempt=attempt(60)),
+                           action(cloak, 'exception', attune, method='event', triggerMet=True)],
+                          'Bram settles the cloak over his shoulders.')
+        self.assertIn('Shoulder cloak (item 3). Attuned.', attuned['messages'][-1]['body'])
+        self.assertIn('earlier response', refused()[0])
+        ooc = test_flow.FakeProvider('Only the published properties are known.')
+        with patch('ai.current_provider', return_value=ooc):
+            self.question(save_id, mira, 'Is the cloak cursed?')
+            self.wait(save_id)
+        self.assertNotIn('clasp', ai.chat_messages(ooc.context)[0]['content'])
+
+        remove = send(bram, 'I try to take the cloak off.')
+        cursed = advance([action(cloak, 'exception', remove, method='event', triggerMet=True)],
+                         'The clasp will not open.')
+        self.assertIn('its clasp locks and leaves a dark anchor-shaped mark', cursed['messages'][-1]['body'])
+        self.assertIn('until the curse is broken', str(cursed['lootJournal']))
+
+    def test_reward_warnings_and_empty_reward_lists(self):
+        rooms = [{'roomNumber': 2, 'beat': 'entrance', 'treasure': ['Boots of Elvenkind', 'Golden bracelet']}]
+        boots = catalog_item(846, 'Boots of Elvenkind', 'Pair of soft boots', 'Your steps make no sound.',
+                             rewardType='nonmagical', roomNumber=2, treasureIndex=0)
+        cartridge = self.cartridge_zip({'manifest.json': json.dumps({'format': 'tableforge-adventure',
+                                        'formatVersion': 1, 'title': 'Mundane cache', 'resources': {}}),
+                                        'module.md': MODULE, 'run-data.json': json.dumps(
+                                            {'rooms': rooms, 'treasureItems': [boots]})})
+        self.assertIn('is not a magic reward', cartridge['warnings']['run-data.json'])
+        save = self.api('/api/saves', {'cartridgeId': cartridge['id'], 'players': [{'name': 'A', 'character': 'Alice'}]})
+        path, player = f"/api/saves/{save['save']['id']}", save['players'][0]['id']
+        self.api(path + '/location', {'playerId': player, 'location': 2})
+        report = self.api(path + f'/context?pilot=true&playerId={player}')['report']
+        self.assertIn('is not a magic reward', report['treasureWarnings'][0])
+        self.assertEqual(report['missingTreasureDetails'], ['Area 2: Golden bracelet'])
+        provider = test_flow.FakeProvider(marker([reveal('loot-2-0', 'seen')], 'Soft boots sit by the door.'))
+        with patch('ai.current_provider', return_value=provider):
+            started = self.api(path + '/start', {'playerId': player})
+        self.assertEqual(started['lootJournal'], [])
+        self.assertNotIn('treasureItems', provider.context)
+
+        save_id, player = self.focused_save(MODULE, {'rooms': rooms, 'treasureItems': []})
+        path = f'/api/saves/{save_id}'
+        self.api(path + '/location', {'playerId': player, 'location': 2})
+        report = self.api(path + f'/context?pilot=true&playerId={player}')['report']
+        self.assertEqual(report['missingTreasureDetails'], ['Area 2: Boots of Elvenkind, Golden bracelet'])
+        with patch('ai.current_provider', return_value=test_flow.FakeProvider('The room is quiet.')):
+            self.assertEqual(self.api(path + '/start', {'playerId': player})['save']['beat'], 2)
+
+    def test_unstreamed_narration_is_rechecked_against_the_beat(self):
+        save_id, player = self.focused_save(MODULE, {'rooms': [{'roomNumber': 2, 'beat': 'entrance', 'treasure': []}]})
+        path = f'/api/saves/{save_id}'
+        with patch('ai.current_provider', return_value=test_flow.FakeProvider('The hall is wet.')):
+            started = self.api(path + '/start', {'playerId': player})
+
+        class MovesOn:
+            def generate(self, context):
+                with server.db() as conn:
+                    conn.execute('UPDATE saves SET beat=beat+1 WHERE id=?', (save_id,))
+                return 'A late narration.'
+
+        self.api(path + '/messages', {'playerId': player, 'text': 'I wait.'})
+        with patch('ai.current_provider', return_value=MovesOn()):
+            error = self.api_error(path + '/advance', {'playerId': player, 'override': True})['error']
+        self.assertIn('no longer for the current beat', error)
+        self.assertNotIn('A late narration.', str(self.api(path)['messages']))
+        self.assertEqual(len([m for m in self.api(path)['messages'] if m['kind'] == 'ai']),
+                         len([m for m in started['messages'] if m['kind'] == 'ai']))
 
 
 if __name__ == '__main__':

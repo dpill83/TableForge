@@ -47,48 +47,66 @@
     {
       "id": 154,
       "name": "Potion of Healing",
-      "concreteBaseForm": "Vial of red liquid",
+      "description": "This potion is a magic item. As a Bonus Action, you can drink it or administer it to another creature within 5 feet of yourself. The creature that drinks the magical red fluid in this vial regains 2d4 + 2 Hit Points.",
+      "value": 50,
+      "value_raw": "50. gp",
       "rarity": "Common",
+      "tier": 1,
       "category": "Potion",
+      "author": "Dungeon Master’s Guide",
+      "properties": "Dungeon Master’s Guide, pg. 228",
       "rewardType": "consumable",
+      "concreteBaseForm": "Vial of red liquid",
       "rulesText": "Drink it as a Bonus Action or use that action to give it to a creature within 5 feet. The drinker regains 2d4 + 2 Hit Points and the dose is spent.",
       "attunement": {
         "required": false
       },
       "roomNumber": 1,
-      "treasureIndex": 0,
-      "valueGp": 50
+      "treasureIndex": 0
     },
     {
       "id": 154,
       "name": "Potion of Healing",
-      "concreteBaseForm": "Vial of red liquid",
+      "description": "This potion is a magic item. As a Bonus Action, you can drink it or administer it to another creature within 5 feet of yourself. The creature that drinks the magical red fluid in this vial regains 2d4 + 2 Hit Points.",
+      "value": 50,
+      "value_raw": "50. gp",
       "rarity": "Common",
+      "tier": 1,
       "category": "Potion",
+      "author": "Dungeon Master’s Guide",
+      "properties": "Dungeon Master’s Guide, pg. 228",
       "rewardType": "consumable",
+      "concreteBaseForm": "Vial of red liquid",
       "rulesText": "Drink it as a Bonus Action or use that action to give it to a creature within 5 feet. The drinker regains 2d4 + 2 Hit Points and the dose is spent.",
       "attunement": {
         "required": false
       },
       "roomNumber": 1,
-      "treasureIndex": 1,
-      "valueGp": 50
+      "treasureIndex": 1
     },
     {
       "id": 3046,
       "name": "Cloak of Protection",
-      "concreteBaseForm": "Shoulder cloak",
+      "description": "You gain a +1 bonus to Armor Class and saving throws while you wear this cloak.",
+      "value": 400,
+      "value_raw": "400. gp",
       "rarity": "Uncommon",
+      "tier": 2,
       "category": "Wondrous Item",
+      "author": "Dungeon Master’s Guide",
+      "properties": [
+        "Dungeon Master’s Guide, pg. 159"
+      ],
       "rewardType": "permanent",
+      "concreteBaseForm": "Shoulder cloak",
       "rulesText": "While wearing the cloak, add 1 to your Armor Class and to each saving throw.\nCurse: When the attuned wearer tries to remove the cloak, its clasp locks and leaves a dark anchor-shaped mark on their wrist. The wearer cannot willingly remove the cloak or end attunement until the curse is broken, for example with Remove Curse.",
       "attunement": {
         "required": true
       },
+      "requirements": "requires attunement",
+      "specialRevealConditions": "Identify and a completed Short Rest disclose the ordinary properties and attunement requirement. Neither reveals the curse. Disclose the curse only when the wearer tries to remove the cloak after completing attunement and the clasp locks. Mere handling, wearing it without attuning, and completing attunement alone give no sign of the curse.",
       "roomNumber": 1,
-      "treasureIndex": 2,
-      "valueGp": 400,
-      "specialRevealConditions": "Identify and a completed Short Rest disclose the ordinary properties and attunement requirement. Neither reveals the curse. Disclose the curse only when the wearer tries to remove the cloak after completing attunement and the clasp locks. Mere handling, wearing it without attuning, and completing attunement alone give no sign of the curse."
+      "treasureIndex": 2
     }
   ]
 }

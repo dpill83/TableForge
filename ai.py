@@ -489,6 +489,8 @@ def build_context(state, data_dir, purpose='advance', start_notes=None):
                if 'consumed' not in learned.get(item['id'], {})
                and (item['roomNumber'] in focused_rooms or (not opening_stage and item['id'] in learned))]
     report['treasureRecordCount'] = len(adventure.treasure_items)
+    if adventure.treasure_warnings:
+        report['treasureWarnings'] = adventure.treasure_warnings
     if learned and not opening_stage:
         context['learnedLoot'] = learned
     if records:
@@ -496,7 +498,8 @@ def build_context(state, data_dir, purpose='advance', start_notes=None):
         context['privateLoot'] = treasure.has_private_details(records, learned)
         context['lootContributions'] = [{'messageId': m['id'], 'character': m['name'], 'text': m['body']}
                                         for m in current if m['kind'] == 'player']
-    if missing_loot := treasure.missing_definitions(rooms_in_focus, adventure.treasure_items):
+    if missing_loot := treasure.missing_definitions(rooms_in_focus, adventure.treasure_items,
+                                                    adventure.ignored_treasure):
         report['missingTreasureDetails'] = missing_loot
     reports = uncovered_combat_reports(state, summary)
     context['combatCorrections'] = [e['body'] for e in reports if e['kind'] == 'combat_correction']
@@ -791,6 +794,8 @@ def public_question_messages(context):
 
 
 def ask_chat_messages(context):
+    # Private Ask serves a trusted Pilot, so it includes full item records and its reply is not
+    # checked for spoilers. Only the Pilot who asked can see that thread.
     system = ASK_PROMPT + f"\n\nAdventure: {context['title']}\n\nModule:\n{context['module']}"
     system += optional_resource_text(context)
     if context.get('treasureItems'):

@@ -524,6 +524,8 @@ def validate_bindings(files, resources, require_manifest=True):
         except ValueError as error:
             invalid['run-data.json'] = str(error)
         else:
+            if adventure.treasure_warnings:
+                warnings['run-data.json'] = ' '.join(adventure.treasure_warnings)
             if adventure.rooms and not adventure.focused:
                 absent = sorted(set(adventure.rooms) - set(adventure.area_sections))
                 warnings['module.md'] = ('Full module will be sent because these run-data rooms have no matching '
@@ -729,7 +731,9 @@ def snapshot(conn, save_id, pilot_player_id=None):
         message['choices'] = json.loads(message.pop('choices_json') or 'null')
         if message['id'] in questions:
             message['ooc'] = questions[message['id']]
-    events = [dict(row) for row in conn.execute('SELECT * FROM session_events WHERE save_id=? ORDER BY id', (save_id,))]
+    # Refused loot metadata is a Pilot audit, read only by Review Context.
+    events = [dict(row) for row in conn.execute('SELECT * FROM session_events WHERE save_id=? AND kind<>? ORDER BY id',
+                                                (save_id, treasure.REJECTION_EVENT))]
     result = {
         'save': dict(save),
         'combat': combat.current(conn, save_id),
@@ -1022,6 +1026,10 @@ def context_preview(conn, save_id, player_id=None, pilot=False):
         if not pilot:
             raise ValueError('Enable Pilot Mode to review private item context')
         require_player(state, player_id)
+        refused = conn.execute('SELECT body FROM session_events WHERE save_id=? AND kind=? ORDER BY id DESC LIMIT 1',
+                               (save_id, treasure.REJECTION_EVENT)).fetchone()
+        if refused:
+            report['rejectedReveals'] = json.loads(refused['body'])
     update, update_error = None, None
     try:
         candidate, _ = cartridge_prompt_for(state)
@@ -1522,7 +1530,18 @@ def publish_advance(conn, save_id, text, override=None, accepted_combat_outcome=
             public_prose,
             passive_entry['rooms'], None if room_observers else state['save'].get('location')):
         raise ValueError('The AI-DM included a hidden observation before TableForge checked it. Retry the beat.')
-    if treasure_items and treasure.premature_disclosure(public_prose, treasure_items, state['events']):
+    reveals, refused = [], []
+    if reveal_requests and treasure_items and not repeated_combat:
+        _, contributed = ai.split_beat([m for m in state['messages'] if m['kind'] != 'ooc'])
+        contributions = {m['id']: m['player_id'] for m in contributed
+                         if not ending_combat and m['kind'] == 'player' and m['player_id']}
+        locations = {state['save'].get('location'), location if marked else None}
+        reveals = treasure.resolve(reveal_requests, {item['id']: item for item in treasure_items},
+                                   state['events'], locations, contributions, accepted_combat_outcome, refused)
+    elif reveal_requests:
+        refused = [{'reason': 'no item records were in the AI-DM context for this response'}]
+    # Prose may use details this same response publishes, such as the name of an item it identifies.
+    if treasure_items and treasure.premature_disclosure(public_prose, treasure_items, state['events'], reveals):
         raise ValueError('The AI-DM included an unpublished item detail. Retry the beat.')
     narration_pacing.validate_public_narration(text)
     notices = []
@@ -1530,14 +1549,6 @@ def publish_advance(conn, save_id, text, override=None, accepted_combat_outcome=
         notices = passive_discovery.resolve(
             passive_entry['rooms'][location], room_observers, passive_entry['roster'],
             passive_discovery.published(state['events']))
-    reveals = []
-    if reveal_requests and treasure_items and not repeated_combat:
-        _, contributed = ai.split_beat([m for m in state['messages'] if m['kind'] != 'ooc'])
-        contributions = {m['id']: m['player_id'] for m in contributed
-                         if not ending_combat and m['kind'] == 'player' and m['player_id']}
-        locations = {state['save'].get('location'), location if marked else None}
-        reveals = treasure.resolve(reveal_requests, {item['id']: item for item in treasure_items},
-                                   state['events'], locations, contributions, accepted_combat_outcome)
     if notices or reveals:
         lines = text.splitlines()
         decision = next((index for index, line in enumerate(lines) if
@@ -1565,6 +1576,11 @@ def publish_advance(conn, save_id, text, override=None, accepted_combat_outcome=
         conn.execute('INSERT INTO session_events (save_id,session_id,kind,body,created_at) VALUES (?,?,?,?,?)',
                      (save_id, session['id'], treasure.EVENT,
                       json.dumps({'messageId': message_id, 'reveals': reveals}), stamp))
+    if refused:
+        conn.execute('INSERT INTO session_events (save_id,session_id,kind,body,created_at) VALUES (?,?,?,?,?)',
+                     (save_id, session['id'], treasure.REJECTION_EVENT,
+                      json.dumps({'messageId': message_id, 'beat': state['save']['beat'], 'rejected': refused}),
+                      stamp))
     if notices:
         conn.execute('INSERT INTO session_events (save_id,session_id,kind,body,created_at) VALUES (?,?,?,?,?)',
                      (save_id, session['id'], passive_discovery.EVENT,
@@ -2760,12 +2776,14 @@ class Handler(BaseHTTPRequestHandler):
                 # Provider usage is billable even if saving the narration later fails.
                 # Commit the audit before publishing so it remains useful in that case.
                 with db() as conn:
-                    if streaming:
+                    if streaming or request_entry['purpose'] == 'advance':
+                        # Streamed or not, narration publishes only for the beat and session it was asked for.
                         saved_beat = conn.execute('SELECT beat FROM saves WHERE id=?', (save_id,)).fetchone()
                         session = active_session(conn, save_id)
                         if (not saved_beat or saved_beat['beat'] != context['beat'] or not session or
                                 session['id'] != request_entry['sessionId']):
                             raise ValueError('This narration is no longer for the current beat.')
+                    if streaming:
                         result = publish(conn, save_id, text, streamed=True)
                     elif context.get('purpose') == 'summary':
                         result = publish(conn, save_id, text, request_id=attempt)

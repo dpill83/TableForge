@@ -140,18 +140,73 @@ on each placed record. A record without these fields can match a named treasure
 entry when the room is unambiguous. Repeat the record for each physical copy.
 The numeric `id` identifies a catalog entry. The room and slot identify a
 physical instance within a save. TableForge also reads legacy item records and
-cartridges with treasure names only.
+cartridges with treasure names only. An absent or empty `treasureItems` list loads
+normally; the named room treasure is then plain adventure text.
 
-Frozen records use `name`, `concreteBaseForm`, `rarity`, `category`, `rewardType`,
-`rulesText`, `attunement`, `valueGp`, and optional `specialRevealConditions` text.
-TableForge uses the Waterdeep rarity table and half-price resale. LootForge's
-`valueGp` is catalog data. Keep exceptions explicit in `specialRevealConditions`
-and label any gated sections of `rulesText`, such as `Curse:` or `Sentience:`.
-Missing definitions appear as source gaps in Pilot Mode's Review Context.
+TableForge reads `id`, `name`, `concreteBaseForm`, `rarity`, `category`,
+`rewardType`, `rulesText`, `attunement`, optional `specialRevealConditions`, and
+`description` (only to notice an unlabelled curse). It ignores every other field,
+including LootForge's `value` and `value_raw`, so a catalog price never reaches
+play. Only `permanent` and `consumable` records are magic rewards. A record with any
+other `rewardType` (`unclassified`, `nonmagical`, a misspelling, or none) is ignored
+and listed as a warning on New Adventure and in Pilot Mode's Review Context. A blank
+`attunement.prerequisite` or whitespace-only `specialRevealConditions` counts as
+absent.
+
+Prices follow the table's Waterdeep house rules rather than the 2024 book:
+Common 80, Uncommon 400, Rare 2,000, Very Rare 8,000 and Legendary 30,000 gp for a
+permanent item, half that for a consumable, and resale at half the item's value,
+rounded down to a whole copper piece. Artifacts have no standard value.
+
+##### Gated sections
+
+Label anything identification must not reveal in `rulesText`: `Curse`, `Sentience`,
+`Personality`, `Secret` or `Hidden property`, followed by a colon, period, or dash,
+plain or in Markdown emphasis (`Curse:`, `Curse.`, `*Curse.*`, `**Cursed —**`). A
+labelled section runs to the end of its line. An unlabelled sentence that calls the
+item cursed also gates the rest of its line. When `rulesText` labels a section and
+`specialRevealConditions` is absent, TableForge supplies a default condition. A
+curse mentioned only in `description`, or a `specialRevealConditions` without any
+labelled section, makes the definition incomplete: TableForge publishes no
+properties for that item and shows the gap in Review Context.
+
+Identify and a completed Short Rest publish the authored `rulesText` with gated
+sections removed, the attunement requirement, and the price. They publish the true
+name unless the name shares a distinctive word with a gated section. They never
+publish a gated section unless `specialRevealConditions` explicitly opens it to that
+method, in a clause such as "Identify reveals the curse." A clause that names a
+method with a negation and no gated section, such as "Short Rest identification
+fails.", excludes that method for ordinary identification.
+
+The authored gated text is published only when the AI-DM reports its trigger and the
+recorded state supports it. TableForge tracks only this state per item instance:
+
+- the stages already published (seen, handled, taken, identified, attuned, consumed);
+- who attuned to it, from an `attuned` report backed by that character's own
+  completed Short Rest;
+- which IC declaration backed each Short Rest claim, so one declaration cannot back
+  a second rest in a later beat.
+
+A trigger needs the item handled in an earlier response and an IC contribution in
+the current beat. When the condition mentions attunement, or the default condition
+applies to an item that requires attunement, the acting character's attunement must
+be recorded in an earlier response. An item can be handled, identified or attuned
+only in the area where it was found, or anywhere once the party has taken it.
+
+AI-DM prose and observations are compared sentence by sentence with each unrevealed
+gated sentence. Prose is rejected, and the beat can be retried, when one sentence
+shares three distinctive words with a gated sentence (words that are not common
+narration words and do not appear in the item's public description or ordinary
+properties), or 60 percent of that sentence's content words. An observation about
+the item is left out if it uses even one distinctive gated word, or the word "curse"
+while a curse is hidden. Synonyms that share no words cannot be caught this way.
 
 The AI-DM adjudicates IC actions and supplies reveal metadata with narration.
 TableForge validates and saves accepted reveals with the narration in the same
-transaction. The shared Loot journal and public OOC use those published facts.
+transaction. Refused metadata and its reason are recorded with that narration for
+Review Context; players never see them. The shared Loot journal and public OOC use
+only published facts. Private Ask serves a trusted Pilot: it sends the full item
+records and does not check the reply for spoilers.
 
 ### Optional
 

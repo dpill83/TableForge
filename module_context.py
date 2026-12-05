@@ -98,7 +98,7 @@ class Adventure:
         if errors:
             raise ValueError('Invalid cartridge geometry: ' + '; '.join(errors))
         self.run_data = run_data
-        self.treasure_items = treasure.read_items(run_data)
+        self.treasure_items, self.treasure_warnings, self.ignored_treasure = treasure.read_report(run_data)
         self.module_text = module_text
         self.optional_resources = optional_resources or {}
         self.sections = merge_area_sections(split_sections(module_text))
