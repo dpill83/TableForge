@@ -117,6 +117,21 @@ example, not a TableForge version requirement. Its UTF-8 Markdown must include a
 actual prompt. Existing saves retain their snapshotted instructions and can resume
 older cartridges without this resource.
 
+#### Passive room-entry discovery
+
+In a keyed Stage 3 adventure, TableForge can resolve an unqualified passive room-entry
+notice from a room's run-data. Use a clue with a player-facing `says` value and a
+`discovery` of `Passive Perception DC 15` (replace 15 with the authored DC). For an
+existing trap, TableForge also recognizes a plain `detection` or `detect` such as
+`DC 15 Wisdom (Perception) to notice a seam in the floor`. Keep that observation
+separate from the trap mechanism and out of boxed text and opening artwork.
+
+TableForge uses the matching character's authored `party[].passivePerception`
+score. The AI-DM identifies contributors who actually enter and can observe the room.
+TableForge compares the score and records any public notice with its basis for later
+OOC questions. A missing or ambiguous score cannot qualify. Conditional prose and
+active searches continue through ordinary adjudication.
+
 ### Optional
 
 The following resources enhance TableForge but should not prevent an adventure from starting if absent:

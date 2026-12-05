@@ -37,6 +37,7 @@ import opening_flow
 import runtime_prompts
 import table_map
 import turn_order
+import passive_discovery
 import public_questions
 import read_aloud
 import facts
@@ -1462,9 +1463,10 @@ def set_location(conn, state, location, player_id, source, arrival=None, arrival
 
 
 def publish_advance(conn, save_id, text, override=None, accepted_combat_outcome=False, start=None,
-                    *, streamed=False, ending_combat=False):
+                    *, streamed=False, ending_combat=False, passive_entry=None):
     session = active_session(conn, save_id)
     state = snapshot(conn, save_id)
+    text, room_observers = passive_discovery.extract(text)
     text, combat_started = combat.extract(text)
     # Aftermath narration ends the fight it reports. A fresh initiative call here would
     # reopen the handoff the table just closed, so discard it and publish a neutral prompt.
@@ -1501,7 +1503,30 @@ def publish_advance(conn, save_id, text, override=None, accepted_combat_outcome=
         text, choices = combat.ENDED_FALLBACK, None
     if not text:
         raise ValueError('The AI-DM returned an empty response')
+    if passive_discovery.OBSERVER_PREFIX in text.lower():
+        raise ValueError('The AI-DM returned unfinished room observer metadata. Retry the beat.')
+    public_prose = narration_choices.public_body(text, choices, state['players'])
+    if passive_entry and passive_discovery.premature_disclosure(
+            public_prose,
+            passive_entry['rooms'], None if room_observers else state['save'].get('location')):
+        raise ValueError('The AI-DM included a hidden observation before TableForge checked it. Retry the beat.')
     narration_pacing.validate_public_narration(text)
+    notices = []
+    if passive_entry and marked and room_observers and location in passive_entry['rooms']:
+        notices = passive_discovery.resolve(
+            passive_entry['rooms'][location], room_observers, passive_entry['roster'],
+            passive_discovery.published(state['events']))
+    if notices:
+        lines = text.splitlines()
+        decision = next((index for index, line in enumerate(lines) if
+                         narration_pacing.DECISION_LINE.match(line.strip())), len(lines))
+        if decision == len(lines) and lines[-1].strip().endswith('?') and (len(lines) == 1 or not lines[-2].strip()):
+            decision -= 1
+        observations = [f"**{narration_choices.markdown_text(notice['character'])}**\n\n{notice['notice']}"
+                        for notice in notices]
+        details = '\n\n'.join(observations)
+        text = '\n\n'.join(part for part in ('\n'.join(lines[:decision]).strip(), details,
+                                             '\n'.join(lines[decision:]).strip()) if part)
     text = narration_choices.public_body(text, choices, state['players'])
     if streamed and contains_control(text):
         raise ValueError('The AI-DM returned unfinished control metadata. Retry the beat.')
@@ -1514,6 +1539,10 @@ def publish_advance(conn, save_id, text, override=None, accepted_combat_outcome=
         'INSERT INTO messages (save_id,session_id,kind,name,body,created_at,choices_json) VALUES (?,?,?,?,?,?,?)',
         (save_id, session['id'], 'ai', 'AI-DM', text, stamp, json.dumps(choices) if choices else None),
     ).lastrowid
+    if notices:
+        conn.execute('INSERT INTO session_events (save_id,session_id,kind,body,created_at) VALUES (?,?,?,?,?)',
+                     (save_id, session['id'], passive_discovery.EVENT,
+                      json.dumps({'messageId': message_id, 'notices': notices}), stamp))
     if override:
         conn.execute('INSERT INTO session_events (save_id,session_id,player_id,kind,body,created_at) VALUES (?,?,?,?,?,?)',
                      (save_id, session['id'], override['playerId'], 'ready_override',
@@ -2625,6 +2654,9 @@ class Handler(BaseHTTPRequestHandler):
 
             def capture_text(delta):
                 nonlocal draft, visible, last_update
+                if context.get('passiveEntry'):
+                    # Publish these scenes after hidden observations have been checked.
+                    return
                 now = time.monotonic()
                 if combat_deadline is not None and now >= combat_deadline:
                     return
@@ -2823,26 +2855,31 @@ class Handler(BaseHTTPRequestHandler):
         ensure_memory(save_id, payload)
         override = {}
 
+        passive_entry = {}
+
         def begin(conn, save_id, payload):
             context = begin_advance(conn, save_id, payload)
             override.update(context.pop('override', {}))
+            passive_entry.update(context.get('passiveEntry', {}))
             return context
 
         def publish(conn, save_id, text, *, streamed=False):
-            return publish_advance(conn, save_id, text, override or None, streamed=streamed)
+            return publish_advance(conn, save_id, text, override or None, streamed=streamed, passive_entry=passive_entry)
 
         return self.run_generation(save_id, begin, publish, payload, allow_preview=True)
 
     def handle_start(self, save_id, payload):
         start = {}
+        passive_entry = {}
 
         def begin(conn, save_id, payload):
             context, details = begin_start(conn, save_id, payload)
             start.update(details)
+            passive_entry.update(context.get('passiveEntry', {}))
             return context
 
         def publish(conn, save_id, text, *, streamed=False):
-            return publish_advance(conn, save_id, text, start=start, streamed=streamed)
+            return publish_advance(conn, save_id, text, start=start, streamed=streamed, passive_entry=passive_entry)
 
         return self.run_generation(save_id, begin, publish, payload, allow_preview=True)
 
@@ -2856,6 +2893,7 @@ class Handler(BaseHTTPRequestHandler):
         if not retry:
             schedule_adventure_records(save_id)
         accepted = {}
+        passive_entry = {}
 
         def still_claimed(conn, state):
             handoff = state.get('combat')
@@ -2868,6 +2906,7 @@ class Handler(BaseHTTPRequestHandler):
             state = snapshot(conn, save_id)
             still_claimed(conn, state)
             context = ai.build_context(state, DATA)
+            passive_entry.update(context.get('passiveEntry', {}))
             resume = context.get('combatResume') or {}
             accepted['outcome'] = bool(resume.get('outcome') and not resume.get('skipped'))
             GENERATING[save_id] = 'advance'
@@ -2878,7 +2917,8 @@ class Handler(BaseHTTPRequestHandler):
             conn.execute("UPDATE combat_handoffs SET phase='complete' WHERE id=?", (handoff_id,))
             conn.execute("UPDATE saves SET mode='normal' WHERE id=?", (save_id,))
             result = publish_advance(conn, save_id, text, accepted_combat_outcome=accepted['outcome'],
-                                     streamed=streamed, ending_combat=True)
+                                     streamed=streamed, ending_combat=True,
+                                     passive_entry=passive_entry)
             message_id = result['messages'][-1]['id']
             conn.execute('UPDATE combat_handoffs SET message_id=? WHERE id=?', (message_id, handoff_id))
             return snapshot(conn, save_id)
