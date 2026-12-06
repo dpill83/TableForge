@@ -205,6 +205,7 @@ class SceneImageFlowTest(unittest.TestCase):
             assets = self.api(path+query+'&pilot=true')['assets']
             self.assertEqual(len(assets), 2)
             asset = next(asset for asset in assets if asset['path'] == 'npc/guide.jpg')
+            self.assertEqual(asset['name'], 'Guide')
             with urllib.request.urlopen(self.base+asset['url']) as response:
                 self.assertEqual(response.read(), JPEG)
             self.assertIn('Pilot', self.api_error(asset['url'].replace('&pilot=true', ''))['error'])
@@ -218,6 +219,20 @@ class SceneImageFlowTest(unittest.TestCase):
             # Choosing an illustration reference does not reveal cartridge assets/maps.
             with server.db() as conn:
                 self.assertEqual(conn.execute('SELECT count(*) FROM revealed_assets').fetchone()[0], 0)
+
+    def test_npc_artwork_names_come_from_the_bound_cast(self):
+        self.prepare()
+        path = f'/api/saves/{self.save_id}/image-references?playerId={self.player}&pilot=true'
+        cast = {'cast': [{'name': 'Sybil Peti'}, {'name': 'Old Brann'}]}
+        files = {'art/sybil-peti-portrait.jpg': JPEG, 'npc_brann.jpg': JPEG, 'image-03.jpg': JPEG,
+                 'cast.json': json.dumps(cast).encode()}
+        resources = dict(self.api(f'/api/saves/{self.save_id}')['cartridge']['resources'], **{'cast.json': 'cast.json'})
+        with server.db() as conn:
+            conn.execute('UPDATE saves SET resource_bindings=? WHERE id=?', (json.dumps(resources), self.save_id))
+        with patch.object(server, 'stored_cartridge_files', return_value=files):
+            names = {asset['path']: asset['name'] for asset in self.api(path)['assets']}
+        self.assertEqual(names, {'art/sybil-peti-portrait.jpg': 'Sybil Peti', 'npc_brann.jpg': 'Old Brann',
+                                 'image-03.jpg': 'Image 03'})
 
     def test_invalid_references_are_rejected_before_paid_request(self):
         self.prepare()
@@ -299,3 +314,28 @@ class ImageProviderTest(unittest.TestCase):
                 scene_images.generate('test', scene_images.DEFAULT_MODEL)
         self.assertIsNone(metering.image_cost('unlisted-model', {'input_tokens': 100, 'output_tokens': 200}))
         self.assertIsNone(metering.image_cost(scene_images.DEFAULT_MODEL, {}))
+
+
+class SuggestNameTest(unittest.TestCase):
+    names = ['Sybil', 'Sybil Peti', 'Old Brann', 'Brann Ironfoot', 'The Gray Lady']
+
+    def test_full_cast_name_in_filename_wins_with_the_longest_match(self):
+        self.assertEqual(scene_images.suggest_name('npcs/Sybil_Peti.png', self.names), 'Sybil Peti')
+        self.assertEqual(scene_images.suggest_name('gray-lady-the.webp', self.names), 'The Gray Lady')
+
+    def test_part_of_a_name_matches_only_when_it_points_at_one_person(self):
+        self.assertEqual(scene_images.suggest_name('npc-ironfoot.png', self.names), 'Brann Ironfoot')
+        # "brann" belongs to two cast names, so the filename is used instead of guessing.
+        self.assertEqual(scene_images.suggest_name('brann.png', self.names), 'Brann')
+        # "miller" belongs to nobody, so "old" alone does not make this Old Brann.
+        self.assertEqual(scene_images.suggest_name('old_miller.png', self.names), 'Old Miller')
+
+    def test_unknown_files_fall_back_to_a_tidied_filename(self):
+        self.assertEqual(scene_images.suggest_name('art/npc-old_miller-portrait-2.png', self.names), 'Old Miller')
+        self.assertEqual(scene_images.suggest_name('portrait.png', []), 'Portrait')
+        self.assertEqual(scene_images.suggest_name('.png', []), 'Png')
+
+    def test_cast_names_accepts_known_shapes_and_skips_junk(self):
+        self.assertEqual(scene_images.cast_names({'characters': [{'characterName': ' Ana '}, {'name': ''}, 'x', {'name': 'Ana'}]}), ['Ana'])
+        self.assertEqual(scene_images.cast_names(None), [])
+        self.assertEqual(scene_images.cast_names({'cast': 'bad'}), [])

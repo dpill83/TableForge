@@ -2544,7 +2544,12 @@ class Handler(BaseHTTPRequestHandler):
             files = stored_cartridge_files(state['cartridge']['id'])
             assets = scene_reference_assets(files)
             if len(parts) == 4:
-                return self.respond({'assets': [{**asset, 'url':
+                try:
+                    cast = json.loads(files.get(state['cartridge']['resources'].get('cast.json'), b'null'))
+                except ValueError:
+                    cast = None
+                names = scene_images.cast_names(cast)
+                return self.respond({'assets': [{**asset, 'name': scene_images.suggest_name(asset['path'], names), 'url':
                     f'/api/saves/{save_id}/image-references/{asset["id"]}?playerId={quote(player_id)}&pilot=true'}
                     for asset in assets]})
             asset = next((asset for asset in assets if asset['id'] == parts[4]), None)
