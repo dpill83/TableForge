@@ -366,7 +366,7 @@
       const inputs=row.querySelectorAll('input');
       return {name:inputs[0].value.trim(),character:inputs[1].value.trim()};
     });
-    try {state.save=await request('saves',{cartridgeId:state.cartridge.id,resources:state.cartridge.resources,name:$('setupSaveName').value,players});state.identity=null;renderJoin();show('join');}
+    try {state.save=await request('saves',{cartridgeId:state.cartridge.id,resources:state.cartridge.resources,name:$('setupSaveName').value,players});state.identity=null;renderJoin('setup');show('join');}
     catch(error){notify(error);}
   };
   const leaveUnavailableSave=async()=>{
@@ -405,7 +405,7 @@
       const row=document.createElement('div');row.className='binding '+(save.cartridgeAvailable?'ok':'bad');
       const session=save.session_ended_at?`Session ${save.session_number} ended · Next: Session ${save.session_number+1}`:`Session ${save.session_number} open`;
       row.innerHTML=`<div class="row"><div><strong>${esc(save.name)}</strong><div class="muted">${esc(save.title)} · ${esc(session)} · ${new Date(save.updated_at).toLocaleString()}</div>${save.cartridgeAvailable?'':'<div class="binding-issue">Cartridge missing. Locate the original package to continue.</div>'}</div><div class="actions" style="margin-top:0"><button class="btn primary continue-save" ${save.cartridgeAvailable?'':'disabled'}>Continue</button>${save.cartridgeAvailable?'':'<button class="btn locate-zip">Locate ZIP</button><button class="btn locate-folder">Locate Folder</button>'}</div></div>`;
-      row.querySelector('.continue-save').onclick=async()=>{try{state.save=await request('saves/'+save.id);renderJoin();show('join');}catch(error){notify(error);}};
+      row.querySelector('.continue-save').onclick=async()=>{try{state.save=await request('saves/'+save.id);renderJoin('load');show('join');}catch(error){notify(error);}};
       const deleteButton=document.createElement('button');deleteButton.className='btn warn';deleteButton.textContent='Delete…';
       deleteButton.onclick=()=>deleteSave(save);row.querySelector('.actions').append(deleteButton);
       if(!save.cartridgeAvailable){
@@ -425,7 +425,10 @@
       panel.append(row);
     });
   };
-  const renderJoin=()=>{
+  const renderJoin=backScreen=>{
+    const back=$('joinBack');
+    back.dataset.go=backScreen;
+    back.setAttribute('aria-label',backScreen==='setup'?'Back to Adventure Setup':'Back to Load Adventure');
     const wrap=$('identityChoices');wrap.replaceChildren();
     state.save?.players.forEach(player=>{
       const button=document.createElement('button');button.className='identity-choice';
