@@ -455,8 +455,14 @@ def build_context(state, data_dir, purpose='advance', start_notes=None):
         identity = cast_identity(adventure.optional_resources.get('cast.json'), identity_focus)
         if identity:
             context['castIdentity'] = identity
+    module_counts = module_report(module)
+    # The sent text adds TableForge's own focus notes ("# Current focus") to the authored sections, so
+    # report the authored characters separately; only those compare with the module's full length.
+    authored = (sum(part['chars'] for part in focus['included']) if focus['mode'] in ('focused', 'opening')
+                else len(module))
     report = {
-        'module': {**module_report(module), **focus, 'fullChars': len(adventure.module_text),
+        'module': {**module_counts, **focus, 'fullChars': len(adventure.module_text),
+                   'moduleChars': min(authored, module_counts['sentChars'], len(adventure.module_text)),
                    'roomsInRunData': len(adventure.rooms), 'staleLocation': stale_location},
         'locations': adventure.locations() if adventure.focused else [],
         'transcript': transcript,

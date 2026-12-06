@@ -1600,7 +1600,7 @@ def publish_advance(conn, save_id, text, override=None, accepted_combat_outcome=
             decision -= 1
         observations = [f"**{narration_choices.markdown_text(notice['character'])}**\n\n{notice['notice']}"
                         for notice in notices]
-        details = '\n\n'.join(observations + [reveal['text'] for reveal in reveals])
+        details = '\n\n'.join(observations + treasure.transcript_details(reveals))
         text = '\n\n'.join(part for part in ('\n'.join(lines[:decision]).strip(), details,
                                              '\n'.join(lines[decision:]).strip()) if part)
     text = narration_choices.public_body(text, choices, state['players'])
