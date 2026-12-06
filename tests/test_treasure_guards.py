@@ -218,9 +218,9 @@ class ForeshadowingTest(unittest.TestCase):
             act(CLOAK, 'observed', 5, observation='The clasp locks.'),
             act(CLOAK, 'observed', 5, observation='The wool smells of rain.'),
         ], {5: 'bram'})
-        self.assertEqual([r['text'] for r in reveals], ['Shoulder cloak (item 3). The wool smells of rain.'])
-        self.assertEqual(len(refused), 3)
-        self.assertTrue(all('hidden property' in entry['reason'] for entry in refused))
+        self.assertEqual(reveals, [])
+        self.assertEqual(len(refused), 4)
+        self.assertTrue(all('held back' in entry['reason'] for entry in refused))
 
     def test_a_short_hidden_sentence_quoted_verbatim_leaks(self):
         items = one('Your steps make no sound.\nCurse: It bites. You cannot remove them.')
@@ -271,11 +271,11 @@ class EventTriggerTest(unittest.TestCase):
         reveals, refused = self.event(4, {4: 'bram'})
         self.assertEqual(reveals, [])
         self.assertIn('handled this item in an earlier response', refused[0]['reason'])
-        # Bram touching it in the same response is not earlier handling.
-        reveals, refused = self.table.beat([act('loot-1-0', 'observed', 5, observation='The wool is damp.'),
+        # Bram picking it up in the same response is not earlier handling.
+        reveals, refused = self.table.beat([act('loot-1-0', 'taken', 5),
                                             act('loot-1-0', 'exception', 5, method='event', triggerMet=True)],
                                            {5: 'bram'})
-        self.assertEqual([r['key'] for r in reveals], ['observed-1'])
+        self.assertEqual([r['key'] for r in reveals], ['taken'])
         self.assertIn('handled this item in an earlier response', refused[0]['reason'])
         self.assertEqual(self.table.audits, [])
 
@@ -348,9 +348,10 @@ class AttunementCitationTest(unittest.TestCase):
         self.assertEqual(self.table.audits[0]['kind'], 'attuned')
         self.assertEqual((self.table.audits[0]['playerId'], self.table.audits[0]['sourceMessageId']), ('bram', 4))
 
-    def test_a_message_about_the_item_can_attune(self):
-        reveals, _ = self.attune(5, 'mira', 'I sit with the shoulder cloak across my knees for an hour.')
-        self.assertEqual(reveals[0]['attunedBy'], 'mira')
+    def test_a_message_that_only_mentions_the_item_cannot_attune(self):
+        reveals, refused = self.attune(5, 'mira', 'I sit with the shoulder cloak across my knees for an hour.')
+        self.assertEqual(reveals, [])
+        self.assertIn('does not declare attuning', refused[0]['reason'])
 
 
 class ObservationPropertyTest(unittest.TestCase):

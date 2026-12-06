@@ -369,13 +369,17 @@ class TreasureFlowTest(unittest.TestCase):
                                {**SPEAR, 'treasureIndex': 2}, {**WRAPS, 'treasureIndex': 3}]})
         path = f'/api/saves/{save_id}'
         self.api(path + '/location', {'playerId': player, 'location': 2})
-        leak = marker([reveal('armor', 'seen')], 'The suit holds a curse: vulnerability to other damage.')
+        leak = marker([reveal('armor', 'seen'), reveal('loot-9-9', 'seen')],
+                      'The suit holds a curse: vulnerability to other damage.')
         with patch('ai.current_provider', return_value=test_flow.FakeProvider(leak)):
             self.assertIn('unpublished item detail', self.api_error(path + '/start', {'playerId': player})['error'])
         self.assertEqual(self.api(path)['lootJournal'], [])
         # The rejected beat still leaves an entry for the Pilot.
         rejected = self.api(path + f'/context?pilot=true&playerId={player}')['report']['rejectedReveals']['rejected']
-        self.assertEqual([(entry['itemId'], entry['stage']) for entry in rejected], [('armor', 'narration')])
+        # It also keeps that beat's refused records, and both need the Pilot's attention now.
+        self.assertEqual([(entry['itemId'], entry['stage']) for entry in rejected],
+                         [('armor', 'narration'), ('loot-9-9', 'seen')])
+        self.assertTrue(all(entry['attention'] for entry in rejected))
         self.assertIn('not published', rejected[0]['reason'])
 
     def upload_zip(self, path):
@@ -439,6 +443,9 @@ class TreasureFlowTest(unittest.TestCase):
                           'Bram settles the cloak over his shoulders.')
         self.assertIn('Shoulder cloak (item 3). Attuned.', attuned['messages'][-1]['body'])
         self.assertIn('earlier response', refused()[0])
+        # Only the latest beat's refusals need attention; older ones are routine.
+        rejected = self.api(path + f'/context?pilot=true&playerId={mira}')['report']['rejectedReveals']['rejected']
+        self.assertEqual([entry['attention'] for entry in rejected], [True, False, False])
         ooc = test_flow.FakeProvider('Only the published properties are known.')
         with patch('ai.current_provider', return_value=ooc):
             self.question(save_id, mira, 'Is the cloak cursed?')
@@ -453,6 +460,9 @@ class TreasureFlowTest(unittest.TestCase):
         # Review Context lists every refusal this session, not only the latest beat's.
         report = self.api(path + f'/context?pilot=true&playerId={mira}')['report']
         self.assertEqual(report['rejectedReveals']['total'], 3)
+        self.assertFalse(any(entry['attention'] for entry in report['rejectedReveals']['rejected']))
+        # The event-triggered curse needs the Pilot to check the fiction; the attunement is routine.
+        self.assertEqual([audit['attention'] for audit in report['revealAudits']], [True, False])
         self.assertEqual(len({entry['beat'] for entry in report['rejectedReveals']['rejected']}), 3)
         # Each attunement and gated reveal leaves a Pilot audit with the cited message, kept out of play.
         audits = report['revealAudits']

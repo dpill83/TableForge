@@ -1016,18 +1016,28 @@ def record_travel_plan(conn, save_id, payload):
 
 
 def loot_review(conn, save_id):
-    """Pilot-only loot audit for Review Context: refused records and accepted gated reveals this session."""
+    """Pilot-only loot audit for Review Context: refused records and accepted gated reveals this session.
+
+    Each entry says whether it needs the Pilot's attention: an event-triggered gated reveal (the fiction
+    is the AI-DM's judgment) and the refusals from the latest beat. Attunements, reveals an
+    identification opened, and older refusals are routine and listed for reference.
+    """
     session = active_session(conn, save_id)
     scope, params = ('AND session_id=?', (session['id'],)) if session else ('', ())
     rows = conn.execute(f'SELECT kind,body FROM session_events WHERE save_id=? AND kind IN (?,?) {scope} '
                         'ORDER BY id DESC', (save_id, *treasure.PILOT_EVENTS, *params)).fetchall()
+    beat = conn.execute('SELECT beat FROM saves WHERE id=?', (save_id,)).fetchone()['beat']
     refused, audits = [], []
     for row in rows:
         body = json.loads(row['body'])
         if row['kind'] == treasure.REJECTION_EVENT:
-            refused += [{**entry, 'beat': body.get('beat')} for entry in body.get('rejected', [])]
+            # Published narration records the beat it answered (now beat - 1); a rejected one, the current beat.
+            latest = isinstance(body.get('beat'), int) and body['beat'] >= beat - 1
+            refused += [{**entry, 'beat': body.get('beat'), 'attention': latest} for entry in body.get('rejected', [])]
         else:
-            audits += [{**entry, 'beat': body.get('beat')} for entry in body.get('audits', [])]
+            audits += [{**entry, 'beat': body.get('beat'),
+                        'attention': entry.get('kind') == 'gated' and entry.get('method') == 'event'}
+                       for entry in body.get('audits', [])]
     return {'rejectedReveals': {'rejected': refused[:treasure.REVIEW_LIMIT], 'total': len(refused)},
             'revealAudits': audits[:treasure.REVIEW_LIMIT]}
 
@@ -1039,10 +1049,10 @@ def record_rejected_narration(conn, save_id, beat, error):
         return
     conn.execute('INSERT INTO session_events (save_id,session_id,kind,body,created_at) VALUES (?,?,?,?,?)',
                  (save_id, session['id'], treasure.REJECTION_EVENT, json.dumps({
-                     'messageId': None, 'beat': beat, 'rejected': [{
+                     'messageId': None, 'beat': beat, 'rejectedNarration': True, 'rejected': [{
                          'itemId': error.item_id, 'stage': 'narration',
                          'reason': 'the narration disclosed an unpublished detail of this item, so it was not '
-                                   'published and the beat must be retried'}]}), utc()))
+                                   'published and the beat must be retried'}, *error.refused]}), utc()))
 
 
 def context_preview(conn, save_id, player_id=None, pilot=False):
@@ -1575,7 +1585,7 @@ def publish_advance(conn, save_id, text, override=None, accepted_combat_outcome=
     # Prose may use details this same response publishes, such as the name of an item it identifies.
     if treasure_items and (leaked := treasure.premature_disclosure(public_prose, treasure_items, state['events'],
                                                                    reveals)):
-        raise treasure.DisclosureRejected(leaked)
+        raise treasure.DisclosureRejected(leaked, refused)
     narration_pacing.validate_public_narration(text)
     notices = []
     if passive_entry and marked and room_observers and location in passive_entry['rooms']:

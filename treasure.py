@@ -18,9 +18,10 @@ REVIEW_LIMIT = 100
 class DisclosureRejected(ValueError):
     """Narration disclosed an unpublished item detail; the beat must be retried."""
 
-    def __init__(self, item_id):
+    def __init__(self, item_id, refused=()):
         super().__init__('The AI-DM included an unpublished item detail. Retry the beat.')
         self.item_id = item_id
+        self.refused = list(refused)
 # Waterdeep house rules, confirmed by the owner. They deliberately differ from the 2024 book.
 # Permanent items are priced by rarity. Consumables cost half of these amounts, and the party
 # resells any item for half of its value. Artifacts have no standard value.
@@ -38,9 +39,27 @@ LABEL_END = r'[ \t]*(?:[.:;]|[—–]|-(?=\s))[ \t]*'
 LINE_LABEL = re.compile(rf'^[ \t]*(?P<label>{GATED_LABELS}){LABEL_END}', re.IGNORECASE)
 INLINE_CURSE_LABEL = re.compile(rf'(?<=[.!?])[ \t]*(?P<label>cursed?){LABEL_END}', re.IGNORECASE)
 SENTIENT = re.compile(r'\bsentien(?:t|ce)\b', re.IGNORECASE)
-CURSE_WORD = re.compile(r'\bcurs(?:e|es|ed|ing)\b', re.IGNORECASE)
 GATED_WORD = re.compile(rf'\b(?:{GATED_LABELS}|sentient)\b', re.IGNORECASE)
-REMOVE_CURSE = re.compile(r'\bremove[\s-]+curse\b', re.IGNORECASE)
+# Spell names: Remove Curse (also "Remove-Curse") and Bestow Curse are ordinary rules, not a curse.
+CURSE_SPELL = re.compile(r'\b(?:remove|bestow)[\s-]+curse\b', re.IGNORECASE)
+_OTHER_SUBJECT = (r'(?:creature|target|foe|enem|all(?:y|ies)|being|person|people|undead|monster|victim|ground|land|'
+                  r'soil|forest|place|area|object|crypt|tomb|grave|spirit|soul|word)')
+# An unlabelled sentence gates only when it says the item itself is cursed: "This ring is cursed",
+# "a cursed fishing pole", "the curse remains", "attuning to it extends the curse to you". The bare
+# word used for other subjects ("cursed creatures", "dispel curses", "Curses!") does not count.
+SELF_CURSED = re.compile(
+    rf"\b(?:this|that|these|those|the|its)\s+(?!(?:[\w'’-]+\s+){{0,2}}{_OTHER_SUBJECT}\w*\s)"
+    r"(?:[\w'’-]+\s+){0,3}?(?:is|are|was|were|becomes?|became|remains?|stays?)\s+"
+    r'(?:also\s+|itself\s+|permanently\s+)?(?:cursed|accursed)\b'
+    rf'|\b(?:a|an|the|this|that|these|its)\s+(?:cursed|accursed)\s+(?!{_OTHER_SUBJECT}\w*\b)\w'
+    r'|\b(?:you|the\s+(?:wearer|wielder|bearer|user|owner|holder))\s+(?:are|is|become|becomes|remain|remains|stay|stays)'
+    r'\s+cursed\b'
+    r'|\bcurses\s+(?:you|its\s+\w+|the\s+(?:wearer|wielder|bearer|user|owner|holder))\b'
+    r'|\b(?:extends?|passes?|transfers?)\s+(?:the|its|that|this)\s+curse\b'
+    r"|\bthe\s+curse\s+(?:remains|persists|lingers|lasts|returns|activates|triggers|takes|cannot|can['’]t)\b"
+    r'|\bthe\s+curse\s+of\s+(?:this|the|its)\b'
+    r"|\b(?:its|this\s+\w+['’]s)\s+curse\b",
+    re.IGNORECASE)
 # Ordinary rules can mention curses without the item being cursed: "end one curse affecting a creature",
 # "extra damage to cursed creatures", "Advantage on saves against curses", "the curse of undeath".
 BENIGN_CURSE = re.compile(
@@ -57,31 +76,61 @@ METHOD_NAMES = {'identify': re.compile(r'\bidentify\b', re.I), 'shortRest': re.c
 NEGATION = re.compile(r"\b(?:not|never|no|nothing|neither|nor|fails?|cannot|can't|doesn't|don't|won't|without)\b",
                       re.IGNORECASE)
 REVEALS = re.compile(r'\b(?:reveals?|discloses?|exposes?|learns?|shows?)\b', re.IGNORECASE)
-# A clause with any of these words states a condition. It opens a gated section only when TableForge
+# A sentence with any of these words states a condition. It opens a gated section only when TableForge
 # can check that condition from recorded state; attunement is the only such condition.
+_RECIPIENT = r'(?:a|an|any|the)\s+(?:creature|character|person|wearer|bearer|wielder|user|owner|holder)'
 CONDITIONAL = re.compile(r"\b(?:only|if|when|whenever|while|whilst|after|before|once|unless|until|till|provided|"
-                         r"providing|but|except|upon|as\s+long\s+as|so\s+long\s+as|as\s+soon\s+as)\b", re.IGNORECASE)
+                         r"providing|but|except|upon|requires?|required|requiring|requisite|attun\w*|which|that|who|"
+                         rf"whom|whose|as\s+long\s+as|so\s+long\s+as|as\s+soon\s+as|to\s+{_RECIPIENT})\b",
+                         re.IGNORECASE)
 ATTUNE_CONDITION = re.compile(
     r'\b(?:only\s+)?(?:after|once|while|whilst|when|whenever|if)\s+'
     r'(?:(?:the|its|a)\s+(?:wearer|bearer|wielder|user|owner|holder|creature|character)\s+|you\s+|someone\s+|they\s+|it\s+)?'
     r'(?:(?:is|are|has|have|been|becomes?|became)\s+)*(?:attune[sd]?|attuning|attunement)\b'
     r'(?:\s+(?:to|with)\s+(?:it|them|this\s+\w+|the\s+\w+))?', re.IGNORECASE)
+# The attunement conditions TableForge can verify, removed before looking for any other condition.
+ATTUNE_PHRASE = re.compile(
+    ATTUNE_CONDITION.pattern
+    + r'|\b(?:which|that)\s+(?:also\s+)?requires?\s+(?:\w+\s+){0,2}?attun\w*(?:\s+(?:to|with)\s+\w+)?'
+    + r'|\b(?:requires?|required|requiring|requisite)\s+(?:\w+\s+){0,2}?attun\w*(?:\s+(?:to|with)\s+\w+)?'
+    + r'|\battun\w*\s+(?:is\s+)?(?:required|requisite)\b'
+    + rf'|\bto\s+{_RECIPIENT}\s+(?:(?:who|that)\s+(?:is|has|are)\s+)?(?:been\s+)?attuned'
+    + r'(?:\s+(?:to|with)\s+(?:it|them|this\s+\w+|the\s+\w+))?'
+    + r'|\battun\w*', re.IGNORECASE)
+# Conditions are read one sentence at a time. A semicolon splits a sentence only when no part of it
+# carries a conditional word.
+CONDITION_SENTENCE = re.compile(r'(?<=[.!?])\s+|\n+')
 # Only a clause saying identification itself fails removes a method from ordinary identification.
 IDENTIFY_FAILS = re.compile(r'\b(?:fails?|identification|identifying)\b|\b(?:reveals?|learns?|shows?|discloses?)\s+'
                             r'nothing\b', re.IGNORECASE)
 ATTUNEMENT_WORD = re.compile(r'\battun', re.IGNORECASE)
-ATTUNE_INTENT = re.compile(r'\b(?:attun\w*|bond\w*)\b', re.IGNORECASE)
+# An attunement report must cite a message that attunes, bonds with, or tunes the character to the item,
+# names the item (or calls it "it"), and does not refuse or merely ask.
+ATTUNE_ACTION = re.compile(
+    r'\b(?:attun(?:e|es|ed|ing|ement)|bond(?:s|ed|ing)?\s+(?:myself\s+|himself\s+|herself\s+|themselves\s+)?'
+    r'(?:with|to)|tun(?:e|es|ed|ing)\s+(?:myself|himself|herself|themselves|ourselves)\s+to)\b', re.IGNORECASE)
+ATTUNE_REFUSAL = re.compile(r"\b(?:no|not|never|nope|don'?t|didn'?t|won'?t|can'?t|cannot|refus\w*|"
+                            r"without|instead)\b", re.IGNORECASE)
+ITEM_PRONOUN = re.compile(r'\bit\b', re.IGNORECASE)
 # Words that foreshadow a hidden curse or other gated drawback. While an item's gated section is
-# unpublished, narration about that item and observations of it must not use them. Synonyms outside
-# this list cannot be caught; see docs/CARTRIDGE-SPEC.md.
-_REFUSAL = (r"(?:will\s+not|won['’]t|would\s+not|wouldn['’]t|does\s+not|doesn['’]t|do\s+not|don['’]t|"
-            r"refuses?\s+to|cannot|can['’]t|can\s+not|could\s+not|couldn['’]t|unable\s+to|fails?\s+to)")
+# unpublished, narration about that item must not use them (see foreshadows), and observations of it
+# are held back. Apostrophes are optional ("wont", "cant"); curly ones are normalized first (see
+# normalize_quotes). Synonyms outside this list cannot be caught; see docs/CARTRIDGE-SPEC.md.
+_REFUSAL = (r"(?:will\s+not|won'?t|would\s+not|wouldn'?t|does\s+not|doesn'?t|do\s+not|don'?t|"
+            r"did\s+not|didn'?t|refuse[sd]?\s+to|cannot|can'?t|can\s+not|could\s+not|couldn'?t|unable\s+to|"
+            r"fail(?:s|ed)?\s+to)")
 FORESHADOW = re.compile(
-    r'\b(?:curs(?:e|es|ed|ing)|accursed|hex(?:es|ed)?|jinx(?:es|ed)?|maledict\w*|bewitch\w*)\b'
-    rf'|\b{_REFUSAL}\s+(?:be\s+)?(?:willingly\s+)?(?:remove[ds]?|unfasten\w*|unclasp\w*|let\s+go)\b'
+    r'(?P<curse>\b(?:curs(?:e|es|ed|ing)|accursed|hex(?:es|ed)?|jinx(?:es|ed)?|maledict\w*|bewitch\w*)\b)'
+    rf'|\b{_REFUSAL}\s+(?:be\s+)?(?:willingly\s+)?(?:remove[ds]?|unfasten\w*|unclasp\w*|let\s+go|budge[sd]?)\b'
     rf'|\b{_REFUSAL}\s+(?:be\s+)?(?:\w+\s+)?(?:come|comes|take|taken|pull|pulled|slip|slipped|get|prise|pry|shrug)'
-    r'(?:\s+\w+){0,2}?\s+off\b',
+    r'(?:\s+(?!eyes\b|gaze\b)\w+){0,2}?\s+off\b'
+    r'|\b(?:stuck|clings?|clinging|clung|seiz(?:e|es|ed|ing)|holds?\s+fast|held\s+fast|'
+    r'bound\s+to\s+(?:him|her|them|you|me|us|his|their|its))\b',
     re.IGNORECASE)
+PRONOUN = re.compile(r'\b(?:it|he|she|they|him|her|them)\b', re.IGNORECASE)
+# Gated words that describe the curse's action, not the item, so they do not make a sentence about it.
+NOT_REFERENCES = ('curse', 'cursed', 'remove', 'removed', 'unfasten', 'unclasp', 'hex', 'jinx', 'attune', 'attuned',
+                  'attunement', 'attuning', 'wearer', 'bearer', 'wielder', 'user', 'owner', 'holder', 'willingly')
 MAX_CONDITIONS = 3000
 START = re.compile(r'^[ \t]*(?P<fence>```|~~~)tableforge-item-reveals[ \t]*(?:\r?\n|$)',
                    re.MULTILINE | re.IGNORECASE)
@@ -145,7 +194,8 @@ identification in the same response.
 
 Attuning takes its own Short Rest focused on that one item, never the rest used to identify something. Report it as
 stage "attuned" with sourceMessageId, accessible:true, method "shortRest", and the same Short Rest attempt fields.
-Cite the attuning character's own message that declares attuning to or focusing on that item.
+Cite the attuning character's own message that explicitly attunes or bonds with that item by name (or "it"). A
+message that only looks at, holds, asks about, or refuses attunement does not count; ask the player instead.
 
 Players may experiment using the item's actual activation and attunement requirements. Ask for any needed player
 roll or decision. Use stage "observed" with an observation string to record established, observable effects. When a
@@ -156,9 +206,10 @@ sourceMessageId and accessible:true for observed, consumed, and taste. In combat
 and accessible:true for handling, observation or consumption established by the accepted human report.
 
 Follow the authored specialRevealConditions. Gated sections such as a curse, sentience, or other secret stay
-private. Ordinary identification never publishes them, and an observation must not describe them. Until the gated
-text is published, do not foreshadow it: no "cursed", "hexed", "jinxed", "will not come off", "cannot remove" or
-similar words about that item in prose or observations. Set magicSensed:false on a handled reveal only if the item
+private. Ordinary identification never publishes them. Until the gated text is published, do not report observed
+records for that item (the runtime holds them back), and do not foreshadow it: no "cursed", "hexed", "stuck",
+"clings", "will not come off", "cannot remove", "does not budge" or similar words about that item, or about "it",
+anywhere in a paragraph that mentions the item. Set magicSensed:false on a handled reveal only if the item
 conceals magic on touch. When the authored trigger occurs, report stage "exception" with sourceMessageId,
 accessible:true, triggerMet:true, and method "attunement" or "event". Cite the IC message of the character who
 triggers it. The runtime checks the recorded state first: that character must have handled the item in an earlier
@@ -198,11 +249,11 @@ def label_name(label):
 
 
 def mentions_curse(text):
-    """Does text say this item is cursed? Mentions of curses on other creatures, the Remove Curse spell
-    and similar ordinary rules do not count; any other use of the word fails safe and counts."""
+    """Does text say this item itself is cursed (see SELF_CURSED)? Curses on other subjects, the Remove
+    Curse and Bestow Curse spells, and similar ordinary rules do not count. Labels are found separately."""
     if not isinstance(text, str):
         return False
-    return bool(CURSE_WORD.search(BENIGN_CURSE.sub(' ', REMOVE_CURSE.sub(' ', unmarked(text)))))
+    return bool(SELF_CURSED.search(BENIGN_CURSE.sub(' ', CURSE_SPELL.sub(' ', unmarked(text)))))
 
 
 def gated_label(line, sentient):
@@ -265,31 +316,40 @@ def condition_methods(conditions):
     verify (they stay hidden), and those excluded from ordinary identification.
 
     A clause that names a method, says it reveals, and names a gated section (a curse, sentience, a
-    secret) opens that section. Any conditional word (only, if, when, while, after, until, but, ...)
-    makes the clause conditional; attunement is the only condition TableForge checks. A clause that
-    names a method, a negation and identification failing ("Short Rest identification fails")
+    secret) opens that section. Any conditional word (only, if, when, while, after, until, but,
+    requires, attuned, which, that, to a creature, ...) makes the clause conditional; a semicolon does
+    not split a sentence that carries one. Attunement is the only condition TableForge checks, and a
+    condition text that mentions attunement anywhere opens a method only after attunement. A clause
+    that names a method, a negation and identification failing ("Short Rest identification fails")
     excludes ordinary identification by that method. Anything else changes nothing, so gated text
     stays private unless the author explicitly and unconditionally opens it.
     """
     allows, after_attunement, unverifiable, excludes = set(), set(), set(), set()
     if not isinstance(conditions, str):
         return allows, after_attunement, unverifiable, excludes
-    for clause in SENTENCE.split(conditions[:MAX_CONDITIONS]):
-        methods = {name for name, pattern in METHOD_NAMES.items() if pattern.search(clause)}
-        if not methods:
-            continue
-        gated = GATED_WORD.search(REMOVE_CURSE.sub('', clause))
-        negated = NEGATION.search(clause)
-        if gated and REVEALS.search(clause) and not negated:
-            if not CONDITIONAL.search(clause):
-                allows |= methods
-            elif ATTUNE_CONDITION.search(clause) and not CONDITIONAL.search(ATTUNE_CONDITION.sub(' ', clause)):
-                after_attunement |= methods
-            else:
-                unverifiable |= methods
-        elif not gated and negated and IDENTIFY_FAILS.search(clause):
-            excludes |= methods
-    return allows, after_attunement, unverifiable, excludes
+    conditions = conditions[:MAX_CONDITIONS]
+    for sentence in CONDITION_SENTENCE.split(conditions):
+        clauses = [sentence] if CONDITIONAL.search(sentence) else sentence.split(';')
+        for clause in clauses:
+            methods = {name for name, pattern in METHOD_NAMES.items() if pattern.search(clause)}
+            if not methods:
+                continue
+            gated = GATED_WORD.search(CURSE_SPELL.sub('', clause))
+            negated = NEGATION.search(clause)
+            if gated and REVEALS.search(clause) and not negated:
+                if not CONDITIONAL.search(clause):
+                    allows |= methods
+                elif ATTUNEMENT_WORD.search(clause) and not CONDITIONAL.search(ATTUNE_PHRASE.sub(' ', clause)):
+                    after_attunement |= methods
+                else:
+                    unverifiable |= methods
+            elif not gated and negated and IDENTIFY_FAILS.search(clause):
+                excludes |= methods
+    if ATTUNEMENT_WORD.search(conditions):
+        # "Identify reveals the curse." beside any mention of attunement waits for attunement.
+        after_attunement |= allows
+        allows = set()
+    return allows, after_attunement - unverifiable, unverifiable, excludes
 
 
 def stem(word):
@@ -543,28 +603,35 @@ def stage_name(key):
     return key.split('-', 1)[0]
 
 
+HANDLING_STAGES = ('handled', 'taken', 'identified', 'attuned', 'consumed', 'dropped')
+
+
 def recorded(events):
     """The small amount of state reveals depend on, per item.
 
-    Returns who attuned, the Short Rest claims, who has touched the item (handled, carried, identified,
-    attuned or used it), and where it is: "carried", "parted", or the room it was dropped in.
+    Returns who is attuned, the Short Rest claims, who has touched the item (a handled, taken,
+    identified, attuned, consumed or dropped stage citing them; an observation alone does not count),
+    and where it is: "carried", "parted", or the room it was dropped in. Leaving an item behind or
+    parting with it ends its attunement.
     """
     attuned, rests, handlers, places = {}, set(), {}, {}
     for reveal, _ in history(events):
         item_id = reveal['itemId']
+        stage = stage_name(reveal['key'])
         if reveal.get('attunedBy'):
             attuned[item_id] = reveal['attunedBy']
         if rest := reveal.get('rest'):
             rests.add((rest.get('playerId'), rest.get('messageId')))
-        if reveal.get('by'):
+        if reveal.get('by') and stage in HANDLING_STAGES:
             handlers.setdefault(item_id, set()).add(reveal['by'])
-        stage = stage_name(reveal['key'])
         if stage == 'taken':
             places[item_id] = 'carried'
         elif stage == 'dropped':
             places[item_id] = reveal.get('room')
+            attuned.pop(item_id, None)
         elif stage == 'parted':
             places[item_id] = 'parted'
+            attuned.pop(item_id, None)
     return attuned, rests, handlers, places
 
 
@@ -596,7 +663,8 @@ def has_private_details(items, learned):
     for item in items:
         known = learned.get(item['id'], {})
         stage = 'identified' if item['magical'] else 'handled'
-        if stage not in known or item.get('specialRevealConditions') or any(
+        conditions_pending = item.get('specialRevealConditions') and not (item.get('gated') and 'gated' in known)
+        if stage not in known or conditions_pending or any(
             'secret-' + secret['id'] not in known for secret in item.get('secrets', [])
         ):
             return True
@@ -692,22 +760,76 @@ def public_properties(item):
     return item.get('properties') or ''
 
 
-def about_item(sentence, item, number=None):
-    """Does a sentence refer to this item, by a word of its visible or true name or its journal number?"""
-    if number is not None and re.search(rf'\bitem\s+{number}\b', sentence, re.IGNORECASE):
-        return True
+def reference_words(item):
+    """Words that make a passage about this item: its names, and the distinctive physical words of its
+    hidden sections ("clasp"), but not the words that describe the curse acting ("remove", "wearer")."""
     names = content_words(' '.join(filter(None, [item.get('visibleName'), item.get('identifiedName')])))
-    return bool(names & content_words(sentence))
+    public = content_words(' '.join(filter(None, [item.get('visibleName'), item.get('visibleDescription'),
+                                                  public_properties(item)])))
+    excluded = {stem(word) for word in NOT_REFERENCES}
+    return names | (content_words(' '.join(item.get('gated', []))) - public - excluded)
 
 
-def foreshadows(text, item, number=None, observation=False):
-    """Does text call this item cursed, hexed, impossible to remove, and the like?
+def refers_to(text, item, number, references):
+    if number is not None and re.search(rf'\bitem\s+{number}\b', text, re.IGNORECASE):
+        return True
+    return bool(references & content_words(text))
 
-    Prose counts only in a sentence that refers to the item, so a cursed crypt elsewhere in the scene
-    is still allowed. An observation is about the item by definition.
+
+def describes_other(text, match, references):
+    """Is a curse word an adjective for something else, as in "the cursed crypt"?"""
+    following = re.match(r"\s+([a-z][\w'’-]*)", text[match.end():], re.IGNORECASE)
+    if not following:
+        return False
+    word = following.group(1).casefold()
+    return word not in STOP_WORDS and not (content_words(word) & references)
+
+
+def pronoun_led(text, match):
+    """Does a pronoun start the clause that holds the match ("It will not come off.", "He cannot get it off.")?"""
+    start = max(text.rfind(mark, 0, match.start()) for mark in '.!?;:\n')
+    return bool(PRONOUN.search(text[start + 1:match.start()]))
+
+
+def foreshadows(text, item, number=None, observation=False, in_hand=False):
+    """Does text call this item cursed, hexed, stuck, impossible to remove, and the like?
+
+    A paragraph counts when it refers to the item anywhere (see reference_words), so "The cloak. It will
+    not come off." is caught. While the item is in hand (attuned, or reported in this response), a
+    clause led by a pronoun counts anywhere ("He cannot get it off."). A paragraph about something else
+    ("The cursed crypt lies beyond the quay.") is allowed. An observation is about the item by definition.
     """
-    return any(FORESHADOW.search(REMOVE_CURSE.sub(' ', sentence)) and (observation or about_item(sentence, item, number))
-               for sentence in sentences(unmarked(text)))
+    text = CURSE_SPELL.sub(' ', normalize_quotes(unmarked(text)))
+    if observation:
+        return bool(FORESHADOW.search(text))
+    references = reference_words(item)
+    for paragraph in re.split(r'\n[ \t]*\n', text):
+        referenced = refers_to(paragraph, item, number, references)
+        for match in FORESHADOW.finditer(paragraph):
+            if match['curse'] and describes_other(paragraph, match, references):
+                continue
+            if referenced or (in_hand and pronoun_led(paragraph, match)):
+                return True
+    return False
+
+
+def normalize_quotes(text):
+    return text.replace('’', "'").replace('‘', "'")
+
+
+def declares_attunement(said, item, number=None):
+    """Does a cited message attune to this item: an attuning action, a reference to the item, no refusal?"""
+    said = normalize_quotes(said or '')
+    if ATTUNE_REFUSAL.search(said):
+        return False
+    references = content_words(' '.join(filter(None, [item.get('visibleName'), item.get('identifiedName')])))
+    for sentence in re.split(r'(?<=[.!?])\s+|\n+', said):
+        if not ATTUNE_ACTION.search(sentence) or sentence.rstrip().endswith('?'):
+            continue
+        if refers_to(sentence, item, number, references) or refers_to(said, item, number, references) \
+                or ITEM_PRONOUN.search(sentence):
+            return True
+    return False
 
 
 def overlaps(text, passages, public, limit):
@@ -741,7 +863,7 @@ def overlaps(text, passages, public, limit):
     return False
 
 
-def leaks(text, item, known, strict=False, number=None):
+def leaks(text, item, known, strict=False, number=None, in_hand=False):
     """Does text restate or foreshadow a hidden section of this item?
 
     Prose is compared sentence by sentence with each unpublished gated sentence (see overlaps), and may
@@ -752,7 +874,7 @@ def leaks(text, item, known, strict=False, number=None):
     hidden = gated_text(item, known)
     if not hidden or not isinstance(text, str):
         return False
-    if foreshadows(text, item, number, observation=strict):
+    if foreshadows(text, item, number, observation=strict, in_hand=in_hand):
         return True
     public = content_words(' '.join([item.get('visibleName', ''), item.get('visibleDescription', ''),
                                      public_properties(item),
@@ -788,9 +910,11 @@ def premature_disclosure(text, items, events, pending=()):
     numbers = item_numbers(events, pending)
     revealed = [words(detail) for stages in known.values() for detail in stages.values()]
     public = words(text)
+    # An item is in hand while someone is attuned to it or this response reports it.
+    in_hand = set(recorded(events)[0]) | {reveal['itemId'] for reveal in pending}
     for item in items:
         mine = known.get(item['id'], {})
-        if leaks(text, item, mine, number=numbers.get(item['id'])):
+        if leaks(text, item, mine, number=numbers.get(item['id']), in_hand=item['id'] in in_hand):
             return item['id']
         private = []
         name = item.get('identifiedName')
@@ -839,7 +963,7 @@ def resolve(records, items, events, locations, contributions, combat_outcome=Fal
     numbers = item_numbers(events)
     next_number = max(numbers.values(), default=0) + 1
     reveals = []
-    short_rests, identified, windows = set(), set(), []
+    short_rests, identified, windows, attuned_now = set(), set(), [], set()
     rejected = rejected if rejected is not None else []
     audits = audits if audits is not None else []
     texts = texts or {}
@@ -1007,15 +1131,15 @@ def resolve(records, items, events, locations, contributions, combat_outcome=Fal
             if item.get('requiresAttunement') is not True:
                 refuse(record, 'the item does not require attunement')
                 continue
-            if item_id in attuned or 'attuned' in previous:
+            if item_id in attuned or item_id in attuned_now:
                 refuse(record, 'attunement to this item is already recorded')
                 continue
             if not actor:
                 refuse(record, 'attunement needs a current IC contribution')
                 continue
-            said = texts.get(message_id, '')
-            if not (ATTUNE_INTENT.search(said) or about_item(said, item, number)):
-                refuse(record, "the cited message does not declare attuning to or focusing on this item")
+            if not declares_attunement(texts.get(message_id, ''), item, number):
+                refuse(record, "the cited message does not declare attuning to this item (an attuning action that "
+                               "names it, not negated or asked)")
                 continue
             window, problem = rest_claim(record, actor, 'shortRest')
             if problem:
@@ -1024,7 +1148,8 @@ def resolve(records, items, events, locations, contributions, combat_outcome=Fal
             windows.append((actor, *window))
             short_rests.add(actor)
             extra.update(rest={'playerId': actor, 'messageId': message_id}, attunedBy=actor)
-            detail = f'{name}. Attuned.'
+            attuned_now.add(item_id)
+            detail, key = f'{name}. Attuned.', next_key('attuned', previous)
         elif stage == 'secret':
             if record.get('triggerMet') is not True:
                 refuse(record, 'the record does not confirm the trigger')
@@ -1086,7 +1211,12 @@ def resolve(records, items, events, locations, contributions, combat_outcome=Fal
                 refuse(record, 'only a consumable can be used up')
                 continue
             if text_field(observation, 1800):
-                if leaks(observation, item, previous, strict=True, number=number):
+                if item.get('gated') and 'gated' not in previous:
+                    refuse(record, 'observations of an item with an unrevealed gated section are held back until '
+                                   'it is revealed; it was left out')
+                    if stage == 'observed':
+                        continue
+                elif leaks(observation, item, previous, strict=True, number=number):
                     refuse(record, 'the observation describes a hidden property; it was left out')
                     if stage == 'observed':
                         continue
@@ -1117,8 +1247,8 @@ def resolve(records, items, events, locations, contributions, combat_outcome=Fal
         if properties:
             reveal['identification'] = properties
         reveals.append(reveal)
-        if stage in ('gated', 'attuned'):
-            audits.append({'kind': stage, 'itemId': item_id, 'number': number, 'method': method,
+        if stage_name(stage) in ('gated', 'attuned'):
+            audits.append({'kind': stage_name(stage), 'itemId': item_id, 'number': number, 'method': method,
                            'sourceMessageId': message_id, 'playerId': actor, 'text': detail})
         stage = stage_name(stage)
         if stage == 'taken':

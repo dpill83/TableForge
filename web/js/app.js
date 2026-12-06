@@ -2583,10 +2583,19 @@
     if(module.staleLocation) flags.push({level:'warn',text:'The saved party location no longer exists in this cartridge. Approach is used until a Pilot picks the right area.'});
     if(report.missingTreasureDetails?.length) flags.push({level:'warn',text:`The cartridge has missing or incomplete loot definitions. ${report.missingTreasureDetails.join(' · ')}`});
     if(report.treasureWarnings?.length) flags.push({level:'warn',text:`Ignored loot records: ${report.treasureWarnings.join(' · ')}`});
-    for(const audit of report.revealAudits||[]) flags.push({level:'warn',text:`${audit.kind==='gated'?'Gated item text published':'Attunement recorded'} at beat ${audit.beat??'?'} for ${audit.number?`item ${audit.number}`:audit.itemId} (${audit.method||'no method'}), citing ${audit.character||'an unknown character'}: "${audit.citedText||'no message text'}". Published: ${audit.text}`});
+    // Loot audit: what needs the Pilot now is a warning; routine entries are grouped in collapsed info lists.
+    const auditText=audit=>`${audit.kind==='gated'?'Gated item text published':'Attunement recorded'} at beat ${audit.beat??'?'} for ${audit.number?`item ${audit.number}`:audit.itemId} (${audit.method||'no method'}), citing ${audit.character||'an unknown character'}: "${audit.citedText||'no message text'}". Published: ${audit.text}`;
+    const refusalText=entry=>`Beat ${entry.beat??'?'}, ${entry.number?`item ${entry.number}`:entry.itemId||'record'}${entry.stage?` ${entry.stage}`:''}: ${entry.reason}`;
+    const audits=report.revealAudits||[];
+    for(const audit of audits.filter(a=>a.attention)) flags.push({level:'warn',text:`Check the fiction: ${auditText(audit)}`});
+    const routine=audits.filter(a=>!a.attention);
+    if(routine.length) flags.push({level:'info',text:`${plural(routine.length,'attunement or identified reveal')} recorded this session.`,details:routine.map(auditText)});
     if(report.rejectedReveals?.rejected?.length){
       const {rejected,total=rejected.length}=report.rejectedReveals;
-      flags.push({level:'warn',text:`Refused loot metadata this session: ${plural(total,'record')}${total>rejected.length?` (newest ${rejected.length} shown)`:''}. ${rejected.map(entry=>`Beat ${entry.beat??'?'}, ${entry.number?`item ${entry.number}`:entry.itemId||'record'}${entry.stage?` ${entry.stage}`:''}: ${entry.reason}`).join(' · ')}`});
+      const latest=rejected.filter(entry=>entry.attention),older=rejected.filter(entry=>!entry.attention);
+      const shown=total>rejected.length?` Newest ${rejected.length} of ${count(total)} shown.`:'';
+      if(latest.length) flags.push({level:'warn',text:`Refused loot metadata in the latest beat: ${latest.map(refusalText).join(' · ')}`});
+      if(older.length) flags.push({level:'info',text:`${plural(older.length,'earlier refused loot record')} this session.${shown}`,details:older.map(refusalText)});
     }
     if(report.opening?.withheldCompanionFiles?.length) flags.push({level:'info',text:`Opening stage: ${report.opening.stage}. ${plural(report.opening.withheldCompanionFiles.length,'companion file')} withheld until exploration so future outcomes cannot be mistaken for history.`});
     if(!flags.some(flag=>flag.level==='warn')) flags.unshift({level:'ok',text:module.mode==='opening'?'Only the authored current opening material is sent. Later scenes are withheld until play reaches them.':module.mode==='focused'?'Nothing is unexpectedly omitted. Module sections outside the current focus are left out by design; see Module focus below.':'Nothing is omitted. The full module and every unsummarized message are sent.'});
@@ -2646,7 +2655,7 @@
     const promptInfo=`<div class="context-section"><div class="section-title">AI-DM instructions</div><p>${esc(promptLabel(prompt))}</p>
       ${upgrade?`<p>This cartridge provides different instructions. Review them before changing future narration in this save. History and Ready states are preserved.</p><details class="context-message"><summary>Review cartridge ${esc(promptLabel(upgrade))}</summary><pre>${esc(upgrade.instructions)}</pre></details><div class="actions"><button class="btn" id="upgradeNarrationPrompt"${state.identity&&!state.save.activity.aiDm?'':' disabled'}>Use cartridge instructions for this save…</button></div>`:''}
       ${preview.promptUpdateError?`<p class="muted">${esc(preview.promptUpdateError)} The saved instructions remain in use.</p>`:''}</div>`;
-    const flags=contextFlags(report).map(flag=>`<li class="context-flag ${flag.level}">${esc(flag.text)}</li>`).join('');
+    const flags=contextFlags(report).map(flag=>`<li class="context-flag ${flag.level}">${flag.details?`<details><summary>${esc(flag.text)}</summary><ul>${flag.details.map(line=>`<li>${esc(line)}</li>`).join('')}</ul></details>`:esc(flag.text)}</li>`).join('');
     const summaryBlock=summary?`<div class="context-summary"><div class="muted">Saved by ${esc(summary.player_id?summary.player_character||'a Pilot':'TableForge (automatic)')} · ${esc(when(summary.created_at))}</div><div class="markdown-body">${TableForgeMarkdown.render(summary.body)}</div></div>`:'<p>No summary saved yet.</p>';
     const canSummarize=report.summaryAvailable>0;
     const payload=messages.map((m,i)=>`<details class="context-message"${i===messages.length-1?' open':''}><summary><strong>${esc(m.role)}</strong> · ${count(m.content.length)} characters</summary><pre>${esc(m.content)}</pre></details>`).join('');

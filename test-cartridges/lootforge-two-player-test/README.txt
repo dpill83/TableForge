@@ -52,12 +52,15 @@ Drinking the other vial before it is identified should give its effect without
 naming it.
 
 Pilot Mode's Review Context lists every reveal record TableForge refused this
-session, with the reason, and a separate entry for each attunement and each
-curse reveal showing who triggered it and the message they sent. Check the curse
-entry: the trigger is the AI-DM's judgment, so confirm Bram really tried to take
-the cloak off. Words like "cursed", "hexed" or "won't come off" about the cloak
-before beat 4 should never appear; if the AI-DM writes them, the beat is refused
-and can be retried.
+session, with the reason, and an entry for each attunement and each curse reveal
+showing who triggered it and the message they sent. The curse reveal and the
+latest beat's refusals are shown as warnings; attunements and older refusals are
+under collapsed notes. Check the curse warning: the trigger is the AI-DM's
+judgment, so confirm Bram really tried to take the cloak off. Until beat 4, no
+observation of the cloak reaches the Journal; each one held back is listed as a
+refusal. Words like "cursed", "stuck", "clings" or "won't come off" about the
+cloak before beat 4 should never appear; if the AI-DM writes them, the beat is
+refused and can be retried.
 
 FILES
 run-data.json holds the frozen play records, using LootForge's own field names.

@@ -216,8 +216,10 @@ class CloakCurseTest(unittest.TestCase):
             act(CLOAK, 'observed', 3, observation='This cloak is cursed.'),
             act(CLOAK, 'observed', 3, observation='The cloth feels warm in the rain.'),
         ], {3: 'bram'})
-        self.assertEqual([r['text'] for r in reveals], ['Shoulder cloak (item 3). The cloth feels warm in the rain.'])
-        self.assertEqual(len(refused), 2)
+        # Before the curse is revealed no observation of the cloak reaches the Journal; each is logged.
+        self.assertEqual(reveals, [])
+        self.assertEqual(len(refused), 3)
+        self.assertTrue(all('held back' in entry['reason'] for entry in refused))
 
     def test_a_condition_that_excludes_short_rests_holds_even_with_condition_met(self):
         armor = {'id': 55, 'name': 'Armor of Anchoring', 'concreteBaseForm': 'Suit of plate', 'rarity': 'Rare',
