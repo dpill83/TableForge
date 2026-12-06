@@ -7,9 +7,10 @@
     loot:{title:['Item or reward',120],status:['Status',30],quantity:['Quantity',80],holder:['Last confirmed holder',120],location:['Location',120],details:['Details',600]},
     npc:{title:['Name',120],aliases:['Aliases',240],location:['Last known location',120],details:['Known to the party',600]},
     encounter:{title:['Encounter',120],location:['Location',120],outcome:['Outcome',240],details:['Details',600]},
+    location:{title:['Name',120],aliases:['Also called',240],details:['Known to the party',600]},
   };
   const lootStatuses=['offered','found','received','declined','given away','sold','used','lost'];
-  const empty={loot:'Loot will appear here when it comes up in play.',npc:'NPCs the party meets will appear here.',encounter:'Encounters will appear here as the party faces them.'};
+  const empty={loot:'Loot will appear here when it comes up in play.',npc:'NPCs the party meets will appear here.',encounter:'Encounters will appear here as the party faces them.',location:'Places the party visits will appear here.'};
   const normalize=text=>String(text??'').trim().toLowerCase().replace(/\s+/g,' ');
   const title=entry=>entry.fields.title||'Combat encounter';
   const renderLootItem=(item,esc)=>{
@@ -31,7 +32,8 @@
     const matches=new Map(),multiple=new Set();
     for(const note of notes){
       const name=normalize(note.title);
-      const known=entries.filter(entry=>entry.category==='npc'&&
+      // A note links to a record of its own kind; notes saved before categories existed are NPC notes.
+      const known=entries.filter(entry=>entry.category===(note.category||'npc')&&
         [entry.fields.title,...(entry.fields.aliases||'').split(',')].some(alias=>normalize(alias)===name));
       if(name&&known.length===1&&notes.filter(row=>normalize(row.title)===name).length===1){
         const id=known[0].id;
@@ -182,7 +184,7 @@
           if(retry)retry.onclick=async()=>{try{await execute({action:'retry'});refresh(notes);}catch(error){notify(error);}};
           const scan=progress.querySelector('[data-record-scan]');
           if(scan)scan.onclick=async()=>{
-            if(busy||!confirmAction('Scan earlier shared play for loot, NPCs, and encounters? This uses your configured AI provider.'))return;
+            if(busy||!confirmAction('Scan earlier shared play for loot, NPCs, encounters, and locations? This uses your configured AI provider.'))return;
             try{await execute({action:'scan'});refresh(notes);}catch(error){notify(error);}
           };
         }

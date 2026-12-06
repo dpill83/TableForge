@@ -103,6 +103,40 @@ class RecordFlowTest(unittest.TestCase):
             self.api(path+'/advance', {'override': True, 'playerId': player_id})
             self.assertEqual([entry['id'] for entry in self.records(path)['entries']], [offer['id']])
 
+    def test_places_the_party_visits_become_location_records_and_revisits_update_them(self):
+        save_id = self.ready_save()
+        path = f'/api/saves/{save_id}'
+        player_id = self.api(path)['players'][1]['id']
+        provider = RecordProvider()
+        provider.narration = 'You step into a mill whose wheel turns without water.'
+        provider.extract = lambda ctx: [
+            observation(ctx['evidence'][0], 'location', {'title': 'Silent mill', 'details': 'Its wheel turns without water.'})]
+        with patch('ai.current_provider', return_value=provider):
+            self.api(path+'/advance', {})
+            [place] = self.records(path)['entries']
+            self.assertEqual(place['category'], 'location')
+            self.assertEqual(place['fields'], {'title': 'Silent mill', 'details': 'Its wheel turns without water.'})
+            provider.narration = 'Back at the mill, the miller names it Hollow Wheel.'
+            provider.extract = lambda ctx: [
+                observation(ctx['evidence'][0], 'location', {'title': 'Hollow Wheel', 'aliases': 'Silent mill'}, place['id']),
+                # A location ID cannot be reused for another kind of record.
+                observation(ctx['evidence'][0], 'npc', {'title': 'Miller'}, place['id'])]
+            self.api(path+'/advance', {'override': True, 'playerId': player_id})
+            [place] = self.records(path)['entries']
+            self.assertEqual(place['fields']['title'], 'Hollow Wheel')
+            self.assertEqual(place['fields']['aliases'], 'Silent mill')
+            self.assertEqual(len(place['sources']), 2)
+            corrected = self.api(path+'/adventure-records', {'playerId': player_id, 'action': 'edit', 'entryId': place['id'],
+                                                            'revision': place['revision'], 'fields': {'details': 'Haunted.'}})
+            self.assertEqual(corrected['adventureRecords']['entries'][0]['fields']['details'], 'Haunted.')
+
+    def test_location_fields_are_validated(self):
+        self.assertEqual(adventure_records.clean_fields('location', {'title': ' Abbey '}), {'title': 'Abbey'})
+        for fields in ({'title': 'x' * 121}, {'holder': 'George'}, {'title': ''}):
+            with self.assertRaises(ValueError):
+                adventure_records.clean_fields('location', fields)
+        self.assertIn('location', adventure_records.INSTRUCTIONS)
+
     def test_backfill_is_opt_in_uses_public_sources_and_keeps_newer_evidence(self):
         save_id = self.ready_save()
         path = f'/api/saves/{save_id}'

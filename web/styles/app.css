@@ -926,7 +926,7 @@ body.sidebar-dragging iframe{pointer-events:none}
 .note-meta{margin-top:6px;font-size:12px}
 .journal-records{margin-top:12px;padding:10px 0;border-top:1px solid var(--border)}
 .journal-records>summary,.record-sources>summary{cursor:pointer}
-.journal-records>.note-list,#npcRecords{margin-top:8px}
+.journal-records>.note-list,#noteRecords{margin-top:8px}
 .record-status{margin:4px 0;font-size:13px;font-weight:600}
 .record-fields{display:flex;flex-wrap:wrap;gap:4px 16px;margin:6px 0;font-size:13px}
 .record-fields>div{display:flex;gap:5px;flex-wrap:wrap}
