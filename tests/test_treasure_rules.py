@@ -46,11 +46,13 @@ class Table:
 
     def __init__(self, items, location=1):
         self.items, self.events, self.locations, self.message = items, [], {location}, 0
+        self.audits = []
 
-    def beat(self, records, contributions):
+    def beat(self, records, contributions, texts=None):
         refused = []
         self.message += 1
-        reveals = treasure.resolve(records, self.items, self.events, self.locations, contributions, rejected=refused)
+        reveals = treasure.resolve(records, self.items, self.events, self.locations, contributions, rejected=refused,
+                                   audits=self.audits, texts=texts)
         if reveals:
             self.events.append(event(reveals, self.message))
         return reveals, refused
@@ -167,17 +169,20 @@ class CloakCurseTest(unittest.TestCase):
         self.assertTrue(all('does not let' in entry['reason'] for entry in refused))
 
     def test_an_event_needs_earlier_attunement_by_that_character(self):
+        # Bram has not touched the cloak yet, so he cannot trigger it.
         reveals, refused = self.table.beat([act(CLOAK, 'exception', 3, method='event', triggerMet=True)], {3: 'bram'})
         self.assertEqual(reveals, [])
-        self.assertIn('attunement recorded in an earlier response', refused[0]['reason'])
+        self.assertIn('handled this item in an earlier response', refused[0]['reason'])
         attuned, _ = self.table.beat([
             act(CLOAK, 'attuned', 4, method='shortRest', attempt=rest()),
             act(CLOAK, 'exception', 4, method='event', triggerMet=True),
-        ], {4: 'bram'})
+        ], {4: 'bram'}, {4: 'I attune to the cloak during a Short Rest.'})
         self.assertEqual([r['key'] for r in attuned], ['attuned'])
         self.assertEqual(attuned[0]['attunedBy'], 'bram')
+        # Mira handled the cloak but is not the one attuned to it.
         reveals, refused = self.table.beat([act(CLOAK, 'exception', 5, method='event', triggerMet=True)], {5: 'mira'})
         self.assertEqual(reveals, [])
+        self.assertIn('attunement recorded in an earlier response', refused[0]['reason'])
         reveals, _ = self.table.beat([act(CLOAK, 'exception', 6, method='event', triggerMet=True)], {6: 'bram'})
         self.assertEqual(reveals[0]['key'], 'gated')
         self.assertIn('its clasp locks', reveals[0]['text'])
@@ -188,7 +193,7 @@ class CloakCurseTest(unittest.TestCase):
         reveals, refused = self.table.beat([
             act(CLOAK, 'identified', 3, method='shortRest', attempt=rest()),
             act(CLOAK, 'attuned', 3, method='shortRest', attempt=rest()),
-        ], {3: 'bram'})
+        ], {3: 'bram'}, {3: 'I hold the cloak through a Short Rest and attune to it.'})
         self.assertEqual([r['key'] for r in reveals], ['identified'])
         self.assertIn('already used this Short Rest', refused[0]['reason'])
 
@@ -332,9 +337,13 @@ class PropertyDisclosureTest(unittest.TestCase):
             with self.subTest(prose=prose):
                 self.assertTrue(treasure.premature_disclosure(prose, list(items.values()), table.events))
         self.assertFalse(treasure.premature_disclosure('You wear them.', list(items.values()), table.events))
-        table.beat([act('loot-1-0', 'observed', 3, observation='Your steps make no sound.')], {3: 'mira'})
-        self.assertFalse(treasure.premature_disclosure('Your steps make no sound.', list(items.values()),
-                                                       table.events))
+        # An observation cannot publish an unidentified property either, so the quote stays private.
+        reveals, refused = table.beat([act('loot-1-0', 'observed', 3, observation='Your steps make no sound.')],
+                                      {3: 'mira'})
+        self.assertEqual(reveals, [])
+        self.assertIn('restates properties', refused[0]['reason'])
+        self.assertTrue(treasure.premature_disclosure('Your steps make no sound.', list(items.values()),
+                                                      table.events))
         table.beat([act('loot-1-0', 'identified', 4, method='shortRest', attempt=rest())], {4: 'mira'})
         self.assertFalse(treasure.premature_disclosure('You have advantage on Dexterity checks to move silently.',
                                                        list(items.values()), table.events))

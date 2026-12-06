@@ -140,8 +140,8 @@ on each placed record. A record without these fields can match a named treasure
 entry when the room is unambiguous. Repeat the record for each physical copy.
 The numeric `id` identifies a catalog entry. The room and slot identify a
 physical instance within a save. TableForge also reads legacy item records and
-cartridges with treasure names only. An absent or empty `treasureItems` list loads
-normally; the named room treasure is then plain adventure text.
+cartridges with treasure names only. An absent, null or empty `treasureItems` list
+loads normally; the named room treasure is then plain adventure text.
 
 TableForge reads `id`, `name`, `concreteBaseForm`, `rarity`, `category`,
 `rewardType`, `rulesText`, `attunement`, optional `specialRevealConditions`, and
@@ -151,7 +151,7 @@ play. Only `permanent` and `consumable` records are magic rewards. A record with
 other `rewardType` (`unclassified`, `nonmagical`, a misspelling, or none) is ignored
 and listed as a warning on New Adventure and in Pilot Mode's Review Context. A blank
 `attunement.prerequisite` or whitespace-only `specialRevealConditions` counts as
-absent.
+absent. Extra spaces in `rarity` are ignored, so `Very  Rare` reads as Very Rare.
 
 Prices follow the table's Waterdeep house rules rather than the 2024 book:
 Common 80, Uncommon 400, Rare 2,000, Very Rare 8,000 and Legendary 30,000 gp for a
@@ -162,51 +162,136 @@ rounded down to a whole copper piece. Artifacts have no standard value.
 
 Label anything identification must not reveal in `rulesText`: `Curse`, `Sentience`,
 `Personality`, `Secret` or `Hidden property`, followed by a colon, period, or dash,
-plain or in Markdown emphasis (`Curse:`, `Curse.`, `*Curse.*`, `**Cursed —**`). A
-labelled section runs to the end of its line. An unlabelled sentence that calls the
-item cursed also gates the rest of its line. When `rulesText` labels a section and
-`specialRevealConditions` is absent, TableForge supplies a default condition. A
-curse mentioned only in `description`, or a `specialRevealConditions` without any
-labelled section, makes the definition incomplete: TableForge publishes no
-properties for that item and shows the gap in Review Context.
+plain or in Markdown emphasis (`Curse:`, `Curse.`, `*Curse.*`, `**Cursed —**`).
+
+- A label must start a line. A `Curse` label may also start a sentence inside a line
+  ("... no sound. Curse. You cannot remove them."), as book entries write it.
+- `Personality` is a label only on an item whose rules call it sentient; elsewhere it
+  is flavor text.
+- A label with text after it gates the rest of its paragraph; a blank line ends it.
+- A label standing alone (`**Curse.**` on its own line, or `Curse:` before a list)
+  gates everything after it, bullets included, up to the next label or the end of
+  `rulesText`.
+- A label with nothing at all after it makes the definition incomplete.
+- An unlabelled sentence that calls the item cursed gates the rest of its paragraph.
+- Ordinary rules that mention curses are not gated: the Remove Curse spell (also
+  written `Remove-Curse`), ending or breaking "a curse" or "one curse" on a creature,
+  damage to cursed creatures, saves against curses, and "the curse of" something
+  else ("the curse of undeath").
+- Labels without one of the words above (`Hex:`, `Drawback.`, `Flaw:`) are not gated.
+  Authors should write `Curse.` for a drawback, or keep it out of `rulesText`.
+- A line-start `Secret:` is always gated, even when it reads like ordinary rules
+  ("Secret: Speak the command word..."). TableForge cannot tell a genuine secret from
+  ordinary text written after the label, so it fails safe. Authors should not use
+  the label for ordinary rules.
+
+When `rulesText` labels a section and `specialRevealConditions` is absent, TableForge
+supplies a default condition. A curse mentioned only in `description`, a
+`specialRevealConditions` without any labelled section, or one longer than 3,000
+characters makes the definition incomplete: TableForge publishes no properties for
+that item and shows the gap in Review Context. TableForge never falls back to the raw
+`rulesText`.
 
 Identify and a completed Short Rest publish the authored `rulesText` with gated
 sections removed, the attunement requirement, and the price. They publish the true
 name unless the name shares a distinctive word with a gated section. They never
 publish a gated section unless `specialRevealConditions` explicitly opens it to that
-method, in a clause such as "Identify reveals the curse." A clause that names a
-method with a negation and no gated section, such as "Short Rest identification
-fails.", excludes that method for ordinary identification.
+method:
+
+- "Identify reveals the curse." opens it to Identify.
+- A clause with a conditional word (only, if, when, whenever, while, after, before,
+  once, unless, until, provided, but, except, upon, as long as, and similar) never
+  opens it on its own. The one condition TableForge checks is attunement: "Identify
+  reveals the curse only after the wearer attunes." opens it to Identify once that
+  item's attunement was recorded in an earlier response. Any other condition ("only
+  when cast by a cleric of Tyr", "if the bearer is a dwarf") keeps it hidden, and the
+  refused record says why.
+- A clause with a negation ("does not reveal", "Neither Identify nor a Short Rest
+  reveals this.") keeps the gated section hidden but leaves ordinary identification
+  alone.
+- Only a clause saying identification itself fails, such as "Short Rest
+  identification fails.", excludes that method from ordinary identification.
 
 The authored gated text is published only when the AI-DM reports its trigger and the
 recorded state supports it. TableForge tracks only this state per item instance:
 
-- the stages already published (seen, handled, taken, identified, attuned, consumed);
+- the stages already published (seen, handled, taken, dropped, parted, identified,
+  attuned, consumed);
+- which characters handled it, from the IC message each accepted stage cited;
+- where it is: in its room, carried by the party, left behind in a named area, or
+  gone from the party;
 - who attuned to it, from an `attuned` report backed by that character's own
-  completed Short Rest;
+  completed Short Rest and a cited IC message that declares attuning, bonding, or
+  focusing on the item;
 - which IC declaration backed each Short Rest claim, so one declaration cannot back
   a second rest in a later beat.
 
-A trigger needs the item handled in an earlier response and an IC contribution in
-the current beat. When the condition mentions attunement, or the default condition
-applies to an item that requires attunement, the acting character's attunement must
-be recorded in an earlier response. An item can be handled, identified or attuned
-only in the area where it was found, or anywhere once the party has taken it.
+`dropped` records that the party left a carried item in an occupied area (the record
+names `roomNumber` when the party spans more than one area); a later `taken` picks it
+up again. `parted` records that the item left the party (given away, sold, lost);
+TableForge refuses every later record for it. TableForge has one party location, so
+it cannot place one character in a second area: a split party is a known limitation,
+and records for items out of reach are refused with "the item was left in another
+area".
+
+Every gated trigger needs `triggerMet: true`, the item handled in an earlier
+response, and a cited IC message in the current beat. TableForge ignores
+`conditionMet` on a trigger. An Identify or Short Rest trigger also needs that identification
+accepted in the same response and the method opened as above. An `attunement` or
+`event` trigger also needs the following:
+
+- the cited message comes from a character who handled the item in an earlier
+  response;
+- the item is in the party's area or carried;
+- when the item requires attunement, or its condition mentions attunement, that
+  character's attunement was recorded in an earlier response.
+
+An event trigger is the AI-DM's judgment, accepted with an audit trail. TableForge
+checks the recorded state above, but it cannot verify a fictional trigger such as "the
+wearer tries to remove the cloak". Every accepted gated reveal and every accepted
+attunement is written as its own entry in Pilot Mode's Review Context, with the
+character, the cited message, and the published text. The Pilot audits it after the
+fact.
 
 AI-DM prose and observations are compared sentence by sentence with each unrevealed
-gated sentence. Prose is rejected, and the beat can be retried, when one sentence
-shares three distinctive words with a gated sentence (words that are not common
-narration words and do not appear in the item's public description or ordinary
-properties), or 60 percent of that sentence's content words. An observation about
-the item is left out if it uses even one distinctive gated word, or the word "curse"
-while a curse is hidden. Synonyms that share no words cannot be caught this way.
+gated sentence. Words are compared by stem, so "curse", "cursed" and "curses" match,
+as do "remove", "removed" and "removing". Prose is rejected, and the beat can be
+retried, when one of its sentences does any of the following:
+
+- shares three distinctive words with a gated sentence (words that are not common
+  narration words and do not appear in the item's public description or ordinary
+  properties);
+- shares 60 percent of that gated sentence's content words;
+- has four content words or fewer, all of them distinctive words of one gated sentence
+  ("The clasp locks.");
+- quotes a gated sentence of four words or fewer;
+- refers to the item, by a word of its visible or true name or its journal number,
+  and uses a foreshadowing word.
+
+The foreshadowing words, kept in `treasure.FORESHADOW`, are:
+
+- curse, cursed, curses, cursing, accursed;
+- hex, hexed, jinx, jinxed, malediction, bewitched;
+- a refusal (will not, won't, cannot, can't, refuses to, unable to, fails to) followed
+  by remove, unfasten, unclasp or let go;
+- a refusal followed by come, take, pull, slip or get … off.
+
+A sentence about something else ("The cursed crypt lies beyond the quay.") is allowed.
+An observation about the item is left out if it uses one distinctive gated word or a
+foreshadowing word, or restates ordinary properties that identification has not
+published. Pure synonyms that share no words with the gated text and are not in the
+foreshadowing list ("it clings to him", "the fastening seizes") cannot be caught.
+Authors should not rely on the leak check alone, and real-model playtests should watch
+for them.
 
 The AI-DM adjudicates IC actions and supplies reveal metadata with narration.
 TableForge validates and saves accepted reveals with the narration in the same
-transaction. Refused metadata and its reason are recorded with that narration for
-Review Context; players never see them. The shared Loot journal and public OOC use
-only published facts. Private Ask serves a trusted Pilot: it sends the full item
-records and does not check the reply for spoilers.
+transaction. Refused metadata and its reason are recorded with that narration. A
+narration rejected for disclosing an unpublished item detail is recorded too, though
+nothing is published. Review Context lists every refusal and audit entry for the
+current session, newest first, up to 100 of each; players never see them. The shared
+Loot journal and public OOC use only published facts. Private Ask serves a trusted
+Pilot: it sends the full item records and does not check the reply for spoilers.
 
 ### Optional
 

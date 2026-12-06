@@ -2583,7 +2583,11 @@
     if(module.staleLocation) flags.push({level:'warn',text:'The saved party location no longer exists in this cartridge. Approach is used until a Pilot picks the right area.'});
     if(report.missingTreasureDetails?.length) flags.push({level:'warn',text:`The cartridge has missing or incomplete loot definitions. ${report.missingTreasureDetails.join(' · ')}`});
     if(report.treasureWarnings?.length) flags.push({level:'warn',text:`Ignored loot records: ${report.treasureWarnings.join(' · ')}`});
-    if(report.rejectedReveals?.rejected?.length) flags.push({level:'warn',text:`The last narration's loot metadata had ${plural(report.rejectedReveals.rejected.length,'refused record')}: ${report.rejectedReveals.rejected.map(entry=>`${entry.number?`item ${entry.number}`:entry.itemId||'record'}${entry.stage?` ${entry.stage}`:''}: ${entry.reason}`).join(' · ')}`});
+    for(const audit of report.revealAudits||[]) flags.push({level:'warn',text:`${audit.kind==='gated'?'Gated item text published':'Attunement recorded'} at beat ${audit.beat??'?'} for ${audit.number?`item ${audit.number}`:audit.itemId} (${audit.method||'no method'}), citing ${audit.character||'an unknown character'}: "${audit.citedText||'no message text'}". Published: ${audit.text}`});
+    if(report.rejectedReveals?.rejected?.length){
+      const {rejected,total=rejected.length}=report.rejectedReveals;
+      flags.push({level:'warn',text:`Refused loot metadata this session: ${plural(total,'record')}${total>rejected.length?` (newest ${rejected.length} shown)`:''}. ${rejected.map(entry=>`Beat ${entry.beat??'?'}, ${entry.number?`item ${entry.number}`:entry.itemId||'record'}${entry.stage?` ${entry.stage}`:''}: ${entry.reason}`).join(' · ')}`});
+    }
     if(report.opening?.withheldCompanionFiles?.length) flags.push({level:'info',text:`Opening stage: ${report.opening.stage}. ${plural(report.opening.withheldCompanionFiles.length,'companion file')} withheld until exploration so future outcomes cannot be mistaken for history.`});
     if(!flags.some(flag=>flag.level==='warn')) flags.unshift({level:'ok',text:module.mode==='opening'?'Only the authored current opening material is sent. Later scenes are withheld until play reaches them.':module.mode==='focused'?'Nothing is unexpectedly omitted. Module sections outside the current focus are left out by design; see Module focus below.':'Nothing is omitted. The full module and every unsummarized message are sent.'});
     return flags;

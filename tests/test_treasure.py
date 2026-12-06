@@ -373,6 +373,10 @@ class TreasureFlowTest(unittest.TestCase):
         with patch('ai.current_provider', return_value=test_flow.FakeProvider(leak)):
             self.assertIn('unpublished item detail', self.api_error(path + '/start', {'playerId': player})['error'])
         self.assertEqual(self.api(path)['lootJournal'], [])
+        # The rejected beat still leaves an entry for the Pilot.
+        rejected = self.api(path + f'/context?pilot=true&playerId={player}')['report']['rejectedReveals']['rejected']
+        self.assertEqual([(entry['itemId'], entry['stage']) for entry in rejected], [('armor', 'narration')])
+        self.assertIn('not published', rejected[0]['reason'])
 
     def upload_zip(self, path):
         return self.api('/api/cartridges', {'kind': 'zip', 'data': base64.b64encode(path.read_bytes()).decode()})
@@ -446,6 +450,19 @@ class TreasureFlowTest(unittest.TestCase):
                          'The clasp will not open.')
         self.assertIn('its clasp locks and leaves a dark anchor-shaped mark', cursed['messages'][-1]['body'])
         self.assertIn('until the curse is broken', str(cursed['lootJournal']))
+        # Review Context lists every refusal this session, not only the latest beat's.
+        report = self.api(path + f'/context?pilot=true&playerId={mira}')['report']
+        self.assertEqual(report['rejectedReveals']['total'], 3)
+        self.assertEqual(len({entry['beat'] for entry in report['rejectedReveals']['rejected']}), 3)
+        # Each attunement and gated reveal leaves a Pilot audit with the cited message, kept out of play.
+        audits = report['revealAudits']
+        self.assertEqual([(a['kind'], a['method'], a['character']) for a in audits],
+                         [('gated', 'event', 'Bram Stone'), ('attuned', 'shortRest', 'Bram Stone')])
+        self.assertEqual(audits[0]['citedText'], 'I try to take the cloak off.')
+        self.assertEqual(audits[1]['citedText'], 'I take a separate Short Rest to attune to the cloak.')
+        self.assertIn('its clasp locks', audits[0]['text'])
+        self.assertNotIn(treasure.AUDIT_EVENT, {event['kind'] for event in cursed['events']})
+        self.assertNotIn('citedText', json.dumps(cursed))
 
     def test_reward_warnings_and_empty_reward_lists(self):
         rooms = [{'roomNumber': 2, 'beat': 'entrance', 'treasure': ['Boots of Elvenkind', 'Golden bracelet']}]

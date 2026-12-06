@@ -8,6 +8,19 @@ RESOURCE = 'treasureItems'
 EVENT = 'loot_reveal'
 # Pilot-only audit of reveal metadata the runtime refused. Kept out of public snapshots.
 REJECTION_EVENT = 'loot_rejections'
+# Pilot-only audit of accepted attunements and gated reveals, with the message each one cited.
+AUDIT_EVENT = 'loot_audit'
+PILOT_EVENTS = (REJECTION_EVENT, AUDIT_EVENT)
+# Review Context lists at most this many refused records, newest first.
+REVIEW_LIMIT = 100
+
+
+class DisclosureRejected(ValueError):
+    """Narration disclosed an unpublished item detail; the beat must be retried."""
+
+    def __init__(self, item_id):
+        super().__init__('The AI-DM included an unpublished item detail. Retry the beat.')
+        self.item_id = item_id
 # Waterdeep house rules, confirmed by the owner. They deliberately differ from the 2024 book.
 # Permanent items are priced by rarity. Consumables cost half of these amounts, and the party
 # resells any item for half of its value. Artifacts have no standard value.
@@ -19,18 +32,57 @@ SECRET_METHODS = (*IDENTIFY_METHODS, 'attunement', 'event')
 ID = re.compile(r'[A-Za-z0-9_-]{1,80}\Z')
 MAGIC_BONUS = re.compile(r'\+\s*\d+\b')
 GATED_LABELS = r'cursed?|sentience|personality|secrets?|hidden propert(?:y|ies)'
-# A gated section label starts a line or a sentence: "Curse:", "Curse.", "*Curse.*", "Cursed —".
-GATED_LABEL = re.compile(rf'(?:^|(?<=[.!?]))[ \t]*(?P<label>{GATED_LABELS})[ \t]*(?:[.:;]|[—–]|-(?=\s))[ \t]*',
-                         re.IGNORECASE | re.MULTILINE)
-CURSE_WORD = re.compile(r'\bcursed?\b', re.IGNORECASE)
+LABEL_END = r'[ \t]*(?:[.:;]|[—–]|-(?=\s))[ \t]*'
+# Any gated label may start a line: "Curse:", "*Curse.*", "**Sentience —**". Only a curse label may
+# also start a sentence inside a line ("... no sound. Curse. You cannot ..."), as book entries write it.
+LINE_LABEL = re.compile(rf'^[ \t]*(?P<label>{GATED_LABELS}){LABEL_END}', re.IGNORECASE)
+INLINE_CURSE_LABEL = re.compile(rf'(?<=[.!?])[ \t]*(?P<label>cursed?){LABEL_END}', re.IGNORECASE)
+SENTIENT = re.compile(r'\bsentien(?:t|ce)\b', re.IGNORECASE)
+CURSE_WORD = re.compile(r'\bcurs(?:e|es|ed|ing)\b', re.IGNORECASE)
 GATED_WORD = re.compile(rf'\b(?:{GATED_LABELS}|sentient)\b', re.IGNORECASE)
-REMOVE_CURSE = re.compile(r'\bremove[ \t]+curse\b', re.IGNORECASE)
+REMOVE_CURSE = re.compile(r'\bremove[\s-]+curse\b', re.IGNORECASE)
+# Ordinary rules can mention curses without the item being cursed: "end one curse affecting a creature",
+# "extra damage to cursed creatures", "Advantage on saves against curses", "the curse of undeath".
+BENIGN_CURSE = re.compile(
+    r'\b(?:against|from|resist\w*\s+to|immun\w*\s+to)\s+(?:being\s+)?curs\w*'
+    r'|\b(?:end|ends|ending|remove|removes|removing|break|breaks|breaking|lift|lifts|lifting|suppress\w*|dispel\w*'
+    r'|cure\w*)\s+(?:(?:a|an|one|any|all|each|every)\s+curses?|the\s+curse\s+of\s+\w+)'
+    r'(?:\s+(?:affecting|on|upon)\s+(?:a|an|one|any|each|another|the)\s+(?:creature|target|ally|person)\w*)?'
+    r'|\bcursed\s+(?:creature|target|foe|enem|ally|allie|being|person|people|undead|monster)\w*'
+    r'|\bcurses?\s+(?:affecting|on|upon)\s+(?:a|an|one|any|each|another|the)\s+(?:creature|target|ally|person)\w*'
+    r'|\bthe\s+curse\s+of\s+(?!the\b|this\b|its\b)\w+',
+    re.IGNORECASE)
 SENTENCE = re.compile(r'(?<=[.!?;])\s+|\n+')
 METHOD_NAMES = {'identify': re.compile(r'\bidentify\b', re.I), 'shortRest': re.compile(r'\bshort rests?\b', re.I)}
 NEGATION = re.compile(r"\b(?:not|never|no|nothing|neither|nor|fails?|cannot|can't|doesn't|don't|won't|without)\b",
                       re.IGNORECASE)
 REVEALS = re.compile(r'\b(?:reveals?|discloses?|exposes?|learns?|shows?)\b', re.IGNORECASE)
+# A clause with any of these words states a condition. It opens a gated section only when TableForge
+# can check that condition from recorded state; attunement is the only such condition.
+CONDITIONAL = re.compile(r"\b(?:only|if|when|whenever|while|whilst|after|before|once|unless|until|till|provided|"
+                         r"providing|but|except|upon|as\s+long\s+as|so\s+long\s+as|as\s+soon\s+as)\b", re.IGNORECASE)
+ATTUNE_CONDITION = re.compile(
+    r'\b(?:only\s+)?(?:after|once|while|whilst|when|whenever|if)\s+'
+    r'(?:(?:the|its|a)\s+(?:wearer|bearer|wielder|user|owner|holder|creature|character)\s+|you\s+|someone\s+|they\s+|it\s+)?'
+    r'(?:(?:is|are|has|have|been|becomes?|became)\s+)*(?:attune[sd]?|attuning|attunement)\b'
+    r'(?:\s+(?:to|with)\s+(?:it|them|this\s+\w+|the\s+\w+))?', re.IGNORECASE)
+# Only a clause saying identification itself fails removes a method from ordinary identification.
+IDENTIFY_FAILS = re.compile(r'\b(?:fails?|identification|identifying)\b|\b(?:reveals?|learns?|shows?|discloses?)\s+'
+                            r'nothing\b', re.IGNORECASE)
 ATTUNEMENT_WORD = re.compile(r'\battun', re.IGNORECASE)
+ATTUNE_INTENT = re.compile(r'\b(?:attun\w*|bond\w*)\b', re.IGNORECASE)
+# Words that foreshadow a hidden curse or other gated drawback. While an item's gated section is
+# unpublished, narration about that item and observations of it must not use them. Synonyms outside
+# this list cannot be caught; see docs/CARTRIDGE-SPEC.md.
+_REFUSAL = (r"(?:will\s+not|won['’]t|would\s+not|wouldn['’]t|does\s+not|doesn['’]t|do\s+not|don['’]t|"
+            r"refuses?\s+to|cannot|can['’]t|can\s+not|could\s+not|couldn['’]t|unable\s+to|fails?\s+to)")
+FORESHADOW = re.compile(
+    r'\b(?:curs(?:e|es|ed|ing)|accursed|hex(?:es|ed)?|jinx(?:es|ed)?|maledict\w*|bewitch\w*)\b'
+    rf'|\b{_REFUSAL}\s+(?:be\s+)?(?:willingly\s+)?(?:remove[ds]?|unfasten\w*|unclasp\w*|let\s+go)\b'
+    rf'|\b{_REFUSAL}\s+(?:be\s+)?(?:\w+\s+)?(?:come|comes|take|taken|pull|pulled|slip|slipped|get|prise|pry|shrug)'
+    r'(?:\s+\w+){0,2}?\s+off\b',
+    re.IGNORECASE)
+MAX_CONDITIONS = 3000
 START = re.compile(r'^[ \t]*(?P<fence>```|~~~)tableforge-item-reveals[ \t]*(?:\r?\n|$)',
                    re.MULTILINE | re.IGNORECASE)
 LOOT_CONTROL = re.compile(r'^[ \t]*(?:```|~~~)[ \t]*tableforge-item(?:-[a-z]*)?', re.I | re.M)
@@ -54,6 +106,9 @@ OVERLAP_RATIO = 0.6
 MIN_SHARED = 3
 # Unpublished ordinary property sentences of at least this many words may not be quoted in prose.
 PROPERTY_SENTENCE_WORDS = 4
+# A short sentence ("The clasp locks.") leaks when every one of its content words is distinctive to one
+# hidden sentence, or when a hidden sentence this short appears verbatim.
+SHORT_SENTENCE_WORDS = 4
 INSTRUCTIONS = '''The authored treasure records are private reference. An item in a nearby area or treasure list
 is not proof that it is visible, found, handled, or held. Keep found items separate from items a character takes.
 Use the visible name in prose until a fuller identity is established. Do not invent value, powers, or additional loot.
@@ -69,9 +124,11 @@ recorded item numbers to distinguish otherwise identical items. Never use a cons
 Resolve actual declared actions from the current IC contributions. For handling include sourceMessageId for the
 acting character and accessible:true. When a character picks an item up or stows it in the shared bag, add
 taken:true to that handled record, or send stage "taken" for an item already handled. The party can use a taken item
-anywhere; any other item can be used only in the area where it was found. An accessible item in the shared bag can
-be taken out and touched. A sighting, question, or hypothetical action is not access or a declaration. Clarify an
-ambiguous actor or item before spending time or consuming anything.
+anywhere; any other item can be used only in the area where it was found. When the party sets a carried item down and
+leaves it, send stage "dropped" with roomNumber for the area; it can then be used only there until taken again. When
+it leaves the party for good (given away, sold, destroyed, lost), send stage "parted". An accessible item in the shared
+bag can be taken out and touched. A sighting, question, or hypothetical action is not access or a declaration.
+Clarify an ambiguous actor or item before spending time or consuming anything.
 
 For identification use stage "identified", sourceMessageId, accessible:true, and method "identify" or "shortRest".
 For a completed Short Rest include attempt:{"startMinute":0,"elapsedMinutes":60,"interrupted":false,
@@ -88,6 +145,7 @@ identification in the same response.
 
 Attuning takes its own Short Rest focused on that one item, never the rest used to identify something. Report it as
 stage "attuned" with sourceMessageId, accessible:true, method "shortRest", and the same Short Rest attempt fields.
+Cite the attuning character's own message that declares attuning to or focusing on that item.
 
 Players may experiment using the item's actual activation and attunement requirements. Ask for any needed player
 roll or decision. Use stage "observed" with an observation string to record established, observable effects. When a
@@ -98,13 +156,16 @@ sourceMessageId and accessible:true for observed, consumed, and taste. In combat
 and accessible:true for handling, observation or consumption established by the accepted human report.
 
 Follow the authored specialRevealConditions. Gated sections such as a curse, sentience, or other secret stay
-private. Ordinary identification never publishes them, and an observation must not describe them. Set
-magicSensed:false on a handled reveal only if the item conceals magic on touch. When the authored trigger occurs,
-report stage "exception" with sourceMessageId, accessible:true, triggerMet:true, and method "attunement" or "event".
-The runtime checks the recorded state first: the item must already be handled, and a trigger that depends on
-attunement needs that character's attunement recorded in an earlier response. It then publishes the authored gated
-text. For legacy structured secrets use stage "secret" with secretId, method, triggerMet:true, sourceMessageId and
-accessible:true.
+private. Ordinary identification never publishes them, and an observation must not describe them. Until the gated
+text is published, do not foreshadow it: no "cursed", "hexed", "jinxed", "will not come off", "cannot remove" or
+similar words about that item in prose or observations. Set magicSensed:false on a handled reveal only if the item
+conceals magic on touch. When the authored trigger occurs, report stage "exception" with sourceMessageId,
+accessible:true, triggerMet:true, and method "attunement" or "event". Cite the IC message of the character who
+triggers it. The runtime checks the recorded state first: that character must have handled the item in an earlier
+response and be with it now, and an item that requires attunement needs that character's attunement recorded in an
+earlier response. An event trigger is your judgment; the runtime cannot verify the fiction, so every gated reveal is
+recorded with its cited message for the Pilot to audit. It then publishes the authored gated text. For legacy
+structured secrets use stage "secret" with secretId, method, triggerMet:true, sourceMessageId and accessible:true.
 
 If a definition is missing, the Pilot's Review Context lists the source gap. Describe only established facts and
 never invent a mechanical result or price.'''
@@ -137,71 +198,125 @@ def label_name(label):
 
 
 def mentions_curse(text):
-    return isinstance(text, str) and bool(CURSE_WORD.search(REMOVE_CURSE.sub('', unmarked(text))))
+    """Does text say this item is cursed? Mentions of curses on other creatures, the Remove Curse spell
+    and similar ordinary rules do not count; any other use of the word fails safe and counts."""
+    if not isinstance(text, str):
+        return False
+    return bool(CURSE_WORD.search(BENIGN_CURSE.sub(' ', REMOVE_CURSE.sub(' ', unmarked(text)))))
+
+
+def gated_label(line, sentient):
+    """The gated label that starts a section in this line, if any."""
+    match = LINE_LABEL.search(line) or INLINE_CURSE_LABEL.search(line)
+    # A Personality section belongs to a sentient item; elsewhere the word is flavor.
+    if match and label_name(match['label']) == 'personality' and not sentient:
+        match = INLINE_CURSE_LABEL.search(line)
+    return match
 
 
 def split_gated(properties):
     """Split authored rules into ordinary text and gated sections.
 
-    A labelled section ("Curse:", "Curse.", "*Curse.*", "Cursed —") runs to the end of its line.
-    An unlabelled sentence that calls the item cursed gates the rest of its line. When in doubt,
-    more text stays private.
+    Returns the ordinary text, the (label, text) sections, and whether a label had nothing to gate.
+    A label with text after it ("Curse: You cannot remove it.") gates the rest of its paragraph. A label
+    standing alone ("**Curse.**" on its own line, or "Curse:" before a list) gates everything after it
+    up to the next label. An unlabelled sentence that calls the item cursed gates the rest of its
+    paragraph. When in doubt, more text stays private.
     """
+    text = unmarked(properties)
+    sentient = bool(SENTIENT.search(text))
     ordinary, sections = [], []
-    for line in unmarked(properties).splitlines():
-        match = GATED_LABEL.search(line)
+    current = None
+    for line in text.splitlines():
+        if not line.strip():
+            if current and not current['heading']:
+                current = None
+            continue
+        match = gated_label(line, sentient)
         if match:
-            before, gated = line[:match.start()], line[match.end():]
-            ordinary.append(before.rstrip())
-            if gated.strip():
-                sections.append((label_name(match['label']), gated.strip()))
+            before, after = line[:match.start()].strip(), line[match.end():].strip()
+            if before:
+                (current['texts'] if current else ordinary).append(before)
+            current = {'label': label_name(match['label']), 'texts': [after] if after else [], 'heading': not after}
+            sections.append(current)
+            continue
+        if current:
+            current['texts'].append(line.strip())
             continue
         parts = re.split(r'(?<=[.!?])\s+', line)
         cursed = next((index for index, part in enumerate(parts) if mentions_curse(part)), None)
         if cursed is None:
             ordinary.append(line)
             continue
-        ordinary.append(' '.join(parts[:cursed]))
-        sections.append(('curse', ' '.join(parts[cursed:]).strip()))
-    text = '\n'.join(part for part in ordinary if part.strip())
-    return text.strip(), sections
+        if cursed:
+            ordinary.append(' '.join(parts[:cursed]))
+        current = {'label': 'curse', 'texts': [' '.join(parts[cursed:]).strip()], 'heading': False}
+        sections.append(current)
+    incomplete = any(not section['texts'] for section in sections)
+    gated = [(section['label'], ' '.join(section['texts'])) for section in sections if section['texts']]
+    return '\n'.join(part for part in ordinary if part.strip()).strip(), gated, incomplete
 
 
 def condition_methods(conditions):
     """Read which identification methods an authored condition allows or excludes.
 
-    A clause that names a method, says it reveals, and names a gated section (a curse, sentience,
-    a secret) opens that section to the method. A clause that names a method with a negation and no
-    gated section excludes ordinary identification by that method. Anything else changes nothing,
-    so gated text stays private unless the author explicitly opens it.
+    Returns four sets of methods: those that open the gated sections unconditionally, those that open
+    them only once the item's attunement is recorded, those whose stated condition TableForge cannot
+    verify (they stay hidden), and those excluded from ordinary identification.
+
+    A clause that names a method, says it reveals, and names a gated section (a curse, sentience, a
+    secret) opens that section. Any conditional word (only, if, when, while, after, until, but, ...)
+    makes the clause conditional; attunement is the only condition TableForge checks. A clause that
+    names a method, a negation and identification failing ("Short Rest identification fails")
+    excludes ordinary identification by that method. Anything else changes nothing, so gated text
+    stays private unless the author explicitly and unconditionally opens it.
     """
-    allows, excludes = set(), set()
+    allows, after_attunement, unverifiable, excludes = set(), set(), set(), set()
     if not isinstance(conditions, str):
-        return allows, excludes
-    for clause in re.split(r'(?<=[.!?;])\s+|,\s*(?:and|but)\s+|\s+but\s+', conditions):
+        return allows, after_attunement, unverifiable, excludes
+    for clause in SENTENCE.split(conditions[:MAX_CONDITIONS]):
         methods = {name for name, pattern in METHOD_NAMES.items() if pattern.search(clause)}
         if not methods:
             continue
         gated = GATED_WORD.search(REMOVE_CURSE.sub('', clause))
-        if gated and REVEALS.search(clause) and not NEGATION.search(clause):
-            allows |= methods
-        elif not gated and NEGATION.search(clause):
+        negated = NEGATION.search(clause)
+        if gated and REVEALS.search(clause) and not negated:
+            if not CONDITIONAL.search(clause):
+                allows |= methods
+            elif ATTUNE_CONDITION.search(clause) and not CONDITIONAL.search(ATTUNE_CONDITION.sub(' ', clause)):
+                after_attunement |= methods
+            else:
+                unverifiable |= methods
+        elif not gated and negated and IDENTIFY_FAILS.search(clause):
             excludes |= methods
-    return allows, excludes
+    return allows, after_attunement, unverifiable, excludes
+
+
+def stem(word):
+    """Fold inflections together: curse/cursed/curses, remove/removed/removing, property/properties."""
+    if word.endswith('ies') and len(word) > 4:
+        return word[:-3] + 'y'
+    for suffix in ('ing', 'ed', 'es', 'er', 's'):
+        if word.endswith(suffix) and len(word) - len(suffix) >= 3 and not word.endswith('ss'):
+            word = word[:-len(suffix)]
+            if len(word) > 3 and word[-1] == word[-2] and word[-1] not in 'lsz':
+                word = word[:-1]
+            break
+    return word[:-1] if word.endswith('e') and len(word) > 3 else word
+
+
+COMMON_STEMS = frozenset(stem(word) for word in COMMON_WORDS)
 
 
 def content_words(text):
-    words = []
+    words = set()
     for word in re.findall(r'[a-z0-9]+', text.casefold()):
         if len(word) < 3 or word in STOP_WORDS or word in COMMON_WORDS:
             continue
-        for suffix in ('ing', 'ed', 'es', 'er', 's'):
-            if word.endswith(suffix) and len(word) - len(suffix) >= 4:
-                word = word[:-len(suffix)]
-                break
-        if word not in COMMON_WORDS:
-            words.append(word)
-    return set(words)
+        word = stem(word)
+        if word not in COMMON_STEMS:
+            words.add(word)
+    return words
 
 
 def sentences(text):
@@ -220,7 +335,7 @@ def catalog_item(record, room_number, index):
     # Some catalog forms name the contents, e.g. "Vial of fire-resistance potion".
     form = re.sub(r'\b(vial|bottle|flask) of .+\bpotion$', r'\1 of liquid', form, flags=re.I)
     rarity = record.get('rarity')
-    rarity = rarity.strip().lower() if isinstance(rarity, str) else ''
+    rarity = ' '.join(rarity.split()).lower() if isinstance(rarity, str) else ''
     category, reward = record.get('category'), record.get('rewardType')
     attunement = record.get('attunement')
     required = attunement.get('required') if isinstance(attunement, dict) else None
@@ -229,10 +344,14 @@ def catalog_item(record, room_number, index):
     conditions = record.get('specialRevealConditions')
     conditions = None if blank(conditions) else conditions
     properties = record.get('rulesText')
-    ordinary, sections = split_gated(properties) if isinstance(properties, str) else ('', [])
+    ordinary, sections, incomplete = split_gated(properties) if isinstance(properties, str) else ('', [], False)
     synthesized = False
     reason = None
-    if conditions is None and sections:
+    if isinstance(conditions, str) and len(conditions) > MAX_CONDITIONS:
+        reason = f'specialRevealConditions is longer than {MAX_CONDITIONS} characters'
+    elif incomplete:
+        reason = 'rulesText has a gated label with no text after it'
+    elif conditions is None and sections:
         synthesized = True
         conditions = ('Ordinary identification does not reveal the gated sections. Disclose them only when their '
                       'effects become evident in play.')
@@ -240,7 +359,7 @@ def catalog_item(record, room_number, index):
         reason = 'its description mentions a curse that rulesText does not label'
     elif conditions is not None and not sections and isinstance(properties, str):
         reason = 'specialRevealConditions is present but rulesText labels no gated section'
-    allows, excludes = condition_methods(conditions)
+    allows, after_attunement, unverifiable, excludes = condition_methods(conditions if reason is None else None)
     missing = reason is not None or not (
         form and text_field(category, 160) and text_field(properties, 12000)
         and (rarity in VALUES or rarity in UNPRICED_RARITIES) and reward in REWARD_TYPES and type(required) is bool
@@ -255,7 +374,8 @@ def catalog_item(record, room_number, index):
         'consumable': reward == 'consumable', 'potion': isinstance(category, str) and category.strip().lower() == 'potion',
         'identifiedName': record['name'], 'properties': properties, 'ordinaryProperties': ordinary,
         'gated': gated, 'gatedLabels': sorted({label for label, _ in sections}),
-        'gatedRevealMethods': sorted(allows), 'excludedMethods': sorted(excludes),
+        'gatedRevealMethods': sorted(allows), 'gatedRevealAfterAttunement': sorted(after_attunement),
+        'gatedRevealUnverifiable': sorted(unverifiable), 'excludedMethods': sorted(excludes),
         'triggerNeedsAttunement': bool(required) and bool(gated) and (
             synthesized or bool(ATTUNEMENT_WORD.search(conditions or ''))),
         'nameHidden': bool(gated) and name_hidden(record['name'], f'{form} {ordinary}', gated),
@@ -275,9 +395,10 @@ def read_report(run_data):
     Returns the items indexed by local item ID, Pilot warnings, and the room slots of ignored
     records. Only permanent and consumable LootForge records are magic rewards.
     """
-    if RESOURCE not in run_data:
+    records = run_data.get(RESOURCE)
+    # An absent or null list means the cartridge has treasure names only.
+    if records is None:
         return {}, [], set()
-    records = run_data[RESOURCE]
     if not isinstance(records, list):
         raise ValueError('treasureItems must be a list')
     rooms = {room['roomNumber']: room for room in run_data.get('rooms') or []
@@ -417,15 +538,38 @@ def published(events):
     return facts
 
 
+def stage_name(key):
+    """The stage a published key records: "taken-2" is a later pickup, "observed-3" a later observation."""
+    return key.split('-', 1)[0]
+
+
 def recorded(events):
-    """The small amount of state reveals depend on, per item: who attuned, and Short Rest claims."""
-    attuned, rests = {}, set()
+    """The small amount of state reveals depend on, per item.
+
+    Returns who attuned, the Short Rest claims, who has touched the item (handled, carried, identified,
+    attuned or used it), and where it is: "carried", "parted", or the room it was dropped in.
+    """
+    attuned, rests, handlers, places = {}, set(), {}, {}
     for reveal, _ in history(events):
+        item_id = reveal['itemId']
         if reveal.get('attunedBy'):
-            attuned[reveal['itemId']] = reveal['attunedBy']
+            attuned[item_id] = reveal['attunedBy']
         if rest := reveal.get('rest'):
             rests.add((rest.get('playerId'), rest.get('messageId')))
-    return attuned, rests
+        if reveal.get('by'):
+            handlers.setdefault(item_id, set()).add(reveal['by'])
+        stage = stage_name(reveal['key'])
+        if stage == 'taken':
+            places[item_id] = 'carried'
+        elif stage == 'dropped':
+            places[item_id] = reveal.get('room')
+        elif stage == 'parted':
+            places[item_id] = 'parted'
+    return attuned, rests, handlers, places
+
+
+STATUSES = {'handled': 'Handled', 'identified': 'Identified', 'attuned': 'Attuned', 'consumed': 'Consumed',
+            'dropped': 'Left behind', 'parted': 'Gone'}
 
 
 def journal(events):
@@ -435,8 +579,11 @@ def journal(events):
             'id': reveal['itemId'], 'number': reveal.get('number'), 'details': [], 'status': 'Seen',
         })
         row['details'].append({'text': reveal['text'], 'messageId': message_id})
-        if reveal['key'] in ('handled', 'identified', 'attuned', 'consumed'):
-            row['status'] = reveal['key'].title()
+        status = STATUSES.get(stage_name(reveal['key']))
+        if stage_name(reveal['key']) == 'taken' and row['status'] == 'Left behind':
+            status = 'Handled'
+        if status:
+            row['status'] = status
     return list(rows.values())
 
 
@@ -532,67 +679,124 @@ def gated_text(item, known):
     """Authored hidden text for an item that the party has not yet learned."""
     texts = [secret['description'] for secret in item.get('secrets', [])
              if 'secret-' + secret['id'] not in known]
-    if 'gated' not in known and not item.get('definitionMissing'):
+    # Gated text stays protected even when the definition is incomplete and publishes nothing.
+    if 'gated' not in known:
         texts += item.get('gated', [])
     return texts
 
 
-def leaks(text, item, known, strict=False):
-    """Does text restate a hidden sentence of this item, even reworded?
+def public_properties(item):
+    """Authored properties ordinary identification may publish: catalog rules without gated sections."""
+    if 'catalogId' in item:
+        return item.get('ordinaryProperties') or ''
+    return item.get('properties') or ''
 
-    Each sentence of text is compared with each gated sentence. It leaks when it shares
-    DISTINCTIVE_SHARED distinctive words (gated words that are not common narration words and do not
-    appear in the item's public description or ordinary properties), or at least OVERLAP_RATIO of the
-    gated sentence's content words (and MIN_SHARED of them). Three specific words from one hidden
-    sentence rarely meet by chance in narration, while a paraphrase usually keeps its concrete nouns
-    and verbs. A strict check, for an observation about this very item, needs only
-    STRICT_DISTINCTIVE_SHARED distinctive word and also refuses the word "curse" while a curse is
-    hidden; a refused observation is simply left out. Pure synonyms that share no words cannot be
-    caught this way.
+
+def about_item(sentence, item, number=None):
+    """Does a sentence refer to this item, by a word of its visible or true name or its journal number?"""
+    if number is not None and re.search(rf'\bitem\s+{number}\b', sentence, re.IGNORECASE):
+        return True
+    names = content_words(' '.join(filter(None, [item.get('visibleName'), item.get('identifiedName')])))
+    return bool(names & content_words(sentence))
+
+
+def foreshadows(text, item, number=None, observation=False):
+    """Does text call this item cursed, hexed, impossible to remove, and the like?
+
+    Prose counts only in a sentence that refers to the item, so a cursed crypt elsewhere in the scene
+    is still allowed. An observation is about the item by definition.
     """
-    hidden = gated_text(item, known)
-    if not hidden or not isinstance(text, str):
-        return False
-    public = content_words(' '.join([item.get('visibleName', ''), item.get('visibleDescription', ''),
-                                     item.get('ordinaryProperties', '') if item.get('gated')
-                                     else item.get('properties') or '',
-                                     'requires attunement attuned attune' if item.get('requiresAttunement') else '']))
-    profiles = []
-    for passage in hidden:
+    return any(FORESHADOW.search(REMOVE_CURSE.sub(' ', sentence)) and (observation or about_item(sentence, item, number))
+               for sentence in sentences(unmarked(text)))
+
+
+def overlaps(text, passages, public, limit):
+    """Does a sentence of text restate a sentence of the passages, even reworded?
+
+    A sentence matches when it shares `limit` distinctive words with one passage sentence (words that
+    are not common narration words and not in `public`), at least OVERLAP_RATIO of that sentence's
+    content words (and MIN_SHARED of them), or, for a short sentence, when all of its own words are
+    distinctive words of one passage sentence. A short passage sentence quoted verbatim also matches.
+    """
+    profiles, short = [], []
+    for passage in passages:
         for sentence in sentences(unmarked(passage)):
             content = content_words(sentence)
             if content:
                 profiles.append((content, content - public))
-    if strict and mentions_curse(text) and any(mentions_curse(passage) for passage in hidden):
+            if 0 < len(words(sentence).split()) <= SHORT_SENTENCE_WORDS:
+                short.append(words(sentence))
+    said = words(unmarked(text))
+    if any(phrase in said for phrase in short):
         return True
-    limit = STRICT_DISTINCTIVE_SHARED if strict else DISTINCTIVE_SHARED
     for sentence in sentences(unmarked(text)):
         found = content_words(sentence)
+        own = found - public
         for content, distinctive in profiles:
             shared = found & content
             if len(found & distinctive) >= limit or (
                 len(shared) >= MIN_SHARED and len(shared) >= math.ceil(OVERLAP_RATIO * len(content))
-            ):
+            ) or (len(own) >= 2 and len(found) <= SHORT_SENTENCE_WORDS and own <= distinctive):
                 return True
     return False
 
 
+def leaks(text, item, known, strict=False, number=None):
+    """Does text restate or foreshadow a hidden section of this item?
+
+    Prose is compared sentence by sentence with each unpublished gated sentence (see overlaps), and may
+    not foreshadow the item's hidden drawback (see FORESHADOW). A strict check, for an observation about
+    this very item, needs only STRICT_DISTINCTIVE_SHARED distinctive word; a refused observation is
+    simply left out. Pure synonyms that share no words cannot be caught this way.
+    """
+    hidden = gated_text(item, known)
+    if not hidden or not isinstance(text, str):
+        return False
+    if foreshadows(text, item, number, observation=strict):
+        return True
+    public = content_words(' '.join([item.get('visibleName', ''), item.get('visibleDescription', ''),
+                                     public_properties(item),
+                                     'requires attunement attuned attune' if item.get('requiresAttunement') else '']))
+    return overlaps(text, hidden, public, STRICT_DISTINCTIVE_SHARED if strict else DISTINCTIVE_SHARED)
+
+
+def property_leak(text, item, known):
+    """Does an observation restate ordinary properties that identification has not published?"""
+    properties = public_properties(item)
+    if not properties or 'identified' in known or not isinstance(text, str):
+        return False
+    said = words(unmarked(text))
+    if any(words(sentence) in said for sentence in sentences(unmarked(properties))
+           if len(words(sentence).split()) >= PROPERTY_SENTENCE_WORDS):
+        return True
+    public = content_words(' '.join([item.get('visibleName', ''), item.get('visibleDescription', ''),
+                                     *known.values()]))
+    return overlaps(text, [properties], public, DISTINCTIVE_SHARED)
+
+
+def item_numbers(events, pending=()):
+    numbers = {row['id']: row['number'] for row in journal(events) if row['number'] is not None}
+    numbers.update({reveal['itemId']: reveal['number'] for reveal in pending if reveal.get('number') is not None})
+    return numbers
+
+
 def premature_disclosure(text, items, events, pending=()):
-    """Does public prose reveal a name or hidden detail that is not published, even in this response?"""
+    """Which item, if any, does public prose disclose beyond what is published, even in this response?"""
     known = published(events)
     for reveal in pending:
         known.setdefault(reveal['itemId'], {})[reveal['key']] = reveal['text']
+    numbers = item_numbers(events, pending)
     revealed = [words(detail) for stages in known.values() for detail in stages.values()]
     public = words(text)
     for item in items:
         mine = known.get(item['id'], {})
-        if leaks(text, item, mine):
-            return True
+        if leaks(text, item, mine, number=numbers.get(item['id'])):
+            return item['id']
         private = []
         name = item.get('identifiedName')
         if name and words(name) != words(item['visibleName']):
             private.append(name)
-        properties = item.get('ordinaryProperties') if item.get('gated') else item.get('properties')
+        properties = public_properties(item)
         if properties and not item.get('definitionMissing') and 'identified' not in mine:
             # Each authored sentence is private on its own, so one quoted power cannot slip through.
             # Very short sentences ("Drink it.") are too ordinary to count.
@@ -601,8 +805,8 @@ def premature_disclosure(text, items, events, pending=()):
                         if len(words(sentence).split()) >= PROPERTY_SENTENCE_WORDS]
         if any((phrase := words(candidate)).strip() and phrase in public
                and not any(phrase in fact for fact in revealed) for candidate in private):
-            return True
-    return False
+            return item['id']
+    return None
 
 
 def identification(item, name, properties, method):
@@ -620,19 +824,25 @@ def identification(item, name, properties, method):
                   'resaleValueGp': float(resale_value(value)) if value is not None else None}
 
 
-def resolve(records, items, events, locations, contributions, combat_outcome=False, rejected=None):
+def resolve(records, items, events, locations, contributions, combat_outcome=False, rejected=None, audits=None,
+            texts=None):
     """Validate the AI-DM's reveal metadata against recorded state and return accepted reveals.
 
-    Each refused record is appended to rejected, when given, with a short reason for the Pilot.
+    contributions maps each current IC message ID to its author; texts maps it to the message text.
+    Each refused record is appended to rejected, when given, with a short reason for the Pilot. Each
+    accepted attunement and gated reveal is appended to audits, when given, for the Pilot to check.
     """
     known = published(events)
     before = {item_id: set(stages) for item_id, stages in known.items()}
-    attuned, rests = recorded(events)
-    numbers = {row['id']: row['number'] for row in journal(events) if row['number'] is not None}
+    # handlers is who touched each item before this response; a trigger needs earlier handling.
+    attuned, rests, handlers, places = recorded(events)
+    numbers = item_numbers(events)
     next_number = max(numbers.values(), default=0) + 1
     reveals = []
     short_rests, identified, windows = set(), set(), []
     rejected = rejected if rejected is not None else []
+    audits = audits if audits is not None else []
+    texts = texts or {}
 
     def refuse(record, reason):
         entry = {'reason': reason}
@@ -659,6 +869,11 @@ def resolve(records, items, events, locations, contributions, combat_outcome=Fal
             return None, 'it overlaps another attempt by the same character'
         return window, None
 
+    def next_key(stage, previous):
+        """A stage that can happen again (a later pickup or drop) gets its own key."""
+        count = sum(stage_name(key) == stage for key in previous)
+        return stage if not count else f'{stage}-{count + 1}'
+
     for record in records:
         if not isinstance(record, dict) or not isinstance(record.get('itemId'), str):
             refuse(record, 'the record is not an object with an itemId')
@@ -673,8 +888,13 @@ def resolve(records, items, events, locations, contributions, combat_outcome=Fal
         if 'consumed' in previous:
             refuse(record, 'the item was already consumed')
             continue
-        carried = 'taken' in previous
-        present = item['roomNumber'] in locations
+        place = places.get(item_id)
+        if place == 'parted':
+            refuse(record, 'the item has left the party')
+            continue
+        carried = place == 'carried'
+        room = place if type(place) is int else item['roomNumber']
+        present = room in locations
         if not previous and not present:
             refuse(record, 'the item is not in an area the party occupies')
             continue
@@ -704,11 +924,12 @@ def resolve(records, items, events, locations, contributions, combat_outcome=Fal
         observation = record.get('observation')
         detail = None
         properties = None
-        extra = {}
+        extra = {'by': actor} if actor and stage != 'seen' else {}
+        key = None
         if stage == 'handled' and 'handled' in previous and record.get('taken') is True:
             # A pickup reported on an already handled item still records possession.
             stage = 'taken'
-        take = stage == 'handled' and record.get('taken') is True and 'taken' not in previous
+        take = stage == 'handled' and record.get('taken') is True and not carried
         if stage == 'seen':
             description = item['visibleDescription']
             detail = f'{name}. {description}' if description else f'{name}.'
@@ -725,7 +946,27 @@ def resolve(records, items, events, locations, contributions, combat_outcome=Fal
             if 'handled' not in previous:
                 refuse(record, 'report handled with taken:true for an item not yet handled')
                 continue
-            detail = f'{name}. Carried by the party.'
+            if carried:
+                continue
+            detail, key = f'{name}. Carried by the party.', next_key('taken', previous)
+        elif stage == 'dropped':
+            if not carried:
+                refuse(record, 'only an item the party carries can be left behind')
+                continue
+            area = record.get('roomNumber')
+            rooms = [number for number in locations if type(number) is int]
+            if type(area) is not int or area not in locations:
+                area = rooms[0] if len(rooms) == 1 else None
+            if area is None:
+                refuse(record, 'name the occupied area (roomNumber) where the item is left')
+                continue
+            detail, key = f'{name}. Left behind.', next_key('dropped', previous)
+            extra['room'] = area
+        elif stage == 'parted':
+            if 'handled' not in previous:
+                refuse(record, 'the item has not been handled')
+                continue
+            detail = f'{name}. No longer with the party.'
         elif stage == 'identified':
             if 'handled' not in previous:
                 refuse(record, 'the item has not been handled')
@@ -757,8 +998,7 @@ def resolve(records, items, events, locations, contributions, combat_outcome=Fal
                 refuse(record, 'identification needs method identify, shortRest, or taste')
                 continue
             # Authored text only: gated sections never pass through ordinary identification.
-            ordinary = item['ordinaryProperties'] if item.get('gated') else item['properties']
-            detail, properties = identification(item, name, ordinary, method)
+            detail, properties = identification(item, name, public_properties(item), method)
             identified.add((item_id, method, message_id))
         elif stage == 'attuned':
             if 'handled' not in previous:
@@ -772,6 +1012,10 @@ def resolve(records, items, events, locations, contributions, combat_outcome=Fal
                 continue
             if not actor:
                 refuse(record, 'attunement needs a current IC contribution')
+                continue
+            said = texts.get(message_id, '')
+            if not (ATTUNE_INTENT.search(said) or about_item(said, item, number)):
+                refuse(record, "the cited message does not declare attuning to or focusing on this item")
                 continue
             window, problem = rest_claim(record, actor, 'shortRest')
             if problem:
@@ -804,11 +1048,26 @@ def resolve(records, items, events, locations, contributions, combat_outcome=Fal
                 refuse(record, 'the item was not handled in an earlier response')
                 continue
             if method in IDENTIFY_METHODS:
-                if method not in item.get('gatedRevealMethods', ()) or (item_id, method, message_id) not in identified:
+                opens = (*item.get('gatedRevealMethods', ()), *item.get('gatedRevealAfterAttunement', ()),
+                         *item.get('gatedRevealUnverifiable', ()))
+                if method not in opens or (item_id, method, message_id) not in identified:
                     refuse(record, f'the authored condition does not let {method} reveal the gated section')
                     continue
+                if method in item.get('gatedRevealUnverifiable', ()):
+                    refuse(record, f'the authored condition opens it to {method} only under a condition TableForge '
+                                   'cannot verify, so it stays hidden')
+                    continue
+                if method not in item.get('gatedRevealMethods', ()) and item_id not in attuned:
+                    refuse(record, f'the authored condition opens it to {method} only after attunement recorded in '
+                                   'an earlier response')
+                    continue
             elif method in ('attunement', 'event'):
-                if (method == 'attunement' or item.get('triggerNeedsAttunement')) and attuned.get(item_id) != actor:
+                if actor not in handlers.get(item_id, ()):
+                    refuse(record, 'the cited message is not from a character who handled this item in an earlier '
+                                   'response')
+                    continue
+                if (method == 'attunement' or item.get('requiresAttunement') or item.get('triggerNeedsAttunement')) \
+                        and attuned.get(item_id) != actor:
                     refuse(record, "the trigger needs this character's attunement recorded in an earlier response")
                     continue
             else:
@@ -827,8 +1086,13 @@ def resolve(records, items, events, locations, contributions, combat_outcome=Fal
                 refuse(record, 'only a consumable can be used up')
                 continue
             if text_field(observation, 1800):
-                if leaks(observation, item, previous, strict=True):
+                if leaks(observation, item, previous, strict=True, number=number):
                     refuse(record, 'the observation describes a hidden property; it was left out')
+                    if stage == 'observed':
+                        continue
+                elif property_leak(observation, item, previous):
+                    refuse(record, 'the observation restates properties identification has not published; it was '
+                                   'left out')
                     if stage == 'observed':
                         continue
                 else:
@@ -842,6 +1106,7 @@ def resolve(records, items, events, locations, contributions, combat_outcome=Fal
             if detail in previous.values():
                 continue
             stage = 'observed-' + str(1 + sum(key.startswith('observed-') for key in previous))
+        stage = key or stage
         if not detail or stage in previous:
             # A repeated stage is already true, so it is not refused.
             continue
@@ -852,7 +1117,19 @@ def resolve(records, items, events, locations, contributions, combat_outcome=Fal
         if properties:
             reveal['identification'] = properties
         reveals.append(reveal)
+        if stage in ('gated', 'attuned'):
+            audits.append({'kind': stage, 'itemId': item_id, 'number': number, 'method': method,
+                           'sourceMessageId': message_id, 'playerId': actor, 'text': detail})
+        stage = stage_name(stage)
+        if stage == 'taken':
+            places[item_id] = 'carried'
+        elif stage == 'dropped':
+            places[item_id] = extra['room']
+        elif stage == 'parted':
+            places[item_id] = 'parted'
         if take:
-            known[item_id]['taken'] = f'{name}. Carried by the party.'
-            reveals.append({'itemId': item_id, 'key': 'taken', 'text': known[item_id]['taken']})
+            pickup = next_key('taken', known[item_id])
+            known[item_id][pickup] = f'{name}. Carried by the party.'
+            reveals.append({'itemId': item_id, 'key': pickup, 'text': known[item_id][pickup], **extra})
+            places[item_id] = 'carried'
     return reveals

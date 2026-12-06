@@ -732,8 +732,8 @@ def snapshot(conn, save_id, pilot_player_id=None):
         if message['id'] in questions:
             message['ooc'] = questions[message['id']]
     # Refused loot metadata is a Pilot audit, read only by Review Context.
-    events = [dict(row) for row in conn.execute('SELECT * FROM session_events WHERE save_id=? AND kind<>? ORDER BY id',
-                                                (save_id, treasure.REJECTION_EVENT))]
+    events = [dict(row) for row in conn.execute('SELECT * FROM session_events WHERE save_id=? AND kind NOT IN (?,?) '
+                                                'ORDER BY id', (save_id, *treasure.PILOT_EVENTS))]
     result = {
         'save': dict(save),
         'combat': combat.current(conn, save_id),
@@ -1015,6 +1015,36 @@ def record_travel_plan(conn, save_id, payload):
     return snapshot(conn, save_id)
 
 
+def loot_review(conn, save_id):
+    """Pilot-only loot audit for Review Context: refused records and accepted gated reveals this session."""
+    session = active_session(conn, save_id)
+    scope, params = ('AND session_id=?', (session['id'],)) if session else ('', ())
+    rows = conn.execute(f'SELECT kind,body FROM session_events WHERE save_id=? AND kind IN (?,?) {scope} '
+                        'ORDER BY id DESC', (save_id, *treasure.PILOT_EVENTS, *params)).fetchall()
+    refused, audits = [], []
+    for row in rows:
+        body = json.loads(row['body'])
+        if row['kind'] == treasure.REJECTION_EVENT:
+            refused += [{**entry, 'beat': body.get('beat')} for entry in body.get('rejected', [])]
+        else:
+            audits += [{**entry, 'beat': body.get('beat')} for entry in body.get('audits', [])]
+    return {'rejectedReveals': {'rejected': refused[:treasure.REVIEW_LIMIT], 'total': len(refused)},
+            'revealAudits': audits[:treasure.REVIEW_LIMIT]}
+
+
+def record_rejected_narration(conn, save_id, beat, error):
+    """Narration refused for an unpublished item detail still leaves a Pilot audit entry."""
+    session = active_session(conn, save_id)
+    if not session:
+        return
+    conn.execute('INSERT INTO session_events (save_id,session_id,kind,body,created_at) VALUES (?,?,?,?,?)',
+                 (save_id, session['id'], treasure.REJECTION_EVENT, json.dumps({
+                     'messageId': None, 'beat': beat, 'rejected': [{
+                         'itemId': error.item_id, 'stage': 'narration',
+                         'reason': 'the narration disclosed an unpublished detail of this item, so it was not '
+                                   'published and the beat must be retried'}]}), utc()))
+
+
 def context_preview(conn, save_id, player_id=None, pilot=False):
     """The exact provider payload the next advance would send, with everything left out."""
     state = snapshot(conn, save_id)
@@ -1026,10 +1056,7 @@ def context_preview(conn, save_id, player_id=None, pilot=False):
         if not pilot:
             raise ValueError('Enable Pilot Mode to review private item context')
         require_player(state, player_id)
-        refused = conn.execute('SELECT body FROM session_events WHERE save_id=? AND kind=? ORDER BY id DESC LIMIT 1',
-                               (save_id, treasure.REJECTION_EVENT)).fetchone()
-        if refused:
-            report['rejectedReveals'] = json.loads(refused['body'])
+        report.update(loot_review(conn, save_id))
     update, update_error = None, None
     try:
         candidate, _ = cartridge_prompt_for(state)
@@ -1530,19 +1557,25 @@ def publish_advance(conn, save_id, text, override=None, accepted_combat_outcome=
             public_prose,
             passive_entry['rooms'], None if room_observers else state['save'].get('location')):
         raise ValueError('The AI-DM included a hidden observation before TableForge checked it. Retry the beat.')
-    reveals, refused = [], []
+    reveals, refused, audits = [], [], []
     if reveal_requests and treasure_items and not repeated_combat:
         _, contributed = ai.split_beat([m for m in state['messages'] if m['kind'] != 'ooc'])
-        contributions = {m['id']: m['player_id'] for m in contributed
-                         if not ending_combat and m['kind'] == 'player' and m['player_id']}
+        cited = {m['id']: m for m in contributed if not ending_combat and m['kind'] == 'player' and m['player_id']}
+        contributions = {message_id: m['player_id'] for message_id, m in cited.items()}
         locations = {state['save'].get('location'), location if marked else None}
         reveals = treasure.resolve(reveal_requests, {item['id']: item for item in treasure_items},
-                                   state['events'], locations, contributions, accepted_combat_outcome, refused)
+                                   state['events'], locations, contributions, accepted_combat_outcome, refused,
+                                   audits, {message_id: m['body'] or '' for message_id, m in cited.items()})
+        for audit in audits:
+            message = cited.get(audit['sourceMessageId'])
+            audit.update(character=message['name'] if message else None,
+                         citedText=(message['body'] or '')[:600] if message else None)
     elif reveal_requests:
         refused = [{'reason': 'no item records were in the AI-DM context for this response'}]
     # Prose may use details this same response publishes, such as the name of an item it identifies.
-    if treasure_items and treasure.premature_disclosure(public_prose, treasure_items, state['events'], reveals):
-        raise ValueError('The AI-DM included an unpublished item detail. Retry the beat.')
+    if treasure_items and (leaked := treasure.premature_disclosure(public_prose, treasure_items, state['events'],
+                                                                   reveals)):
+        raise treasure.DisclosureRejected(leaked)
     narration_pacing.validate_public_narration(text)
     notices = []
     if passive_entry and marked and room_observers and location in passive_entry['rooms']:
@@ -1581,6 +1614,10 @@ def publish_advance(conn, save_id, text, override=None, accepted_combat_outcome=
                      (save_id, session['id'], treasure.REJECTION_EVENT,
                       json.dumps({'messageId': message_id, 'beat': state['save']['beat'], 'rejected': refused}),
                       stamp))
+    if audits:
+        conn.execute('INSERT INTO session_events (save_id,session_id,kind,body,created_at) VALUES (?,?,?,?,?)',
+                     (save_id, session['id'], treasure.AUDIT_EVENT,
+                      json.dumps({'messageId': message_id, 'beat': state['save']['beat'], 'audits': audits}), stamp))
     if notices:
         conn.execute('INSERT INTO session_events (save_id,session_id,kind,body,created_at) VALUES (?,?,?,?,?)',
                      (save_id, session['id'], passive_discovery.EVENT,
@@ -2793,11 +2830,13 @@ class Handler(BaseHTTPRequestHandler):
                     message_id = result['messages'][-1]['id']
                 request_entry['status'] = 'complete'
                 request_entry['finishedAt'] = utc()
-            except Exception:
+            except Exception as failure:
                 with db() as conn:
                     conn.execute("UPDATE ai_requests SET status='failed',finished_at=?,error=? WHERE id=?",
                                  (utc(), 'AI response received; saving failed', request_entry['id']))
                     fail_combat_resume(conn, save_id, context)
+                    if isinstance(failure, treasure.DisclosureRejected):
+                        record_rejected_narration(conn, save_id, context.get('beat'), failure)
                 raise
             finally:
                 GENERATING.pop(save_id, None)
