@@ -1884,9 +1884,14 @@
     const notes=$('startNotes');
     if(notes.dataset.saveId!==s.save.id){notes.dataset.saveId=s.save.id;notes.value=readStartNotes();}
     const starting=!!state.starting||s.activity?.aiDm==='advance';
-    $('startAdventure').disabled=!current||busy;
+    // Only Pilot Mode starts play, so a player waiting for the table cannot begin it by accident.
+    const pilot=state.pilot;
+    $('startIntro').textContent=pilot?'When the table is set, press Start and the AI-DM will open the adventure.':'The adventure begins when a Pilot starts it.';
+    $('startNotesLabel').classList.toggle('hidden',!pilot);
+    $('startAdventure').classList.toggle('hidden',!pilot);
+    $('startAdventure').disabled=!pilot||!current||busy;
     notes.disabled=starting;
-    $('startStatus').textContent=starting?'The AI-DM is opening the adventure…':!current?'Join as a player to start.':'';
+    $('startStatus').textContent=starting?'The AI-DM is opening the adventure…':!pilot?'Waiting for a Pilot to start the adventure.':!current?'Join as a player to start.':'';
     $('startPromptDetails').classList.toggle('hidden',!state.pilot);
     $('startPromptText').textContent=startPromptPreview(s);
   };
@@ -1895,7 +1900,7 @@
     if(state.save)$('startPromptText').textContent=startPromptPreview(state.save);
   });
   $('startAdventure').onclick=async()=>{
-    if($('startAdventure').disabled||state.generating||!state.save||state.save.started!==false)return;
+    if(!state.pilot||$('startAdventure').disabled||state.generating||!state.save||state.save.started!==false)return;
     const saveId=state.save.save.id,notes=$('startNotes').value.trim();
     state.generating=true;state.starting=true;render();
     try{
