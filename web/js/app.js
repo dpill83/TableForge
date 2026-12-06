@@ -2639,7 +2639,7 @@
     const included=module.included.filter(item=>item.chars>20);
     const rows=included.map(item=>`<li><span>${esc(item.title.replace(/\s*\*\(.*\)\*\s*$/,''))}</span><span class="muted">${esc(item.reason)} · ${count(item.chars)}</span></li>`).join('');
     const skipped=module.excluded.map(title=>`<li>${esc(title.replace(/\s*\*\(.*\)\*\s*$/,''))}</li>`).join('');
-    return `<p>${module.mode==='opening'?`Opening stage <strong>${esc(module.openingStage)}</strong>: only its relevant sections are sent. Later scenes and future outcomes are withheld.`:`Focused on <strong>${esc(module.locationLabel)}</strong>: the core is always sent; areas and stat blocks follow the party and the subjects of current contributions.`} Sending ${count(module.sentChars)} of ${count(module.fullChars)} module characters. This count covers module text only.</p>
+    return `<p>${module.mode==='opening'?`Opening stage <strong>${esc(module.openingStage)}</strong>: only its relevant sections are sent. Later scenes and future outcomes are withheld.`:`Focused on <strong>${esc(module.locationLabel)}</strong>: the core is always sent; areas and stat blocks follow the party and the subjects of current contributions.`} Sending ${count(module.moduleChars??module.sentChars)} of ${count(module.fullChars)} module characters${module.sentChars>(module.moduleChars??module.sentChars)?`, plus ${count(module.sentChars-module.moduleChars)} characters of TableForge focus notes`:''}. This count covers module text only.</p>
       <ul class="context-sections">${rows}</ul>
       ${skipped?`<details class="context-message"><summary>Not sent this turn · ${plural(module.excluded.length,'section')}</summary><ul class="context-skipped">${skipped}</ul></details>`:''}`;
   };

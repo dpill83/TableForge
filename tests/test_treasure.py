@@ -116,25 +116,25 @@ class TreasureFlowTest(unittest.TestCase):
                 [reveal(item_id, 'seen') for item_id in (blade, first_vial, second_vial, plate, rod)],
                 'The shelf is lined with gear.'))):
             sight = self.api(path + '/start', {'playerId': alice})
-        prose = sight['messages'][-1]['body']
-        self.assertIn('longsword', prose)
-        self.assertNotIn('+2', prose)
-        self.assertNotIn('magical', prose)
-        self.assertNotIn('Potion of Healing', prose)
+        # Name-only seen lines go to the Journal, not the transcript.
+        self.assertEqual(sight['messages'][-1]['body'], 'The shelf is lined with gear.')
         self.assertEqual([(row['number'], row['status']) for row in sight['lootJournal']],
                          [(1, 'Seen'), (2, 'Seen'), (3, 'Seen'), (4, 'Seen'), (5, 'Seen')])
-        with server.db() as conn:
-            _, refs, extract_context = server.adventure_records.batch(conn, save_id)
-        duplicate = {'source': extract_context['evidence'][0]['id'], 'quote': 'Vial of red liquid (item 2).',
-                     'category': 'loot', 'fields': {'title': 'Vial of red liquid'}}
-        self.assertEqual(server.adventure_records.parse_observations(
-            json.dumps({'observations': [duplicate]}), refs, extract_context), [])
-
+        self.assertEqual(sight['lootJournal'][1]['details'][0]['text'], 'Vial of red liquid (item 2).')
         touching = send(alice, 'I pick up the sword, the two vials, the plate and the wand and put them in our shared bag.')
         held, _ = advance([action(item_id, 'handled', touching) for item_id in (blade, first_vial, second_vial, plate, rod)],
                           'You stow the finds in the shared bag.')
         self.assertIn('longsword (item 1). It feels magical', held['messages'][-1]['body'])
         self.assertNotIn('attack and damage', held['messages'][-1]['body'])
+        with server.db() as conn:
+            opening, _, _ = server.adventure_records.batch(conn, save_id)
+            server.adventure_records.finish(conn, save_id, opening, 'done')
+            _, refs, extract_context = server.adventure_records.batch(conn, save_id)
+        quote ='Vial of red liquid (item 2). It feels magical.'
+        source = next(item['id'] for item in extract_context['evidence'] if quote in item['text'])
+        duplicate = {'source': source, 'quote': quote, 'category': 'loot', 'fields': {'title': 'Vial of red liquid'}}
+        self.assertEqual(server.adventure_records.parse_observations(
+            json.dumps({'observations': [duplicate]}), refs, extract_context), [])
 
         attempted = send(alice, 'I take the sword out of the shared bag and hold it through a Short Rest.')
         stop, _ = advance([action(blade, 'identified', attempted, method='shortRest',

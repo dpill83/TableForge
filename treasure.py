@@ -199,8 +199,10 @@ message that only looks at, holds, asks about, or refuses attunement does not co
 
 Players may experiment using the item's actual activation and attunement requirements. Ask for any needed player
 roll or decision. Use stage "observed" with an observation string to record established, observable effects. When a
-character uses up a consumable, use stage "consumed" and include the observed effect, if any, in observation. Drinking
-an unknown dose can reveal observable effects without identifying every property. A deliberate taste of an ordinary
+character uses up a consumable, use stage "consumed" and include the observed effect, if any, in observation. When
+the effect is plain in the fiction (wounds close, the drinker floats), add effectObserved:true; TableForge then
+publishes the item's identity with the consume record. Leave it out when the effect is hidden, delayed, or unclear;
+the item then stays unnamed. A deliberate taste of an ordinary
 potion can reveal its properties with method "taste" on stage "identified". Tasting does not consume the dose. Use
 sourceMessageId and accessible:true for observed, consumed, and taste. In combat aftermath use source:"combatOutcome"
 and accessible:true for handling, observation or consumption established by the accepted human report.
@@ -933,6 +935,18 @@ def premature_disclosure(text, items, events, pending=()):
     return None
 
 
+def identifies_on_use(item, known):
+    """Can using up this item name it? Only an ordinary magic consumable not yet identified: one with reveal
+    conditions, a gated section or secrets keeps its identity until those are met."""
+    return (item['magical'] and 'identified' not in known and not item.get('definitionMissing')
+            and not item.get('specialRevealConditions') and not item.get('gated') and not item.get('secrets'))
+
+
+def transcript_details(reveals):
+    """Reveal lines for the narration: a seen record that is only the item's name adds nothing there."""
+    return [reveal['text'] for reveal in reveals if not reveal.get('nameOnly')]
+
+
 def identification(item, name, properties, method):
     prerequisite = item.get('attunementPrerequisite')
     required = item['requiresAttunement']
@@ -1048,6 +1062,7 @@ def resolve(records, items, events, locations, contributions, combat_outcome=Fal
         observation = record.get('observation')
         detail = None
         properties = None
+        use_identity = None
         extra = {'by': actor} if actor and stage != 'seen' else {}
         key = None
         if stage == 'handled' and 'handled' in previous and record.get('taken') is True:
@@ -1210,6 +1225,9 @@ def resolve(records, items, events, locations, contributions, combat_outcome=Fal
             if stage == 'consumed' and not item.get('consumable'):
                 refuse(record, 'only a consumable can be used up')
                 continue
+            if stage == 'consumed' and record.get('effectObserved') is True and identifies_on_use(item, previous):
+                # The effect showed what it is: publish its identity with the consume record, as Identify would.
+                use_identity = identification(item, name, public_properties(item), 'consumed')
             if text_field(observation, 1800):
                 if item.get('gated') and 'gated' not in previous:
                     refuse(record, 'observations of an item with an unrevealed gated section are held back until '
@@ -1220,7 +1238,7 @@ def resolve(records, items, events, locations, contributions, combat_outcome=Fal
                     refuse(record, 'the observation describes a hidden property; it was left out')
                     if stage == 'observed':
                         continue
-                elif property_leak(observation, item, previous):
+                elif not use_identity and property_leak(observation, item, previous):
                     refuse(record, 'the observation restates properties identification has not published; it was '
                                    'left out')
                     if stage == 'observed':
@@ -1240,10 +1258,16 @@ def resolve(records, items, events, locations, contributions, combat_outcome=Fal
         if not detail or stage in previous:
             # A repeated stage is already true, so it is not refused.
             continue
+        if use_identity:
+            previous = {**previous, 'identified': use_identity[0]}
+            reveals.append({'itemId': item_id, 'key': 'identified', 'text': use_identity[0],
+                            'identification': use_identity[1], **extra})
         known[item_id] = {**previous, stage: detail}
         reveal = {'itemId': item_id, 'key': stage, 'text': detail, **extra}
         if stage == 'seen' and number is not None:
             reveal['number'] = number
+        if stage == 'seen' and detail == f'{name}.':
+            reveal['nameOnly'] = True
         if properties:
             reveal['identification'] = properties
         reveals.append(reveal)

@@ -253,6 +253,18 @@ it cannot place one character in a second area: a split party is a known limitat
 and records for items out of reach are refused with "the item was left in another
 area".
 
+Using up a consumable can identify it. When the AI-DM's `consumed` record says the
+effect was plain in the fiction (`effectObserved: true`), TableForge publishes the
+item's identity, rules text and price in an `identified` record just before the
+`consumed` one, as Identify would. This happens only for a magic item not yet
+identified that has no `specialRevealConditions`, gated section or secrets; anything
+else, and any consumption whose effect is hidden, delayed or unclear, leaves the item
+unnamed.
+
+The Journal lists each item when it is first seen. A seen record that is only the
+item's name ("Vial of red liquid (item 1).") is kept out of the narration message;
+every other published record follows the prose.
+
 Every gated trigger needs `triggerMet: true`, the item handled in an earlier
 response, and a cited IC message in the current beat. TableForge ignores
 `conditionMet` on a trigger. An Identify or Short Rest trigger also needs that identification

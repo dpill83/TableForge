@@ -1100,6 +1100,14 @@ Flyman block.
         back = self.api(f'/api/saves/{save_id}/location', {'playerId': player, 'location': None})
         self.assertIsNone(back['save']['location'])
 
+    def test_module_count_never_exceeds_the_module(self):
+        # A module small enough to send whole: the focus notes push the sent text past the module's length.
+        save_id, _ = self.focused_save()
+        module = self.api(f'/api/saves/{save_id}/context')['report']['module']
+        self.assertGreater(module['sentChars'], module['fullChars'])
+        self.assertEqual(module['moduleChars'], sum(part['chars'] for part in module['included']))
+        self.assertLessEqual(module['moduleChars'], module['fullChars'])
+
     def test_mock_ai_dm_keeps_location_and_hides_marker(self):
         save_id, player = self.focused_save()
         self.api(f'/api/saves/{save_id}/location', {'playerId': player, 'location': 1})
