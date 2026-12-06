@@ -1709,6 +1709,14 @@
         controls.querySelector('.read-aloud-stop').onclick=readAloud.stop;
         row.querySelector('.copy-message').after(controls);
       }
+      if(state.pilot&&state.identity&&m.kind==='ai'){
+        const inspect=document.createElement('button');
+        inspect.type='button';inspect.className='inspect-message';
+        inspect.title='Inspect: raw reply and what TableForge changed';inspect.setAttribute('aria-label','Inspect this AI-DM message');
+        inspect.innerHTML=TableForgeMessageDiagnostics.icon;
+        inspect.onclick=()=>openMessageDiagnostics(m.id);
+        row.querySelector('.message-actions').append(inspect);
+      }
       row.dataset.searchText=[m.name,m.body,m.ooc?.status==='complete'?m.ooc.answer:''].join(' ').toLowerCase();$('feedInner').append(row);
     }
     while(combatEventIndex<combatEvents.length)appendCombatEvent(combatEvents[combatEventIndex++]);
@@ -2417,7 +2425,7 @@
     $('startPromptDetails').classList.toggle('hidden',!state.pilot);
     refreshContextFlag();
     if(!state.pilot){
-      if($('pilotThread')||$('sceneImageDialog')||$('moduleViewerLoading')||$('moduleViewerMessage')||$('moduleValidatorDialog')||$('aiRequestLogDialog'))$('modalRoot').replaceChildren();
+      if($('pilotThread')||$('sceneImageDialog')||$('moduleViewerLoading')||$('moduleViewerMessage')||$('moduleValidatorDialog')||$('aiRequestLogDialog')||$('messageDiagnosticsDialog'))$('modalRoot').replaceChildren();
       askDialog=null;
       const pilotTools=toolFrames.filter(tool=>!tool.public);
       if(pilotTools.some(tool=>!$(tool.id).classList.contains('hidden')))showTool(null);
@@ -2733,6 +2741,24 @@
     refresh();
     const poll=()=>{if(dialog.isConnected&&state.pilot){refresh().finally(()=>setTimeout(poll,900));}};
     setTimeout(poll,900);
+  };
+  const openMessageDiagnostics=async messageId=>{
+    if(!state.pilot||!state.save||!state.identity)return;
+    const saveId=state.save.save.id;
+    modal('<div id="messageDiagnosticsDialog"><h3>Inspect AI-DM message</h3><p class="muted">Pilot diagnostics for one narration: what the AI-DM returned, and what TableForge added, refused or retried.</p><div id="messageDiagnosticsBody" class="diagnostics-body" aria-live="polite"><p class="muted">Loading…</p></div><div class="actions"><button class="btn" type="button" id="copyDiagnostics" disabled>Copy report</button><button class="btn" data-close>Close</button></div></div>','wide');
+    const body=$('messageDiagnosticsBody');
+    try{
+      const trace=await request(`saves/${saveId}/messages/${encodeURIComponent(messageId)}/diagnostics?playerId=${encodeURIComponent(state.identity)}&pilot=true`);
+      if(!body?.isConnected)return;
+      const character=id=>state.save?.players.find(p=>p.id===id)?.character||id;
+      body.innerHTML=TableForgeMessageDiagnostics.render(trace,{when,character});
+      const copy=$('copyDiagnostics');copy.disabled=false;
+      copy.onclick=async()=>{
+        const copied=await copyText(TableForgeMessageDiagnostics.report(trace,character));
+        copy.textContent=copied?'Copied':'Copy failed';
+        setTimeout(()=>{if(copy.isConnected)copy.textContent='Copy report';},1200);
+      };
+    }catch(error){if(body?.isConnected)body.innerHTML=`<p class="binding-issue" role="alert">${esc(error.message)}</p>`;}
   };
   const promoteToMap=(attachmentId,caption)=>{
     if(!state.save||!state.identity||!state.pilot)return;
