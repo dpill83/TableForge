@@ -2,6 +2,8 @@
 import json
 import uuid
 
+import treasure
+
 
 PURPOSE = 'adventure-records'
 FIELDS = {
@@ -24,6 +26,8 @@ Keep titles, holders, and locations within 120 characters, quantities within 80,
 and details within 600. Use a brief paraphrase for details and keep the exact wording in the quote.
 Only cite evidence, never context. IC player contributions are context, not proof that an attempt succeeded.
 An offer is not receipt. A find is not possession. Record only explicitly established quantities, transfers and holders.
+The shared Loot journal automatically tracks the cartridge items listed under trackedLoot. Leave those items out of
+your observations, including when the surrounding narration refers to them. You can record other loot normally.
 Keep distinct offers and finds separate even if their contents match. Reuse an entry only when the source establishes
 that identity. Use an existing NPC ID when the party learns the name behind an established alias, and retain the alias.
 Do not conflate different people with the same name. Record people the party interacted with and creatures it directly
@@ -221,6 +225,12 @@ def batch(conn, save_id):
                           LIMIT 12''', (save_id,)).fetchall()
     refs, evidence, selected = {}, [], []
     size = 0
+    tracked = {}
+    if jobs:
+        loot_events = conn.execute('SELECT kind,body FROM session_events WHERE save_id=? AND kind=?',
+                                   (save_id, treasure.EVENT))
+        for reveal, message_id in treasure.history(loot_events):
+            tracked.setdefault(message_id, []).append(reveal['text'])
     for job in jobs:
         if selected and (not job['historical'] or not selected[0]['historical']):
             break
@@ -237,10 +247,13 @@ def batch(conn, save_id):
             break
         ref['combatEntryId'] = associate_combat(conn, save_id, handoff_id, ref) if handoff_id else None
         ref['aftermath'] = aftermath
+        tracked_loot = tracked.get(ref['id'], []) if ref['type'] == 'message' else []
+        ref['trackedLoot'] = tracked_loot
         key = source_key(ref)
         refs[key] = ref
         evidence.append({'id': key, 'kind': ref['kind'], 'text': ref['body'], 'context': context,
-                         'combatEntryId': ref['combatEntryId'], 'isAftermath': aftermath})
+                         'combatEntryId': ref['combatEntryId'], 'isAftermath': aftermath,
+                         **({'trackedLoot': tracked_loot} if tracked_loot else {})})
         selected.append(job)
         size += cost
     if not selected:
@@ -286,6 +299,7 @@ def parse_observations(text, refs, context):
         raise ValueError('Invalid adventure record response')
     allowed = {entry['id']: entry['category'] for entry in context['records']}
     verified = []
+    untracked_count = len(observations)
     for observation in observations:
         if not isinstance(observation, dict):
             continue
@@ -295,6 +309,9 @@ def parse_observations(text, refs, context):
         ref = refs[key]
         quote = ' '.join(quote.split())
         if len(quote) < min(4, len(ref['body'].strip())) or quote not in ' '.join(ref['body'].split()):
+            continue
+        if category == 'loot' and any(quote in ' '.join(detail.split()) for detail in ref.get('trackedLoot', ())):
+            untracked_count -= 1
             continue
         try:
             fields = clean_fields(category, observation.get('fields'))
@@ -311,7 +328,7 @@ def parse_observations(text, refs, context):
             local_key = None
         if fields and (entry_id or fields.get('title') or local_key):
             verified.append((entry_id, category, fields, ref, local_key))
-    if observations and not verified:
+    if untracked_count and not verified:
         raise ValueError('No adventure record observations matched their sources')
     return sorted(verified, key=lambda update: source_order(update[3]))
 

@@ -12,6 +12,16 @@
   const empty={loot:'Loot will appear here when it comes up in play.',npc:'NPCs the party meets will appear here.',encounter:'Encounters will appear here as the party faces them.'};
   const normalize=text=>String(text??'').trim().toLowerCase().replace(/\s+/g,' ');
   const title=entry=>entry.fields.title||'Combat encounter';
+  const renderLootItem=(item,esc)=>{
+    const [sighting,...updates]=item.details;
+    const sources=[...new Set(item.details.map(detail=>detail.messageId).filter(Boolean))];
+    return `<article class="note-card adventure-record">
+      <strong>${esc(sighting.text)}</strong><p class="record-status">${esc(item.status)}</p>
+      ${updates.map(detail=>`<p class="record-details">${esc(detail.text)}</p>`).join('')}
+      ${sources.length?`<details class="record-sources"><summary>Sources (${sources.length})</summary><ul>${sources.map((id,index)=>
+        `<li><button class="btn small" type="button" data-source="message-${esc(id)}">${sources.length===1?'View narration':`Narration ${index+1}`}</button></li>`).join('')}</ul></details>`:''}
+    </article>`;
+  };
   const recordLabel=source=>{
     const kind=source.kind==='combat_outcome'?'Combat report':source.kind==='combat_correction'?'Combat correction':'Narration';
     const date=new Date(source.createdAt);
@@ -127,15 +137,17 @@
       lastNotes=notes;
       const recordState=save()?.adventureRecords;
       const all=entries();
+      const loot=save()?.lootJournal||[];
       const matches=noteMatches(all,notes);
       const categories=Object.keys(empty).filter(category=>panel.querySelector(`[data-record-category="${category}"]`));
-      const key=JSON.stringify([all,notes,canEdit()]);
+      const key=JSON.stringify([all,loot,notes,canEdit()]);
       if(key!==listKey){
         listKey=key;
         for(const category of categories){
           const list=panel.querySelector(`[data-record-category="${category}"]`);
-          list.innerHTML=all.filter(entry=>entry.category===category).map(entry=>renderEntry(entry,matches.get(entry.id))).join('')
-            ||`<p class="muted">${esc(empty[category])}</p>`;
+          const tracked=category==='loot'?loot.map(item=>renderLootItem(item,esc)):[];
+          const records=all.filter(entry=>entry.category===category).map(entry=>renderEntry(entry,matches.get(entry.id)));
+          list.innerHTML=[...tracked,...records].join('')||`<p class="muted">${esc(empty[category])}</p>`;
         }
         const selected=button=>getEntry(button.closest('[data-record]').dataset.record);
         panel.querySelectorAll('[data-record-edit]').forEach(button=>button.onclick=()=>{
@@ -180,5 +192,5 @@
     return {refresh};
   };
 
-  return {mount,noteMatches};
+  return {mount,noteMatches,renderLootItem};
 });

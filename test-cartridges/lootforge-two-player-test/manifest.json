@@ -1,0 +1,15 @@
+{
+  "format": "tableforge-adventure",
+  "formatVersion": 1,
+  "id": "tidekeepers-locker-lootforge-test",
+  "title": "The Tidekeeper's Locker",
+  "adventureVersion": "1.0.0",
+  "generator": {
+    "name": "TableForge test cartridge"
+  },
+  "resources": {
+    "module": "module.md",
+    "runData": "run-data.json",
+    "stage3Prompt": "stage3-run-prompt-v2.8.0.md"
+  }
+}

@@ -2,6 +2,7 @@
 import json
 import uuid
 
+import treasure
 import passive_discovery
 
 TIMEOUT = 180
@@ -47,6 +48,7 @@ def context(state, question, images=None, *, character):
               'publicOutcomes': [e['body'] for e in state.get('events', [])
                                  if e['kind'] in ('combat_outcome', 'combat_correction')],
               'characterRenames': [e['body'] for e in state.get('events', []) if e['kind'] == 'character_rename']}
+    result['knownLoot'] = treasure.public_context(state.get('events', []))
     result['passiveDiscoveries'] = list(passive_discovery.published(state.get('events', [])).values())[-20:]
     if images:
         result['questionImages'] = [{'mime': image['mime'], 'data': image['data']} for image in images]
