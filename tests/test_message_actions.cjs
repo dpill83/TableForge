@@ -1,6 +1,6 @@
 const assert=require('node:assert/strict');
 const {test}=require('node:test');
-const {groupsFor,canChoose,appendText}=require('../web/js/message-actions.js');
+const {groupsFor,canChoose,appendText,copyText}=require('../web/js/message-actions.js');
 
 const choices={beat:2,groups:[
   {playerId:'first',options:[{letter:'A',text:'I help the crew.'}]},
@@ -55,4 +55,13 @@ test('appending preserves draft text and does not mutate the save or Ready',()=>
   assert.equal(appendText('I talk with the crew.','I keep watch.'),'I talk with the crew.\nI keep watch.');
   assert.equal(appendText('I talk with the crew.\n','I keep watch.'),'I talk with the crew.\nI keep watch.');
   assert.equal(JSON.stringify(state),before);
+});
+
+test('copied messages start with who said them',()=>{
+  assert.equal(copyText({name:'AI-DM',body:'The door creaks open.\n'}),'AI-DM: The door creaks open.');
+  assert.equal(copyText({name:'George',body:'I check for traps.'}),'George: I check for traps.');
+  assert.equal(copyText({name:'Viktor',body:'Can I see the ledge?',ooc:{status:'complete',answer:'Yes, from the doorway.'}}),
+    'Viktor: Can I see the ledge?\n\nAI-DM (OOC): Yes, from the doorway.');
+  assert.equal(copyText({name:'Viktor',body:'Can I see it?',ooc:{status:'pending'}}),'Viktor: Can I see it?');
+  assert.equal(copyText({name:'George',body:''}),'George');
 });

@@ -15,6 +15,13 @@ const TableForgeMessageActions = (() => {
       message.choices.beat===table.save.beat);
   };
   const appendText=(draft,text)=>draft?draft+(draft.endsWith('\n')?'':'\n')+text:text;
-  return {copyIcon,checkIcon,errorIcon,groupsFor,canChoose,appendText};
+  // Copied messages start with who said it, so a pasted excerpt still reads as a conversation.
+  const copyText=message=>{
+    const said=(name,body)=>{const text=String(body||'').trim();return text?`${name}: ${text}`:name;};
+    let text=said(message.name||'Unknown',message.body);
+    if(message.ooc?.status==='complete')text+='\n\n'+said('AI-DM (OOC)',message.ooc.answer);
+    return text;
+  };
+  return {copyIcon,checkIcon,errorIcon,groupsFor,canChoose,appendText,copyText};
 })();
 if(typeof module!=='undefined')module.exports=TableForgeMessageActions;
