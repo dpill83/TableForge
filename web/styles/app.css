@@ -1112,6 +1112,13 @@ a.btn{text-decoration:none;display:inline-flex;align-items:center}
 .token-images img{width:100%;height:100%;object-fit:contain}
 .token-images input:checked+span{border-color:#fff3dc;box-shadow:0 0 0 2px var(--accent)}
 .token-images input:focus-visible+span{outline:2px solid var(--accent);outline-offset:2px}
+.token-image-sources{display:flex;flex-wrap:wrap;gap:6px}
+.token-cartridge{display:grid;grid-template-columns:repeat(auto-fill,minmax(84px,1fr));gap:6px;margin:8px 0;max-height:220px;overflow:auto;padding:3px}
+.token-cartridge p{grid-column:1/-1;margin:0}
+.token-cartridge-pick{display:grid;gap:4px;padding:4px;border:2px solid var(--border2);border-radius:8px;background:#101318;color:var(--muted);font-size:11px;cursor:pointer;text-align:center}
+.token-cartridge-pick:hover,.token-cartridge-pick:focus-visible{border-color:var(--accent)}
+.token-cartridge-pick img{width:100%;aspect-ratio:1;object-fit:contain}
+.token-cartridge-pick span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .map-marker.selected{z-index:3}
 .map-marker.selected .map-marker-face,.map-marker:focus-visible .map-marker-face{outline:3px solid #fff3dc;outline-offset:3px}
 .map-marker:focus-visible{outline:none}
