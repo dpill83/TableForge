@@ -856,16 +856,18 @@
     const area=(shape,classes)=>{
       const drawn=TableForgeShapes.outline(shape,grid,size),color=TableForgeMap.COLORS[shape.props.color]||TableForgeMap.COLORS.red;
       const style=`class="area${classes}" fill="${color}" stroke="${color}"`;
-      let body,middle;
+      let tag,geometry,middle;
       if(drawn.circle){
-        middle=at(drawn.circle);body=`<circle ${style} cx="${middle.x}" cy="${middle.y}" r="${drawn.circle.r*view.scale}"/>`;
+        middle=at(drawn.circle);tag='circle';geometry=`cx="${middle.x}" cy="${middle.y}" r="${drawn.circle.r*view.scale}"`;
         middle={x:middle.x,y:middle.y-Math.min(drawn.circle.r*view.scale/2,40)};
       }else{
         const points=drawn.points.map(at);
-        body=`<polygon ${style} points="${points.map(p=>`${p.x},${p.y}`).join(' ')}"/>`;
+        tag='polygon';geometry=`points="${points.map(p=>`${p.x},${p.y}`).join(' ')}"`;
         middle={x:points.reduce((sum,p)=>sum+p.x,0)/points.length,y:points.reduce((sum,p)=>sum+p.y,0)/points.length};
       }
-      return body+label(middle,TableForgeShapes.describe(shape.props));
+      // An attached area's start can be covered by a token. Its outline is another way to select it.
+      const hit=shape.props.attachedTo?`<${tag} class="map-area-hit" data-map-area="${esc(shape.id)}" ${geometry}/>`:'';
+      return `<${tag} ${style} ${geometry}/>`+label(middle,TableForgeShapes.describe(shape.props))+hit;
     };
     let html='',over='';
     if(grid){
@@ -990,6 +992,7 @@
     const id=mapView.selected,shape=shapeNow(id),to=$('mapShapeAttach').value||null;
     if(shape&&(shape.props.attachedTo??null)!==to)editShape(id,{attachedTo:to});
   };
+  $('mapShapeDetach').onclick=()=>editShape(mapView.selected,{attachedTo:null});
   $('mapShapeFeet').onchange=()=>{
     const field=$('mapShapeFeet'),feet=Number(field.value),id=field.dataset.shape;
     if(field.value.trim()&&feet>=1&&feet<=1000)return editShape(id,{feet});
@@ -1052,7 +1055,7 @@
     $('mapSelect').disabled=!assets.length;
     if(mapUi.assetShown!==(current?.id||null)){mapUi.assetShown=current?.id||null;setMapTool(null);}
     mapView.setImage(current?.url||null);
-    // Shape dots are drawn above tokens (see the stylesheet), so a circle under a creature can still be grabbed.
+    // Loose shapes have dots above tokens. Attached shapes can also be selected by their outlines.
     const areas=current&&mapGridNow()?mapShapes().map(shownShape).map(carried):[];
     const markers=current?[...areas.map(shapeHandle),...mapPieces().map(piece=>({...shownPiece(piece),step:tokenStep}))].map(piece=>({...piece,...heldMove(piece.id,current.id)?.point})):[];
     const chosenArea=areas.find(shape=>shape.id===mapView.selected);
@@ -1101,13 +1104,15 @@
     $('mapUndo').title=undoLabel+' (Ctrl+Z)';$('mapUndo').setAttribute('aria-label',undoLabel);
     const selected=markers.find(marker=>marker.id===mapView.selected)||null;
     $('mapSelection').classList.toggle('hidden',!selected);
+    const selectedShape=selected?.kind==='shape'?shapeNow(selected.id):null;
+    $('mapShapeDetach').classList.toggle('hidden',!selectedShape?.props.attachedTo);
     if(selected){
-      const area=selected.kind==='shape';
+      const area=!!selectedShape;
       $('mapSelectionName').textContent=selected.name||selected.props.label||'Unnamed token';
       for(const id of ['mapLock','mapDead','mapConditions'])$(id).classList.toggle('hidden',area);
       for(const id of ['mapShapeSize','mapShapeRecolor','mapShapeAttachBox'])$(id).classList.toggle('hidden',!area);
       if(area){
-        const shape=shapeNow(selected.id),feet=$('mapShapeFeet');
+        const shape=selectedShape,feet=$('mapShapeFeet');
         feet.step=String(mapGridNow().feet);
         // A number being typed is left alone while the map updates around it.
         if(document.activeElement!==feet||feet.dataset.shape!==shape.id){feet.value=String(shape.props.feet);feet.dataset.shape=shape.id;}
@@ -1121,12 +1126,13 @@
       $('mapDead').textContent=selected.props.dead?'Revive':'Dead';
       for(const id of ['mapEdit','mapDuplicate'])$(id).classList.toggle('hidden',selected.kind!=='marker');
       $('mapRemove').classList.toggle('hidden',selected.kind==='character');
-      // A token's attached areas are chosen here, since their dots sit under it.
-      const riders=area?[]:mapShapes().filter(shape=>shape.props.attachedTo===selected.id);
+      $('mapRemove').textContent=area?'Remove shape':'Remove';
+      // The token also offers a way to select a shape whose outline is covered or off screen.
+      const riders=area?[]:areas.filter(shape=>shape.props.attachedTo===selected.id);
       const ridersKey=riders.map(shape=>shape.id+':'+TableForgeShapes.describe(shape.props)).join();
       if($('mapAttachedAreas').dataset.key!==ridersKey){
         $('mapAttachedAreas').dataset.key=ridersKey;
-        $('mapAttachedAreas').innerHTML=riders.map(shape=>`<button class="btn small" type="button" data-shape="${esc(shape.id)}" title="Select this attached area">${esc(TableForgeShapes.describe(shape.props))}</button>`).join('');
+        $('mapAttachedAreas').innerHTML=riders.map(shape=>`<button class="btn small" type="button" data-shape="${esc(shape.id)}" title="Edit this attached shape">Edit ${esc(TableForgeShapes.describe(shape.props))}</button>`).join('');
       }
       $('mapAttachedAreas').classList.toggle('hidden',!riders.length);
       $('mapTurn').classList.toggle('hidden',area||!s.turnOrder||listedInTurns(selected,current.id));
@@ -1246,7 +1252,10 @@
   };
   $('mapAddToken').onclick=()=>markerForm(null);
   $('mapEdit').onclick=()=>{const marker=selectedMarker();if(marker)markerForm(marker);};
-  $('mapAttachedAreas').onclick=event=>{const id=event.target.closest('[data-shape]')?.dataset.shape;if(id)mapView.select(id);};
+  $('mapAttachedAreas').onclick=event=>{
+    const item=mapView.item(event.target.closest('[data-shape]')?.dataset.shape);
+    if(item){mapView.select(item.id);mapView.hold(item);}
+  };
   $('mapLock').onclick=()=>changeSelected(marker=>({op:'update',objectId:marker.id,props:{locked:!marker.props.locked}}),'Couldn’t change the lock');
   // Marks are what the table says about a creature; nothing here has rules effects.
   const conditionsForm=(name,marks,save)=>{
@@ -1407,7 +1416,7 @@
     if(!state.pilot)return;
     const saveId=state.save?.save.id,assetId=sharedMap().assetId,image=$('mapImage');if(!saveId||!assetId||!state.identity)return;
     if(deployedParty().length){
-      modal(`<h3>Gather party?</h3><p>Everyone’s character tokens become one party token again, at the middle of where they stand now.</p><div class="actions"><button class="btn" data-close>Cancel</button><button class="btn warn" id="confirmGather">Gather party</button></div>`);
+      modal(`<h3>Gather party?</h3><p>Everyone’s character tokens become one party token again, at the middle of where they stand now. Shapes attached to those tokens detach and stay in place.</p><div class="actions"><button class="btn" data-close>Cancel</button><button class="btn warn" id="confirmGather">Gather party</button></div>`);
       $('confirmGather').onclick=()=>{$('modalRoot').replaceChildren();partyAction(saveId,{op:'gather',assetId,...snapRequest()},'Couldn’t gather the party');};
       return;
     }
@@ -1680,7 +1689,7 @@
     try{TableForgeSavedPortrait.remember(localStorage,s.players.find(p=>p.id===state.identity)?.portraitUrl);}catch{/* Not remembered. */}
     $('illustrateScene').disabled=!state.identity||!s.messages.some(m=>m.kind==='ai');
     // Rebuild the feed only when its content changes, so Ready/typing updates keep the reading position.
-    const feed=$('feed'),feedKey=JSON.stringify([s.save.id,state.identity,canRead,s.messages.map(m=>[m.id,m.body.length,m.ooc,m.choices,m.image_id,!!s.images?.some(i=>i.id===m.image_id),s.attachments?.filter(a=>a.messageId===m.id).map(a=>`${a.id}:${!!a.inMaps}`).join()]),state.pilot,s.players.map(p=>[p.id,p.character,p.portraitUrl]),s.events.filter(e=>['adventure_start','combat_outcome','combat_skipped','combat_override','combat_correction','character_rename','adventure_wrapup'].includes(e.kind)),pendingTravelOffer(s),pendingEnding(s)]);
+    const feed=$('feed'),feedKey=JSON.stringify([s.save.id,state.identity,canRead,s.messages.map(m=>[m.id,m.body.length,m.ooc,m.choices,m.image_id,!!s.images?.some(i=>i.id===m.image_id),s.attachments?.filter(a=>a.messageId===m.id).map(a=>`${a.id}:${!!a.inMaps}`).join()]),state.pilot,s.players.map(p=>[p.id,p.character,p.portraitUrl]),s.events.filter(e=>['adventure_start','combat_outcome','combat_skipped','combat_override','combat_correction','character_rename','asset_shared','adventure_wrapup'].includes(e.kind)),pendingTravelOffer(s),pendingEnding(s)]);
     const feedChanged=feedKey!==state.feedKey,sameSave=state.feedSaveId===s.save.id,previousIds=new Set(state.feedKey?[...$('feedInner').children].map(el=>el.id):[]);
     const followLatest=state.followLatest!==false;
     if(feedChanged){
@@ -1693,7 +1702,7 @@
       try{const detail=JSON.parse(e.body);overrides.set(detail.messageId,{...detail,playerId:e.player_id});}catch(error){console.error(error);}
     }
     const character=id=>s.players.find(p=>p.id===id)?.character||'A player';
-    const combatEvents=(s.events||[]).filter(e=>['adventure_start','combat_outcome','combat_skipped','combat_override','combat_correction','character_rename','adventure_wrapup'].includes(e.kind));
+    const combatEvents=(s.events||[]).filter(e=>['adventure_start','combat_outcome','combat_skipped','combat_override','combat_correction','character_rename','asset_shared','adventure_wrapup'].includes(e.kind));
     let combatEventIndex=0;
     const appendCombatEvent=e=>{
       const row=document.createElement('div');row.className='message combat-event';row.id='event-'+e.id;
@@ -1709,6 +1718,17 @@
           setTimeout(()=>{button.innerHTML=TableForgeMessageActions.copyIcon;},1200);
         };
         row.dataset.searchText=('adventure complete '+(detail.text||'')).toLowerCase();
+        $('feedInner').append(row);return;
+      }
+      if(e.kind==='asset_shared'){
+        // A Pilot sent a GM Map image to the table. It is revealed, so anyone can open it or put it on the table map.
+        let detail={};try{detail=JSON.parse(e.body);}catch(error){console.error(error);}
+        const name=mapAssetName({path:String(detail.name||'Image')});
+        row.classList.add('shared-image');
+        row.innerHTML=`<div class="avatar">🗺</div><div><div class="message-head"><strong>${esc(character(e.player_id))} shared ${esc(name)}</strong>${chatTime(e.created_at)}</div><div class="message-body"></div><div class="message-actions"><button class="btn small" type="button">Show on table map</button></div></div>`;
+        row.querySelector('.message-body').append(chatImageThumbnail(`/api/saves/${encodeURIComponent(s.save.id)}/shared-images/${encodeURIComponent(e.id)}?playerId=${encodeURIComponent(state.identity||'')}`,name));
+        row.querySelector('.message-actions button').onclick=()=>showOnTableMap(detail.assetId);
+        row.dataset.searchText=(character(e.player_id)+' shared '+name).toLowerCase();
         $('feedInner').append(row);return;
       }
       if(e.kind==='character_rename'){
@@ -2948,7 +2968,7 @@
     catch(error){return notify(error);}
     const items=result.assets.map(asset=>{
       const name=mapAssetName(asset);
-      const actions=pilot?[asset.revealed?'':'<button class="btn primary reveal-asset">Reveal to players</button>',asset.added?'<button class="btn remove-map">Remove</button>':''].join(''):'';
+      const actions=pilot?[asset.revealed?'':'<button class="btn primary reveal-asset">Reveal to players</button>','<button class="btn share-asset" title="Reveal it and post it in the chat for everyone">Send to table</button>',asset.added?'<button class="btn remove-map">Remove</button>':''].join(''):'';
       const show=asset.revealed?'<button class="btn table-map-asset">Show on table map</button>':'';
       return `<section class="note-card" data-asset="${esc(asset.id)}" data-name="${esc(name)}"><div class="row"><strong>${esc(name)}</strong><span>${asset.revealed?'Revealed':pilot?'Pilot only':''}</span></div>${asset.added?`<div class="muted">Added during play by ${esc(asset.addedBy)} · ${esc(new Date(asset.addedAt).toLocaleString())}</div>`:''}<img src="${esc(asset.url)}" alt="${esc(name)}" style="display:block;max-width:100%;max-height:65vh;margin:12px auto">${actions||show?`<div class="actions">${actions}${show}</div>`:''}</section>`;
     }).join('');
@@ -2972,6 +2992,13 @@
     }
     $('modalRoot').querySelectorAll('.table-map-asset').forEach(button=>button.onclick=()=>{
       const assetId=button.closest('[data-asset]').dataset.asset;$('modalRoot').replaceChildren();showOnTableMap(assetId);
+    });
+    $('modalRoot').querySelectorAll('.share-asset').forEach(button=>button.onclick=async()=>{
+      const card=button.closest('[data-asset]');
+      if(!confirm(`Show "${card.dataset.name}" to everyone in the chat?${card.querySelector('.reveal-asset')?' This also reveals it to players.':''}`))return;
+      button.disabled=true;
+      try{state.save=await request(`saves/${saveId}/assets/${card.dataset.asset}/share`,{playerId:state.identity,pilot:true});$('modalRoot').replaceChildren();render();}
+      catch(error){button.disabled=false;notify(error);}
     });
     $('modalRoot').querySelectorAll('.reveal-asset').forEach(button=>button.onclick=async()=>{
       const assetId=button.closest('[data-asset]').dataset.asset;

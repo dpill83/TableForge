@@ -27,7 +27,7 @@ def export_chat(conn, save_id):
             body = narration_choices.public_body(body, json.loads(row['choices_json']), players)
         entries.append((row['created_at'], 1, row['id'], row['session_id'], 'message', label, body))
     for row in conn.execute(
-            "SELECT * FROM session_events WHERE save_id=? AND kind IN ('combat_started','combat_outcome','combat_correction','character_rename','adventure_wrapup') "
+            "SELECT * FROM session_events WHERE save_id=? AND kind IN ('combat_started','combat_outcome','combat_correction','character_rename','asset_shared','adventure_wrapup') "
             "ORDER BY id", (save_id,)):
         if row['kind'] == 'combat_started':
             label = 'Combat started'
@@ -36,6 +36,13 @@ def export_chat(conn, save_id):
         elif row['kind'] == 'adventure_wrapup':
             entries.append((row['created_at'], 0, row['id'], row['session_id'], row['kind'], 'Adventure complete',
                             json.loads(row['body']).get('text', '')))
+            continue
+        elif row['kind'] == 'asset_shared':
+            # The picture stays in the save; the export names it.
+            name = json.loads(row['body']).get('name') or 'an image'
+            label = characters.get(row['player_id'], 'A player') + ' — Shared an image'
+            entries.append((row['created_at'], 0, row['id'], row['session_id'], row['kind'], label,
+                            re.sub(r'\.(png|jpe?g|webp|gif)$', '', name.split('/')[-1], flags=re.I)))
             continue
         else:
             label = characters.get(row['player_id'], 'A player') + (

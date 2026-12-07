@@ -705,6 +705,37 @@ class DeployTest(unittest.TestCase):
         server.initialize()
         self.assertEqual(sorted(self.objects()), sorted(self.ids()))
 
+    def test_gather_detaches_areas_in_place_and_redeploy_does_not_attach_them_again(self):
+        self.deploy()
+        character = self.ids()[0]
+        self.act('grid', grid={'size': 0.1, 'feet': 5, 'x': 0, 'y': 0})
+        self.act('create', objectId='dragon-token', x=0.7, y=0.7)
+        for area, token in (('party-area', character), ('removed-area', character), ('dragon-area', 'dragon-token')):
+            self.act('shape', objectId=area, x=0.5, y=0.5,
+                     props={'shape': 'circle', 'feet': 10, 'angle': 0, 'color': 'red'})
+            self.act('update', objectId=area, props={'attachedTo': token})
+        self.act('remove', objectIds=['removed-area'])
+        self.act('move', objectId=character, x=0.6, y=0.6)
+        before = self.objects()['party-area']
+        self.act('gather')
+        gathered = self.objects()
+        self.assertEqual(gathered['party-area']['props'], {**before['props'], 'attachedTo': None, 'offset': None})
+        self.assertEqual((gathered['party-area']['x'], gathered['party-area']['y']), (before['x'], before['y']))
+        self.assertEqual(gathered['dragon-area']['props']['attachedTo'], 'dragon-token')
+        self.assertNotIn('removed-area', gathered)
+
+        # A save gathered before this fix could still have the old attachment in storage.
+        with server.LOCK, server.db() as conn:
+            conn.execute('UPDATE map_objects SET props=? WHERE save_id=? AND asset_id=? AND id=?',
+                         (json.dumps(before['props']), self.save_id, self.upper, 'party-area'))
+        self.act('deploy')
+        self.act('move', objectId=character, x=0.3, y=0.3)
+        self.act('restore', objectIds=['removed-area'])
+        redeployed = self.objects()
+        self.assertIsNone(redeployed['party-area']['props']['attachedTo'])
+        self.assertIsNone(redeployed['removed-area']['props']['attachedTo'])
+        self.assertEqual((redeployed['party-area']['x'], redeployed['party-area']['y']), (before['x'], before['y']))
+
     def test_character_tokens_can_be_locked_but_not_rewritten_or_removed(self):
         self.deploy()
         mine = self.ids()[0]

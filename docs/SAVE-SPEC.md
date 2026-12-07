@@ -684,6 +684,8 @@ An attached area also keeps `offset`, its `[x, y]` distance from the token, set
 when it is attached or moved by itself. When the token moves, the server puts the
 area at the token plus that offset, stopping at the map's edge, so undoing a move
 returns it exactly. A missing or removed token leaves the area where it is.
+Gathering the party clears attachments to its character tokens in place.
+Redeploying also clears any older attachments to the returning characters.
 
 Pictures uploaded for creature tokens are kept in `token_images`, one row per
 save and image, named by the SHA-256 of its bytes, so the same picture is stored
