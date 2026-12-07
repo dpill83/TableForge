@@ -182,3 +182,27 @@ test('pressing a token hands it the keyboard, and a press elsewhere takes it bac
   const field={};page.activeElement=field;press({});
   assert.equal(page.activeElement,field);
 });
+
+test('an attached area outline selects its handle and can still be used to pan the map',()=>{
+  const area={id:'area'},token={id:'dragon',position:{x:0.5,y:0.5},element:{classList:{add(){},remove(){}}}};
+  const outline={closest:()=>({dataset:{mapArea:'area'}})};
+  const focused=[],moves=[],pans=[];
+  const view=Object.assign(Object.create(TableMapView.prototype),{items:new Map([['area',area],['dragon',token]]),
+    pointers:new Map(),stage:{setPointerCapture(){}},view:{x:0,y:0},ready:()=>true,local:event=>event.at,
+    hit:target=>target===token.element?token:null,select(id){this.selected=id;},hold(item){focused.push(item.id);},
+    onMove(...args){moves.push(args);},setView(next){pans.push(next);}});
+  const event=(target,at={x:10,y:10})=>({pointerId:1,button:0,pointerType:'mouse',target,at,preventDefault(){}});
+  view.pointerDown(event(token.element));
+  assert.equal(view.drag.item,token);
+  view.pointerUp({...event(token.element),type:'pointerup'});
+  view.pointerDown(event(outline));
+  assert.equal(view.selected,'dragon');
+  view.pointerUp({...event(outline),type:'pointerup'});
+  assert.equal(view.selected,'area');
+  assert.deepEqual(focused,['dragon','area']);
+  view.pointerDown(event(outline));
+  view.pointerMove(event(outline,{x:25,y:20}));
+  view.pointerUp({...event(outline),type:'pointerup'});
+  assert.deepEqual(pans,[{x:15,y:10}]);
+  assert.deepEqual(moves,[]);
+});

@@ -683,6 +683,16 @@ def _deployed(conn, save_id, asset_id):
     return [row for row in _active(conn, save_id, asset_id) if row['kind'] == CHARACTER]
 
 
+def _detach_character_areas(conn, save_id, asset_id, character_ids, player_id, stamp):
+    # Include removed areas so restoring one cannot revive an old attachment.
+    rows = conn.execute('SELECT * FROM map_objects WHERE save_id=? AND asset_id=? AND kind=?',
+                        (save_id, asset_id, SHAPE)).fetchall()
+    for row in rows:
+        props = json.loads(row['props'])
+        if props.get('attachedTo') in character_ids:
+            _set_props(conn, row, {**props, 'attachedTo': None, 'offset': None}, player_id, stamp)
+
+
 def _put(conn, save_id, asset_id, object_id, kind, x, y, props, player_id, stamp):
     """Add an object, or bring a removed one back at a new place."""
     conn.execute('INSERT INTO map_objects (save_id,asset_id,id,kind,x,y,props,created_by,updated_by,updated_at) '
@@ -728,6 +738,8 @@ def _deploy(conn, save_id, asset_id, player_id, payload, stamp):
     if grid:
         # The ring starts at least a square wide, so most settle apart by themselves.
         step = max(step, grid['size'])
+    # Earlier saves can still have areas attached to characters already gathered.
+    _detach_character_areas(conn, save_id, asset_id, {CHARACTER_ID + member for member in players}, player_id, stamp)
     _hide(conn, party, player_id, stamp)
     taken = []
     for member, (x, y) in zip(players, _ring((party['x'], party['y']), len(players), step, aspect)):
@@ -748,6 +760,7 @@ def _gather(conn, save_id, asset_id, player_id, payload, stamp):
     grid = _snap_grid(conn, save_id, asset_id, payload)
     if grid:
         x, y = _settle(grid, x, y, 1, _aspect(payload))
+    _detach_character_areas(conn, save_id, asset_id, {row['id'] for row in characters}, player_id, stamp)
     for row in characters:
         _hide(conn, row, player_id, stamp)
     _put(conn, save_id, asset_id, PARTY, PARTY, x, y, {}, player_id, stamp)
