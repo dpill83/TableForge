@@ -567,6 +567,14 @@
     button.textContent=state.feedHasNew?'New messages · Jump to latest ↓':'Back to latest ↓';
   };
   const scrollFeedToLatest=()=>{$('feed').scrollTop=$('feed').scrollHeight;state.followLatest=true;syncJumpLatest();};
+  // Follow a new or growing reply without pushing its start off screen (see readingTop).
+  const followReply=(row,before=$('feed').scrollTop)=>{
+    const feed=$('feed');
+    const rowTop=row.getBoundingClientRect().top-feed.getBoundingClientRect().top+feed.scrollTop;
+    feed.scrollTop=TableForgeLayout.readingTop({rowTop,before,scrollHeight:feed.scrollHeight,clientHeight:feed.clientHeight});
+    state.followLatest=feedAtBottom();
+    syncJumpLatest();
+  };
 
   // The live row sits outside saved history. Save polling stays authoritative.
   let narrationView=null;
@@ -590,7 +598,7 @@
     const failure=event?.status==='failed'?'The AI-DM narration was discarded.':'';
     if(status.textContent!==failure)status.textContent=failure;
     if(changed&&text){
-      if(state.followLatest!==false)scrollFeedToLatest();
+      if(state.followLatest!==false)followReply(row);
       else{state.feedHasNew=true;syncJumpLatest();}
     }
   };
@@ -1634,6 +1642,9 @@
     const canRead=!!s.activity?.readAloud&&s.players.some(p=>p.id===state.identity);
     const scope=canRead?s.save.id+'/'+state.identity:null;
     if(scope!==readAloudScope){readAloudScope=scope;readAloud.stop();}
+    // Read before the live reply is hidden: removing it can pull the scroll position
+    // up into older history, and the saved reply should open where the live one was read.
+    const feedTop=$('feed').scrollTop;
     syncNarrationView();
     renderNarration();
     restoreTableMap();syncCombatLayout();syncTableMap();renderTurns();
@@ -1649,7 +1660,7 @@
     const followLatest=state.followLatest!==false;
     if(feedChanged){
     state.feedKey=feedKey;
-    const top=feed.scrollTop;
+    const top=state.followLatest===false?feedTop:feed.scrollTop;
     $('feedInner').replaceChildren();
     const overrides=new Map();
     for(const e of s.events||[]){
@@ -1779,7 +1790,10 @@
     const added=s.messages.filter(m=>!previousIds.has('message-'+m.id));
     if(sameSave&&document.hidden&&aiNotificationsEnabled())added.filter(m=>m.kind==='ai').forEach(announceAIMessage);
     state.feedSaveId=s.save.id;
-    if(followLatest||!previousIds.size||added.some(m=>m.player_id&&m.player_id===state.identity&&m.kind!=='ai')) scrollFeedToLatest();
+    const reply=added.find(m=>m.kind==='ai'),own=added.some(m=>m.player_id&&m.player_id===state.identity&&m.kind!=='ai');
+    if(!previousIds.size||own)scrollFeedToLatest();
+    else if(followLatest&&reply)followReply($('message-'+reply.id),top);
+    else if(followLatest)scrollFeedToLatest();
     else{feed.scrollTop=top;if(added.length)state.feedHasNew=true;syncJumpLatest();}
     feedAnchor.capture();
     }
