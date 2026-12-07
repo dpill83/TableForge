@@ -1701,7 +1701,7 @@
         const name=mapAssetName({path:String(detail.name||'Image')});
         row.classList.add('shared-image');
         row.innerHTML=`<div class="avatar">🗺</div><div><div class="message-head"><strong>${esc(character(e.player_id))} shared ${esc(name)}</strong>${chatTime(e.created_at)}</div><div class="message-body"></div><div class="message-actions"><button class="btn small" type="button">Show on table map</button></div></div>`;
-        row.querySelector('.message-body').append(chatImageThumbnail(`/api/saves/${encodeURIComponent(s.save.id)}/assets/${encodeURIComponent(detail.assetId)}?playerId=${encodeURIComponent(state.identity||'')}`,name));
+        row.querySelector('.message-body').append(chatImageThumbnail(`/api/saves/${encodeURIComponent(s.save.id)}/shared-images/${encodeURIComponent(e.id)}?playerId=${encodeURIComponent(state.identity||'')}`,name));
         row.querySelector('.message-actions button').onclick=()=>showOnTableMap(detail.assetId);
         row.dataset.searchText=(character(e.player_id)+' shared '+name).toLowerCase();
         $('feedInner').append(row);return;

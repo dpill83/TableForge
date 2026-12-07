@@ -2,6 +2,8 @@
 import base64
 import json
 import unittest
+import urllib.error
+import urllib.request
 
 import ai
 import chat_export
@@ -80,6 +82,27 @@ class ShareAssetTest(unittest.TestCase):
         state = self.share(added['assetId'])
         self.assertEqual(json.loads(self.kinds(state, server.ASSET_SHARED)[0]['body'])['name'], 'Lower caves')
         self.assertIn(added['assetId'], self.visible(self.second))
+
+    def fetch(self, path):
+        with urllib.request.urlopen(self.base + path) as response:
+            return response.read()
+
+    def test_the_chat_keeps_a_shared_image_after_its_map_is_removed(self):
+        self.prepare()
+        added = self.api(f'/api/saves/{self.save_id}/maps', {
+            'playerId': self.first, 'pilot': True, 'name': 'Lower caves',
+            'image': {'mime': 'image/png', 'data': base64.b64encode(PNG).decode()}})
+        shared = self.kinds(self.share(added['assetId']), server.ASSET_SHARED)[0]
+        cartridge = self.kinds(self.share(self.upper), server.ASSET_SHARED)[-1]
+        self.api(f'/api/saves/{self.save_id}/maps/{added["assetId"]}/remove', {'playerId': self.first, 'pilot': True})
+        self.assertNotIn(added['assetId'], self.visible(self.second))
+        url = f'/api/saves/{self.save_id}/shared-images/{{}}?playerId={self.second}'
+        self.assertEqual(self.fetch(url.format(shared['id'])), PNG)
+        self.assertEqual(self.fetch(url.format(cartridge['id'])), b'\x89PNG\r\n\x1a\nupper')
+        # Only shares, only for this table's players.
+        for path in (url.format(9999), f'/api/saves/{self.save_id}/shared-images/{shared["id"]}?playerId=stranger'):
+            with self.assertRaises(urllib.error.HTTPError):
+                self.fetch(path)
 
 
 if __name__ == '__main__':
