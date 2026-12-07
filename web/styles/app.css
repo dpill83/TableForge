@@ -992,16 +992,37 @@ a.btn{text-decoration:none;display:inline-flex;align-items:center}
 
 /* Shared table map: a panel beside chat. */
 .map-panel{
-  grid-column:3;grid-row:1/-1;position:relative;min-width:0;min-height:0;display:grid;grid-template-rows:auto auto minmax(0,1fr) auto;
+  grid-column:3;grid-row:1/-1;position:relative;min-width:0;min-height:0;display:grid;grid-template-rows:minmax(0,1fr) auto;
   background:#0b0d10;border-left:1px solid var(--border)
 }
 .map-panel.hidden{display:none}
-.map-head{grid-row:1}
-.map-tools{grid-row:2}
-.map-stage,.turn-panel{grid-row:3;grid-column:1}
-.map-status{grid-row:4}
-.map-head{display:flex;gap:6px;align-items:center;padding:8px;border-bottom:1px solid var(--border);min-width:0}
-.map-head select{flex:1;min-width:0;width:auto}
+/* The map fills the panel; tools float over it (a tool rail, the chosen tool's options, Pilot setup). */
+.map-stage,.turn-panel,.map-rail,.map-options{grid-row:1;grid-column:1}
+.map-status{grid-row:2}
+.map-rail{
+  align-self:center;justify-self:start;z-index:6;margin:10px;padding:5px;display:flex;flex-direction:column;gap:4px;
+  max-height:calc(100% - 20px);overflow-y:auto;
+  background:rgba(14,17,22,.94);border:1px solid var(--border2);border-radius:12px;box-shadow:0 8px 24px rgba(0,0,0,.45)
+}
+.map-rail-btn{width:38px;height:38px;flex:none;display:grid;place-items:center;padding:0;border:1px solid transparent;border-radius:9px;background:none;color:var(--text);cursor:pointer}
+.map-rail-btn svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.map-rail-btn:hover{background:#1e252e}
+.map-rail-btn:focus-visible{outline:2px solid var(--accent2);outline-offset:1px}
+.map-rail-btn[aria-pressed="true"],.map-rail-btn[aria-expanded="true"]{border-color:var(--accent);background:#3a2e1a;color:#f1d9b4}
+.map-rail-gap{flex:none;height:1px;margin:3px 4px;background:var(--border2)}
+.map-options{
+  align-self:start;justify-self:end;z-index:7;margin:10px;padding:8px;display:flex;flex-wrap:wrap;gap:6px;align-items:center;
+  max-width:calc(100% - 80px);max-height:calc(100% - 20px);overflow:auto;
+  background:rgba(14,17,22,.96);border:1px solid var(--border2);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.45)
+}
+.map-options select{width:auto;height:32px;margin:0;padding:0 6px;font-size:13px}
+.map-options [data-map-tool][aria-pressed="true"]{border-color:var(--accent);background:#3a2e1a;color:#f1d9b4}
+.map-setup{width:250px;flex-direction:column;flex-wrap:nowrap;align-items:stretch}
+.map-setup>*{flex:none}
+.map-setup strong{font-size:13px}
+.map-setup #mapSelect{width:100%}
+.map-setup .map-scale{margin:0}
+.map-setup .map-lines{grid-row:auto;grid-column:auto;width:auto;max-width:none;max-height:none;margin:0;box-shadow:none;background:#0e1116}
 .map-stage{position:relative;overflow:hidden;touch-action:none;cursor:grab;user-select:none}
 .map-stage:active{cursor:grabbing}
 .map-layer{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform}
@@ -1015,27 +1036,24 @@ a.btn{text-decoration:none;display:inline-flex;align-items:center}
 }
 .map-token.hidden{display:none}
 .map-token.selected{z-index:3}
-.map-tools{position:relative;z-index:6;min-width:0}
 /* Floats over the top of the map, so selecting a token never shifts the map under the pointer. */
 .map-tool-row.map-selection{
-  grid-row:3;grid-column:1;align-self:end;justify-self:center;z-index:6;max-width:calc(100% - 20px);margin:10px;
+  grid-row:1;grid-column:1;align-self:end;justify-self:center;z-index:6;max-width:calc(100% - 20px);margin:10px;
   background:rgba(17,20,25,.96);border:1px solid var(--border2);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.45)
 }
 .map-tool-row.map-selection strong{flex:0 1 auto;margin-right:6px}
 .map-panel:has(.map-selection:not(.hidden)) .turn-panel{max-height:calc(100% - 76px)}
 @media(max-width:620px){.map-panel:has(.map-selection:not(.hidden)) .turn-panel{max-height:calc(100% - 112px)}}
-#mapUndo{min-width:108px}
 .map-tool-row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 8px;border-bottom:1px solid var(--border);min-width:0}
 .map-tool-row strong{flex:1;min-width:60px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
 .map-scale{display:flex;gap:6px;align-items:center;margin:0 0 0 auto;font-size:12px;color:var(--muted)}
 .map-scale input{width:90px}
-.map-tools button:disabled,.map-scale input:disabled{opacity:.45;cursor:default}
-.map-tools [data-map-tool][aria-pressed="true"],#mapSnap[aria-pressed="true"],#mapLinesButton[aria-expanded="true"]{border-color:var(--accent);background:#3a2e1a;color:#f1d9b4}
-#mapShapeColor{width:auto;padding:3px 4px;font-size:12px;text-transform:capitalize}
-#mapGrid{margin-left:auto}
+.map-options button:disabled,.map-selection button:disabled,.map-scale input:disabled{opacity:.45;cursor:default}
+#mapSnap[aria-pressed="true"],#mapLinesButton[aria-expanded="true"]{border-color:var(--accent);background:#3a2e1a;color:#f1d9b4}
+#mapShapeColor{text-transform:capitalize}
 /* Floats over the map's upper right, so opening it never shifts the map. */
 .map-lines{
-  grid-row:3;grid-column:1;align-self:start;justify-self:end;z-index:7;width:240px;max-width:calc(100% - 20px);max-height:calc(100% - 20px);
+  grid-row:1;grid-column:1;align-self:start;justify-self:end;z-index:7;width:240px;max-width:calc(100% - 20px);max-height:calc(100% - 20px);
   margin:10px;padding:10px;display:grid;gap:8px;overflow:auto;
   background:rgba(14,17,22,.96);border:1px solid var(--border2);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.45)
 }
@@ -1050,7 +1068,7 @@ a.btn{text-decoration:none;display:inline-flex;align-items:center}
 .map-overlay .grid-lines path{fill:none}
 /* Floats over the bottom of the map, so choosing a tool never shifts the map. */
 .map-draw-hint{
-  grid-row:3;grid-column:1;align-self:end;justify-self:center;z-index:6;max-width:calc(100% - 20px);margin:10px;padding:6px 12px;
+  grid-row:1;grid-column:1;align-self:end;justify-self:center;z-index:6;max-width:calc(100% - 20px);margin:10px;padding:6px 12px;
   font-size:12px;color:#f1d9b4;background:rgba(17,20,25,.96);border:1px solid var(--border2);border-radius:10px;pointer-events:none
 }
 .map-draw-hint.hidden{display:none}
@@ -1132,8 +1150,8 @@ a.btn{text-decoration:none;display:inline-flex;align-items:center}
 .map-marker.turn .map-marker-face{box-shadow:0 0 0 3px #ffd36b,0 0 14px 6px rgba(255,200,80,.75)}
 /* Turn order floats over the map's upper left and folds to one line. */
 .turn-panel{
-  align-self:start;justify-self:start;z-index:4;width:300px;max-width:calc(100% - 20px);max-height:calc(100% - 20px);
-  margin:10px;padding:8px;display:flex;flex-direction:column;overflow:hidden;
+  align-self:start;justify-self:start;z-index:4;width:300px;max-width:calc(100% - 74px);max-height:calc(100% - 20px);
+  margin:10px 10px 10px 64px;padding:8px;display:flex;flex-direction:column;overflow:hidden;
   background:rgba(14,17,22,.94);border:1px solid var(--border2);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.45)
 }
 .turn-panel.hidden{display:none}
