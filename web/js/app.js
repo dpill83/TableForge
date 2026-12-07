@@ -1612,6 +1612,9 @@
     const canRead=!!s.activity?.readAloud&&s.players.some(p=>p.id===state.identity);
     const scope=canRead?s.save.id+'/'+state.identity:null;
     if(scope!==readAloudScope){readAloudScope=scope;readAloud.stop();}
+    // Read before the live reply is hidden: removing it can pull the scroll position
+    // up into older history, and the saved reply should open where the live one was read.
+    const feedTop=$('feed').scrollTop;
     syncNarrationView();
     renderNarration();
     restoreTableMap();syncCombatLayout();syncTableMap();renderTurns();
@@ -1627,7 +1630,7 @@
     const followLatest=state.followLatest!==false;
     if(feedChanged){
     state.feedKey=feedKey;
-    const top=feed.scrollTop;
+    const top=state.followLatest===false?feedTop:feed.scrollTop;
     $('feedInner').replaceChildren();
     const overrides=new Map();
     for(const e of s.events||[]){
