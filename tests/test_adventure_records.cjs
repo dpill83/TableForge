@@ -12,6 +12,14 @@ test('links a legacy NPC note only when its title identifies one tracked NPC', (
   assert.equal(noteMatches([npc],[note,{...note,id:102}]).size,0);
 });
 
+test('links a Location note only to a tracked location of the same name', () => {
+  const place = {id:'loc-a',category:'location',fields:{title:'Hollow Wheel',aliases:'Silent mill'}};
+  const npc = {id:'npc-a',category:'npc',fields:{title:'Hollow Wheel'}};
+  const note = {id:201,category:'location',title:'silent  MILL'};
+  assert.equal(noteMatches([place,npc],[note]).get(place.id),note);
+  assert.equal(noteMatches([npc],[{...note,title:'Hollow Wheel'}]).size,0);
+});
+
 test('shows distinct matching loot, its published state, and shared narration links', () => {
   const escape = value => String(value).replaceAll('<', '&lt;');
   const known = renderLootItem({status:'Identified',details:[

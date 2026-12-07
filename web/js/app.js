@@ -2959,8 +2959,10 @@
   const openNotes=ref=>{
     const config=noteCategories[ref],category=config.category;
     const s=state.save,session=notesSession();if(!s||!session)return;
+    // NPCs and Locations also list what TableForge recorded from shared play.
+    const tracked=category==='npc'||category==='location';
     let editing=null,listMarkup='',draftMarkup='';
-    modal(`<h3>${esc(config.heading)}</h3><p class="muted">${esc(config.intro)}</p><div id="sharedNotes"><div id="sharedNoteEditor"></div><div id="sharedNoteDrafts"></div>${category==='npc'?'<div id="npcRecordEditor"></div><div id="npcRecords"><div class="note-list" data-record-category="npc"></div></div>':''}<div class="note-list" id="sharedNoteList"></div><div class="actions"><button class="btn primary" id="sharedNoteAdd">Add ${esc(config.noun)}</button><button class="btn" data-close>Close</button></div></div>`,'wide');
+    modal(`<h3>${esc(config.heading)}</h3><p class="muted">${esc(config.intro)}</p><div id="sharedNotes"><div id="sharedNoteEditor"></div><div id="sharedNoteDrafts"></div>${tracked?`<div id="noteRecordEditor"></div><div id="noteRecords"><div class="note-list" data-record-category="${category}"></div></div>`:''}<div class="note-list" id="sharedNoteList"></div><div class="actions"><button class="btn primary" id="sharedNoteAdd">Add ${esc(config.noun)}</button><button class="btn" data-close>Close</button></div></div>`,'wide');
     // modal() binds Close buttons present at creation time.
     const root=$('sharedNotes');
     const currentNotes=()=>state.save?.save.id===s.save.id?(state.save.notes||[]).filter(n=>n.category===category):[];
@@ -3001,15 +3003,15 @@
         }catch(error){notify(error);}
       });
     };
-    const npcRecords=category==='npc'?mountAdventureRecords(s.save.id,{
-      panel:$('npcRecords'),editor:$('npcRecordEditor'),renderNote,bindNotes,
+    const records=tracked?mountAdventureRecords(s.save.id,{
+      panel:$('noteRecords'),editor:$('noteRecordEditor'),renderNote,bindNotes,
     }):null;
     const refresh=()=>{
       if(!root.isConnected)return;
       const notes=currentNotes();
-      const linked=npcRecords?.refresh(notes);
+      const linked=records?.refresh(notes);
       const nextList=notes.filter(n=>!linked?.has(n.id)).map(n=>renderNote(n)).join('')
-        ||(category==='npc'?'':`<p>No ${esc(config.heading.toLowerCase())} recorded yet.</p>`);
+        ||(tracked?'':`<p>No ${esc(config.heading.toLowerCase())} recorded yet.</p>`);
       if(nextList!==listMarkup){$('sharedNoteList').innerHTML=nextList;listMarkup=nextList;bindNotes($('sharedNoteList'));}
       const pending=[...session.drafts.values()].filter(d=>(d.dirty||d.op||d.conflict)&&d!==editing&&draftCategory(d)===category);
       const nextDrafts=pending.map(d=>`<p><button class="btn small" data-draft="${esc(d.key)}">Continue draft: ${esc(d.title||'Untitled '+config.noun)}</button> <span>${esc(d.status)}</span></p>`).join('');
