@@ -451,6 +451,46 @@ class AreaTest(unittest.TestCase):
         self.act('remove', objectIds=['shape-0001'])
         self.assertIn('removed', self.refused('update', objectId='shape-0001', props={'feet': 20}))
 
+    def test_an_attached_area_moves_with_its_token(self):
+        self.prepare()
+        self.act('grid', grid={'size': 0.05, 'x': 0, 'y': 0, 'feet': 5})
+        self.act('create', objectId='marker-0001', x=0.4, y=0.4, props={'label': 'George'})
+        self.area('shape-0001', shape='circle')
+        self.area('shape-0002')
+        for bad in ('marker-none', 'shape-0002', 'party', 7):
+            self.assertIn('token on this map', self.refused('update', objectId='shape-0001', props={'attachedTo': bad}))
+        attached = self.shapes(self.act('update', objectId='shape-0001', props={'attachedTo': 'marker-0001'}))[0]
+        # Attaching keeps the area where it was drawn.
+        self.assertEqual((attached['x'], attached['y'], attached['props']['attachedTo']), (0.5, 0.5, 'marker-0001'))
+        moved = self.shapes(self.act('move', objectId='marker-0001', x=0.6, y=0.3))
+        self.assertAlmostEqual(moved[0]['x'], 0.7)
+        self.assertAlmostEqual(moved[0]['y'], 0.4)
+        # Only the attached area follows.
+        self.assertEqual((moved[1]['x'], moved[1]['y']), (0.5, 0.5))
+        # Undoing the token's move brings the area back too.
+        undone = self.shapes(self.act('move', objectId='marker-0001', x=0.4, y=0.4, expect={'x': 0.6, 'y': 0.3}))
+        self.assertAlmostEqual(undone[0]['x'], 0.5)
+        # An area pushed past the map's edge stops at the edge, as any object does.
+        self.assertEqual(self.shapes(self.act('move', objectId='marker-0001', x=1.25, y=0.4))[0]['x'], table_map.HIGHEST)
+        # Undoing that move puts the area back exactly, not short by what the edge cut off.
+        back = self.shapes(self.act('move', objectId='marker-0001', x=0.4, y=0.4, expect={'x': 1.25, 'y': 0.4}))
+        self.assertEqual((back[0]['x'], back[0]['y']), (0.5, 0.5))
+        self.act('move', objectId='marker-0001', x=1.25, y=0.4)
+        # Moving the area by itself keeps it attached, at its new distance.
+        self.act('move', objectId='shape-0001', x=1.0, y=0.4)
+        self.assertAlmostEqual(self.shapes(self.act('move', objectId='marker-0001', x=1.0, y=0.4))[0]['x'], 0.75)
+        detached = self.shapes(self.act('update', objectId='shape-0001', props={'attachedTo': None}))[0]
+        self.assertIsNone(detached['props']['attachedTo'])
+        self.assertAlmostEqual(self.shapes(self.act('move', objectId='marker-0001', x=0.5, y=0.4))[0]['x'], 0.75)
+        # Character tokens carry areas too.
+        self.act('move', x=0.5, y=0.5)
+        self.act('deploy', aspect=1)
+        character = table_map.CHARACTER_ID + self.first
+        self.act('update', objectId='shape-0002', props={'attachedTo': character})
+        before = next(item for item in self.act('select')['objects'][self.upper] if item['id'] == character)
+        carried = self.shapes(self.act('move', objectId=character, x=before['x'] + 0.1, y=before['y']))
+        self.assertAlmostEqual(carried[1]['x'], 0.6)
+
     def test_areas_stay_out_of_the_table_story(self):
         self.prepare()
         before = self.api(f'/api/saves/{self.save_id}')
