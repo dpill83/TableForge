@@ -1075,17 +1075,22 @@
     $('mapStatus').textContent=mapUi.status||(current?(subject?(who?`${subject.name} last ${subject.verb} by ${who}.`:`${subject.name} placed.`):deployed?'The party is deployed.':'Place the party token where the party is.'):'');
     $('mapStatus').classList.toggle('error',mapUi.error&&!!mapUi.status);
   };
+  // "monsters/vtt-goblin_boss.png" → "Goblin Boss", for a token label.
+  const tokenLabelFromPath=path=>path.split('/').at(-1).replace(/\.[a-z0-9]+$/i,'').split(/[^a-z0-9']+/i)
+    .filter(word=>word&&!/^(token|tokens|vtt|npc|portrait|art|image|img|final|v\d+|\d+)$/i.test(word))
+    .map(word=>word[0].toUpperCase()+word.slice(1)).join(' ').slice(0,40);
   const markerForm=marker=>{
     const saveId=state.save?.save.id,assetId=sharedMap().assetId;if(!saveId||!assetId||!state.identity)return;
     const props=marker?.props||{label:'',color:'red',symbol:'',size:1};
     const icon=props.symbol.startsWith('icon:')?props.symbol:'';
     const swatches=Object.entries(TableForgeMap.COLORS).map(([name,value])=>`<label title="${name}"><input type="radio" name="markerColor" value="${name}" aria-label="${name}"${props.color===name?' checked':''}><span style="background:${value}"></span></label>`).join('');
     const icons=Object.entries(TableForgeMap.ICONS).map(([name,glyph])=>`<option value="icon:${name}"${icon===`icon:${name}`?' selected':''}>${glyph} ${name}</option>`).join('');
-    modal(`<h3>${marker?'Edit token':'Add token'}</h3><form id="markerForm"><label>Label<input id="markerLabel" maxlength="40" autocomplete="off" value="${esc(props.label)}" placeholder="e.g. Goblin"></label><p>Color</p><div class="map-swatches" role="radiogroup" aria-label="Token color">${swatches}</div><label>Icon<select id="markerIcon"><option value="">None (use a letter or number)</option>${icons}</select></label><label>Letter or number<input id="markerSymbol" maxlength="2" autocomplete="off" value="${esc(icon?'':props.symbol)}" placeholder="First letter of the label"></label><label>Size<select id="markerSize">${[1,2,3,4].map(n=>`<option value="${n}"${props.size===n?' selected':''}>${n} space${n>1?'s':''}</option>`).join('')}</select></label><p>Image</p><div class="token-images" id="markerImages" role="radiogroup" aria-label="Token image"></div><button class="btn small" id="markerUpload" type="button">Upload image</button><input id="markerFile" class="hidden" type="file" accept="image/png,image/jpeg,image/webp"><div id="markerCropBox" class="hidden"><p class="hint">Drag to position the picture and zoom to crop it. It replaces the color and symbol on the map.</p><canvas id="markerCrop" class="portrait-crop empty" width="512" height="512" tabindex="0" role="button" aria-label="Choose token image"></canvas><label class="portrait-zoom">Zoom<input id="markerZoom" type="range" min="1" max="4" step="0.01" value="1"></label></div><p class="binding-issue" id="markerError" role="alert"></p><div class="actions"><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" type="submit">${marker?'Save':'Add token'}</button></div></form>`);
+    modal(`<h3>${marker?'Edit token':'Add token'}</h3><form id="markerForm"><label>Label<input id="markerLabel" maxlength="40" autocomplete="off" value="${esc(props.label)}" placeholder="e.g. Goblin"></label><p>Color</p><div class="map-swatches" role="radiogroup" aria-label="Token color">${swatches}</div><label>Icon<select id="markerIcon"><option value="">None (use a letter or number)</option>${icons}</select></label><label>Letter or number<input id="markerSymbol" maxlength="2" autocomplete="off" value="${esc(icon?'':props.symbol)}" placeholder="First letter of the label"></label><label>Size<select id="markerSize">${[1,2,3,4].map(n=>`<option value="${n}"${props.size===n?' selected':''}>${n} space${n>1?'s':''}</option>`).join('')}</select></label><p>Image</p><div class="token-images" id="markerImages" role="radiogroup" aria-label="Token image"></div><div class="token-image-sources"><button class="btn small" id="markerUpload" type="button">Upload image</button>${state.pilot?'<button class="btn small" id="markerCartridge" type="button" aria-expanded="false" aria-controls="markerCartridgeImages">From cartridge</button>':''}</div><div id="markerCartridgeImages" class="token-cartridge hidden" role="group" aria-label="Cartridge images"></div><input id="markerFile" class="hidden" type="file" accept="image/png,image/jpeg,image/webp"><div id="markerCropBox" class="hidden"><p class="hint">Drag to position the picture and zoom to crop it. It replaces the color and symbol on the map.</p><canvas id="markerCrop" class="portrait-crop empty" width="512" height="512" tabindex="0" role="button" aria-label="Choose token image"></canvas><label class="portrait-zoom">Zoom<input id="markerZoom" type="range" min="1" max="4" step="0.01" value="1"></label></div><p class="binding-issue" id="markerError" role="alert"></p><div class="actions"><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" type="submit">${marker?'Save':'Add token'}</button></div></form>`);
     const symbolState=()=>{$('markerSymbol').disabled=!!$('markerIcon').value;};
     $('markerIcon').onchange=symbolState;symbolState();$('markerLabel').focus();
     const choose=()=>{$('markerFile').value='';$('markerFile').click();};
     const crop=new TableForgeCrop.SquareCrop({canvas:$('markerCrop'),zoom:$('markerZoom'),label:'Token image crop preview',onChoose:choose});
+    const form=$('markerForm');
     // 'new' stands for the picture in the crop, which is uploaded on saving.
     let picture=props.image||'',library=picture?[picture]:[],chosenFile=false;
     const paintImages=()=>{
@@ -1097,8 +1102,32 @@
     paintImages();
     $('markerImages').onchange=event=>{picture=event.target.value;paintImages();document.querySelector('input[name="markerImage"]:checked')?.focus();};
     $('markerUpload').onclick=choose;
+    // Pilot Mode can use artwork already in the cartridge (it may hold spoilers, so players cannot browse it).
+    if($('markerCartridge')){
+      let loaded=false;
+      $('markerCartridge').onclick=async()=>{
+        const box=$('markerCartridgeImages'),open=box.classList.contains('hidden');
+        box.classList.toggle('hidden',!open);$('markerCartridge').setAttribute('aria-expanded',String(open));
+        if(!open||loaded)return;
+        loaded=true;box.innerHTML='<p class="muted">Loading cartridge images…</p>';
+        try{
+          const {assets}=await request(`saves/${saveId}/image-references?playerId=${encodeURIComponent(state.identity)}&pilot=true`);
+          if(!form.isConnected)return;
+          // Token-looking files first.
+          const tokenish=asset=>/token|vtt|monster|creature|enemy|npc/i.test(asset.path)?0:1;
+          const sorted=[...assets].sort((a,b)=>tokenish(a)-tokenish(b)||a.path.localeCompare(b.path));
+          box.innerHTML=sorted.map(asset=>`<button type="button" class="token-cartridge-pick" data-url="${esc(asset.url)}" data-path="${esc(asset.path)}" title="${esc(asset.path)}"><img src="${esc(asset.url)}" alt="" loading="lazy"><span>${esc(asset.path.split('/').at(-1))}</span></button>`).join('')||'<p class="muted">This cartridge has no PNG, JPEG, or WebP images up to 5 MB.</p>';
+          box.querySelectorAll('.token-cartridge-pick').forEach(button=>button.onclick=()=>{
+            crop.load(button.dataset.url).then(()=>{
+              if(!form.isConnected)return;
+              chosenFile=true;picture='new';paintImages();
+              if(!$('markerLabel').value.trim())$('markerLabel').value=tokenLabelFromPath(button.dataset.path);
+            }).catch(()=>{if(form.isConnected)$('markerError').textContent='That cartridge image could not be opened.';});
+          });
+        }catch(error){loaded=false;if(form.isConnected)box.innerHTML=`<p class="binding-issue">Couldn’t list cartridge images: ${esc(error.message)}</p>`;}
+      };
+    }
     $('markerFile').onchange=event=>{if(openImage(crop,event.target.files[0])){chosenFile=true;picture='new';paintImages();}};
-    const form=$('markerForm');
     request(`saves/${saveId}/token-images`).then(result=>{
       if(!form.isConnected)return;
       library=[...new Set([...result.images,...library])];paintImages();
