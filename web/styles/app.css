@@ -871,6 +871,9 @@ body.sidebar-dragging iframe{pointer-events:none}
 .portrait-crop.empty{cursor:pointer}
 .portrait-crop:focus-visible{outline:2px solid var(--accent2);outline-offset:3px}
 .portrait-crop.dragging{cursor:grabbing}
+.saved-portrait{display:flex;align-items:center;gap:10px;margin:10px 0;padding:8px;border:1px solid var(--border2);border-radius:10px;color:var(--muted);font-size:13px}
+.saved-portrait img{width:44px;height:44px;border-radius:8px;object-fit:cover;flex:none}
+.saved-portrait span{flex:1}
 .portrait-zoom{display:flex;align-items:center;gap:12px;margin:10px 0;color:var(--muted);font-size:13px}
 .portrait-zoom input{flex:1;min-width:0}
 .character-name-row{margin:6px 0 14px}.character-name-row label{display:block;color:var(--muted);font-size:13px;margin-bottom:6px}.character-name-edit{display:flex;gap:8px}.character-name-edit input{flex:1;min-width:0}.character-name-row .hint{color:var(--muted);font-size:12px;margin:6px 0 0}
