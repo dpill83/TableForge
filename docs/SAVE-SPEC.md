@@ -678,7 +678,10 @@ Once anyone changes its drawn lines, the grid also holds `lines`: `show`, `color
 dashed or dotted). Without it, no lines are drawn.
 
 An area is a `shape` object whose position is its start, with `shape` (circle,
-cone, line or square), `feet`, `angle` and `color` in its properties.
+cone, line or square), `feet`, `angle` and `color` in its properties, and
+optionally `attachedTo`: the id of a marker or character token on the same map.
+When that token moves, the server moves the area by the same amount. A missing
+or removed token leaves the area where it is.
 
 Pictures uploaded for creature tokens are kept in `token_images`, one row per
 save and image, named by the SHA-256 of its bytes, so the same picture is stored

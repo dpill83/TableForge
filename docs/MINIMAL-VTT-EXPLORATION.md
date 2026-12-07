@@ -485,7 +485,8 @@ After the first table use:
 - An area is moved by the dot at its start and removed from the selection bar,
   with **Delete**, or with **Clear shapes**; both can be undone. Selecting it
   adds a dot at its far end that resizes and turns it, and the bar sets its size
-  in feet and its color.
+  in feet and its color. An area's dots sit above the tokens, so a circle drawn
+  under a creature can still be grabbed (from table use, December 6, 2026).
 - **Editing slices, from table use (December 4, 2026):** (1) **Delete** removes
   the selection, **Ctrl+Z** undoes, and **Clear shapes** moves to Pilot Mode
   (built); (2) resize, turn and recolor a placed area
@@ -504,7 +505,13 @@ After the first table use:
   line settings.
 - Areas and grids are map objects: they change no Ready state, beat or message,
   decide nothing about who is inside, and are never sent to the AI-DM.
-- Not built: areas attached to a token.
+- **Attached areas (built December 6, 2026, from table use):** a selected area's
+  **Attached to** list names a token or character on the map. When that token
+  moves (dragged, arrow keys or Undo) the area moves with it, keeping its place
+  beside it. Moving the area alone keeps it attached at its new distance;
+  **Nothing** detaches it. An attached area's dot sits under its token so the
+  token can be dragged from anywhere. The token's selection bar lists its areas
+  to select them. Attaching decides nothing about who is inside.
 
 ## Outline of later steps
 - **Fog of war:** Pilot-Mode reveal and re-hide of rectangles and polygons. A

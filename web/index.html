@@ -355,9 +355,11 @@
           <strong id="mapSelectionName"></strong>
           <label class="map-shape-size hidden" id="mapShapeSize">Size<input id="mapShapeFeet" type="number" min="0" max="1000" step="5" aria-label="Size of this area in feet">ft</label>
           <select id="mapShapeRecolor" class="hidden" aria-label="Color of this area"></select>
+          <label class="map-shape-attach hidden" id="mapShapeAttachBox" title="The area moves along with this token">Attached to<select id="mapShapeAttach" aria-label="Token this area moves with"></select></label>
           <button class="btn small" id="mapEdit" type="button">Edit</button>
           <button class="btn small" id="mapConditions" type="button">Conditions</button>
           <button class="btn small" id="mapDead" type="button">Dead</button>
+          <span id="mapAttachedAreas" class="map-attached-areas hidden" role="group" aria-label="Attached areas"></span>
           <button class="btn small hidden" id="mapTurn" type="button">Add to turns</button>
           <button class="btn small" id="mapDuplicate" type="button">Duplicate</button>
           <button class="btn small" id="mapLock" type="button">Lock</button>

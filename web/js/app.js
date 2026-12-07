@@ -727,6 +727,14 @@
   const shownShape=shape=>({...shape,props:{...shape.props,
     ...(mapUi.editing?.id===shape.id?mapUi.editing.changes:{}),...mapUi.edits.get(shape.id)?.changes}});
   const shapeNow=id=>{const shape=mapShapes().find(item=>item.id===id);return shape?shownShape(shape):null;};
+  // An area attached to a token is shown beside it while that token is dragged or its move is on the way.
+  const carried=shape=>{
+    const id=shape.props.attachedTo,token=id&&mapPieces().find(piece=>piece.id===id);
+    const item=token&&mapView.item(id),own=mapView.item(shape.id);
+    if(!token||(own&&mapView.dragging(own)))return shape;
+    const live=(mapView.dragging(item)?item.position:null)||heldMove(id,sharedMap().assetId)?.point;
+    return live?{...shape,x:shape.x+live.x-token.x,y:shape.y+live.y-token.y}:shape;
+  };
   // The second dot on a selected area, at its far end.
   const END='~end';
   const endHandle=shape=>{
@@ -742,7 +750,8 @@
     if(differing.length){
       // Quick presses are batched: the last value wins, and undo returns to the first.
       const queued=mapUi.edits.get(id),job=queued||{saveId,assetId,id,playerId:state.identity,changes:{},before:{}};
-      for(const [key,value] of differing){if(!(key in job.before))job.before[key]=shape.props[key];job.changes[key]=value;}
+      // Undo puts back null for a detail that was unset, such as an area that was not attached.
+      for(const [key,value] of differing){if(!(key in job.before))job.before[key]=shape.props[key]??null;job.changes[key]=value;}
       mapUi.edits.set(id,job);
       clearTimeout(mapUi.editTimer);mapUi.editTimer=setTimeout(sendShapeEdits,150);
     }
@@ -772,6 +781,7 @@
   };
   // A shape is moved by the dot at its start.
   const shapeHandle=shape=>({id:shape.id,kind:'shape',x:shape.x,y:shape.y,updatedBy:shape.updatedBy,spaces:0.45,
+    attached:!!shape.props.attachedTo&&mapPieces().some(piece=>piece.id===shape.props.attachedTo),
     step:()=>{const grid=snapGrid();return grid?TableForgeShapes.anchorStep(grid,imageSize()):null;},name:TableForgeShapes.describe(shape.props),props:{color:shape.props.color}});
   // The grid to place things on here: none while snapping is off or unset.
   const snapGrid=()=>mapUi.snap&&mapView.ready()?mapGridNow():null;
@@ -852,6 +862,8 @@
       html+=gridPaths(grid,size,view);
       for(const shape of mapShapes()){
         let drawn={...shownShape(shape),...mapView.item(shape.id)?.position};
+        const riding=carried(shownShape(shape));
+        if(riding.x!==shape.x||riding.y!==shape.y){drawn={...drawn,x:riding.x,y:riding.y};mapView.follow(shape.id,riding);}
         const end=mapView.item(shape.id+END);
         if(end&&mapView.dragging(end)){
           const next=TableForgeShapes.reshape(drawn.props.shape,drawn,end.position,grid,size);
@@ -963,6 +975,11 @@
   }
   $('mapShapeColor').innerHTML=$('mapShapeRecolor').innerHTML=Object.keys(TableForgeMap.COLORS).map(name=>`<option value="${name}"${name==='red'?' selected':''}>${name}</option>`).join('');
   $('mapShapeRecolor').onchange=()=>editShape(mapView.selected,{color:$('mapShapeRecolor').value});
+  // The area then moves along whenever that token moves, for everyone.
+  $('mapShapeAttach').onchange=()=>{
+    const id=mapView.selected,shape=shapeNow(id),to=$('mapShapeAttach').value||null;
+    if(shape&&(shape.props.attachedTo??null)!==to)editShape(id,{attachedTo:to});
+  };
   $('mapShapeFeet').onchange=()=>{
     const field=$('mapShapeFeet'),feet=Number(field.value),id=field.dataset.shape;
     if(field.value.trim()&&feet>=1&&feet<=1000)return editShape(id,{feet});
@@ -1025,8 +1042,8 @@
     $('mapSelect').disabled=!assets.length;
     if(mapUi.assetShown!==(current?.id||null)){mapUi.assetShown=current?.id||null;setMapTool(null);}
     mapView.setImage(current?.url||null);
-    // Shape dots come first, so tokens sit above them.
-    const areas=current&&mapGridNow()?mapShapes().map(shownShape):[];
+    // Shape dots are drawn above tokens (see the stylesheet), so a circle under a creature can still be grabbed.
+    const areas=current&&mapGridNow()?mapShapes().map(shownShape).map(carried):[];
     const markers=current?[...areas.map(shapeHandle),...mapPieces().map(piece=>({...shownPiece(piece),step:tokenStep}))].map(piece=>({...piece,...heldMove(piece.id,current.id)?.point})):[];
     const chosenArea=areas.find(shape=>shape.id===mapView.selected);
     if(chosenArea)markers.push(endHandle({...chosenArea,...heldMove(chosenArea.id,current.id)?.point}));
@@ -1078,18 +1095,30 @@
       const area=selected.kind==='shape';
       $('mapSelectionName').textContent=selected.name||selected.props.label||'Unnamed token';
       for(const id of ['mapLock','mapDead','mapConditions'])$(id).classList.toggle('hidden',area);
-      for(const id of ['mapShapeSize','mapShapeRecolor'])$(id).classList.toggle('hidden',!area);
+      for(const id of ['mapShapeSize','mapShapeRecolor','mapShapeAttachBox'])$(id).classList.toggle('hidden',!area);
       if(area){
         const shape=shapeNow(selected.id),feet=$('mapShapeFeet');
         feet.step=String(mapGridNow().feet);
         // A number being typed is left alone while the map updates around it.
         if(document.activeElement!==feet||feet.dataset.shape!==shape.id){feet.value=String(shape.props.feet);feet.dataset.shape=shape.id;}
         $('mapShapeRecolor').value=shape.props.color;
+        const pieces=mapPieces().map(shownPiece),attach=$('mapShapeAttach');
+        const options='<option value="">Nothing</option>'+pieces.map(piece=>`<option value="${esc(piece.id)}">${esc(piece.props.label||'Unnamed token')}</option>`).join('');
+        if(attach.dataset.options!==options){attach.innerHTML=options;attach.dataset.options=options;}
+        attach.value=pieces.some(piece=>piece.id===shape.props.attachedTo)?shape.props.attachedTo:'';
       }
       $('mapLock').textContent=selected.props.locked?'Unlock':'Lock';
       $('mapDead').textContent=selected.props.dead?'Revive':'Dead';
       for(const id of ['mapEdit','mapDuplicate'])$(id).classList.toggle('hidden',selected.kind!=='marker');
       $('mapRemove').classList.toggle('hidden',selected.kind==='character');
+      // A token's attached areas are chosen here, since their dots sit under it.
+      const riders=area?[]:mapShapes().filter(shape=>shape.props.attachedTo===selected.id);
+      const ridersKey=riders.map(shape=>shape.id+':'+TableForgeShapes.describe(shape.props)).join();
+      if($('mapAttachedAreas').dataset.key!==ridersKey){
+        $('mapAttachedAreas').dataset.key=ridersKey;
+        $('mapAttachedAreas').innerHTML=riders.map(shape=>`<button class="btn small" type="button" data-shape="${esc(shape.id)}" title="Select this attached area">${esc(TableForgeShapes.describe(shape.props))}</button>`).join('');
+      }
+      $('mapAttachedAreas').classList.toggle('hidden',!riders.length);
       $('mapTurn').classList.toggle('hidden',area||!s.turnOrder||listedInTurns(selected,current.id));
     }
     $('mapEmpty').classList.toggle('hidden',!!current);
@@ -1207,6 +1236,7 @@
   };
   $('mapAddToken').onclick=()=>markerForm(null);
   $('mapEdit').onclick=()=>{const marker=selectedMarker();if(marker)markerForm(marker);};
+  $('mapAttachedAreas').onclick=event=>{const id=event.target.closest('[data-shape]')?.dataset.shape;if(id)mapView.select(id);};
   $('mapLock').onclick=()=>changeSelected(marker=>({op:'update',objectId:marker.id,props:{locked:!marker.props.locked}}),'Couldn’t change the lock');
   // Marks are what the table says about a creature; nothing here has rules effects.
   const conditionsForm=(name,marks,save)=>{

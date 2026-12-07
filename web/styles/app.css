@@ -1085,10 +1085,13 @@ a.btn{text-decoration:none;display:inline-flex;align-items:center}
 .map-overlay text{fill:#fff;stroke:#000;stroke-width:4;paint-order:stroke;font-size:13px;font-weight:700;text-anchor:middle}
 .map-shape-handle .map-marker-face{border-width:2px;opacity:.9}
 .map-shape-handle::before{content:'';position:absolute;inset:-8px;border-radius:50%}
-.map-marker.map-shape-end{z-index:4;cursor:nwse-resize}
+.map-marker.map-shape-end{cursor:nwse-resize}
 .map-shape-end .map-marker-face{border-color:#000;background:#fff3dc!important}
 .map-selection .map-shape-size{display:flex;align-items:center;gap:6px;width:auto;margin:0}
 .map-selection .map-shape-size input{width:76px;margin:0}
+.map-selection .map-shape-attach{display:flex;align-items:center;gap:6px;width:auto;margin:0;white-space:nowrap}
+.map-selection .map-shape-attach select{width:auto;max-width:160px;margin:0}
+.map-attached-areas{display:flex;gap:6px}
 .map-selection select{width:auto;margin:0}
 .map-marker{
   position:absolute;z-index:1;width:var(--token);height:var(--token);margin:calc(var(--token) / -2) 0 0 calc(var(--token) / -2);
@@ -1146,6 +1149,13 @@ a.btn{text-decoration:none;display:inline-flex;align-items:center}
 .map-marker.locked{cursor:pointer}
 .map-marker.locked .map-marker-face{border-style:dashed}
 .map-marker.dragging{cursor:grabbing;z-index:4}
+/* A shape's handles stay above every token, even a selected or dragged one, so a
+   circle drawn under a creature can still be grabbed. An area attached to a token
+   keeps its dot under that token, so the token can be dragged from anywhere,
+   until the area itself is selected from the token's panel. */
+.map-marker.map-shape-handle{z-index:5}
+.map-marker.map-shape-handle.attached:not(.selected){z-index:auto}
+.map-marker.map-shape-end{z-index:6}
 .map-marker.pending{opacity:.75}
 .map-marker.turn .map-marker-face{box-shadow:0 0 0 3px #ffd36b,0 0 14px 6px rgba(255,200,80,.75)}
 /* Turn order floats over the map's upper left and folds to one line. */
