@@ -1752,7 +1752,7 @@
         const button=event.currentTarget;
         if(button.disabled)return;
         button.disabled=true;
-        const copied=await copyText(m.body),label=copied?'Copied':'Copy failed';
+        const copied=await copyText(TableForgeMessageActions.copyText(m)),label=copied?'Copied':'Copy failed';
         button.innerHTML=copied?TableForgeMessageActions.checkIcon:TableForgeMessageActions.errorIcon;
         button.classList.toggle('copied',copied);button.classList.toggle('copy-failed',!copied);
         button.title=label;button.setAttribute('aria-label',label);
