@@ -3,10 +3,12 @@ import base64
 import binascii
 import json
 import os
+import re
 import urllib.error
 import urllib.request
 import uuid
 from dataclasses import dataclass
+from pathlib import PurePosixPath
 
 DEFAULT_MODEL = 'gpt-image-2.5-flare'
 SIZE = '1536x1024'
@@ -22,6 +24,44 @@ def settings():
     return {'enabled': bool(os.environ.get('TABLEFORGE_OPENAI_API_KEY', '').strip()),
             'model': os.environ.get('TABLEFORGE_IMAGE_MODEL', '').strip() or DEFAULT_MODEL,
             'quality': QUALITY, 'size': SIZE, 'format': 'jpeg'}
+
+
+# Filename words that describe the picture rather than who is in it.
+FILLER = {'npc', 'npcs', 'portrait', 'portraits', 'token', 'tokens', 'art', 'image', 'img', 'pic', 'character',
+          'cast', 'final', 'v1', 'v2', 'v3'}
+
+
+def _words(text):
+    return re.findall(r'[a-z0-9]+', text.lower())
+
+
+def cast_names(cast):
+    """Character names from a parsed cast.json, in authored order."""
+    if not isinstance(cast, dict):
+        return []
+    members = next((cast[key] for key in ('cast', 'characters', 'npcs') if isinstance(cast.get(key), list)), [])
+    names = []
+    for member in members:
+        name = member.get('name') or member.get('characterName') if isinstance(member, dict) else None
+        if isinstance(name, str) and name.strip() and name.strip() not in names:
+            names.append(name.strip())
+    return names
+
+
+def suggest_name(path, names=()):
+    """Guess who cartridge artwork shows: a cast member named in the filename, else the tidied filename."""
+    words = _words(PurePosixPath(path).stem)
+    # Every word of a cast name appears in the filename; the longest name wins ("Sybil Peti" over "Sybil").
+    full = [name for name in names if _words(name) and all(word in words for word in _words(name))]
+    if full:
+        return max(full, key=lambda name: len(_words(name)))
+    kept = [word for word in words if word not in FILLER and not word.isdigit()]
+    # Otherwise a shortened name ("npc_brann.png"): every meaningful filename word belongs to one cast name only.
+    partial = [name for name in names if kept and all(word in _words(name) for word in kept)]
+    if len(partial) == 1:
+        return partial[0]
+    kept = kept or words
+    return ' '.join(word.capitalize() for word in kept)[:100] or 'NPC'
 
 
 def prompt_for(narration, direction, references=(), characters=(), party=()):
