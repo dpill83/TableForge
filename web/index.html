@@ -288,29 +288,43 @@
       </main>
 
       <section id="mapPanel" class="map-panel hidden" aria-label="Table map">
-        <!-- One row for everyone during play; map setup is a Pilot drawer. -->
-        <header class="map-head" role="toolbar" aria-label="Map tools">
-          <button class="btn small needs-map" id="mapAddToken" type="button">+ Token</button>
-          <button class="btn small needs-map" type="button" data-map-tool="ruler" aria-pressed="false">Ruler</button>
-          <select id="mapArea" class="needs-map" aria-label="Mark an area"><option value="">Area…</option><option value="circle">Circle</option><option value="cone">Cone</option><option value="line">Line</option><option value="square">Square</option></select>
-          <select id="mapShapeColor" class="needs-map" aria-label="Area color"></select>
-          <button class="btn small hidden" id="mapUndo" type="button" title="Undo your last map change (Ctrl+Z)">Undo</button>
-          <span class="map-spacer"></span>
-          <button class="btn small" id="mapPlace" type="button">Place party token</button>
-          <button class="btn small needs-map" id="mapFit" type="button" title="Fit the whole map in view">Fit</button>
-          <button class="btn small hidden" id="mapSetupButton" type="button" aria-expanded="false" aria-controls="mapSetup">Set up map</button>
-        </header>
-        <div class="map-tools">
-          <div class="map-tool-row map-setup hidden" id="mapSetup" role="group" aria-label="Map setup">
-            <select id="mapSelect" aria-label="Shared table map"></select>
-            <button class="btn small needs-map" id="mapDeploy" type="button">Deploy party</button>
-            <button class="btn small needs-map" type="button" data-map-tool="grid" aria-pressed="false" id="mapGrid">Set grid</button>
-            <button class="btn small needs-map" type="button" id="mapLinesButton" aria-expanded="false" aria-controls="mapLines">Grid lines</button>
-            <button class="btn small needs-map" type="button" id="mapSnap" aria-pressed="true" title="Tokens settle into squares, and areas start on grid points. For this screen only.">Snap to grid</button>
-            <label class="map-scale hidden">Token size<input id="mapScale" type="range" min="1" max="15" step="0.5"></label>
-            <button class="btn small hidden" id="mapClear" type="button">Clear markers</button>
-            <button class="btn small hidden" id="mapClearShapes" type="button">Clear shapes</button>
-          </div>
+        <!-- Tools float over the map: a rail of tools for everyone, options for the chosen tool, and a Pilot setup panel. -->
+        <nav id="mapRail" class="map-rail" role="toolbar" aria-orientation="vertical" aria-label="Map tools">
+          <button class="map-rail-btn needs-map" id="mapMove" type="button" aria-pressed="true" title="Move: select and drag tokens" aria-label="Move"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M3 12h18M12 3 9 6M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3"/></svg></button>
+          <button class="map-rail-btn needs-map" type="button" data-map-tool="ruler" aria-pressed="false" title="Ruler: measure distance" aria-label="Ruler"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17 17 3l4 4L7 21Z"/><path d="m7 13 2 2M10 10l2 2M13 7l2 2"/></svg></button>
+          <button class="map-rail-btn needs-map" id="mapAreaButton" type="button" aria-pressed="false" aria-controls="mapAreaOptions" title="Area: mark a spell or effect area" aria-label="Area"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="9" r="5.5"/><path d="m14.5 21 4-7.5 4 7.5Z"/></svg></button>
+          <button class="map-rail-btn needs-map" id="mapAddToken" type="button" title="Add a token" aria-label="Add token"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 8v8M8 12h8"/></svg></button>
+          <span class="map-rail-gap" aria-hidden="true"></span>
+          <button class="map-rail-btn hidden" id="mapUndo" type="button" title="Undo (Ctrl+Z)" aria-label="Undo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5 4 10l5 5"/><path d="M4 10h10a6 6 0 0 1 0 12h-4"/></svg></button>
+          <button class="map-rail-btn" id="mapPlace" type="button" title="Find party" aria-label="Find party"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></button>
+          <button class="map-rail-btn needs-map" id="mapFit" type="button" title="Fit the whole map in view" aria-label="Fit map"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+          <button class="map-rail-btn hidden" id="mapSetupButton" type="button" aria-expanded="false" aria-controls="mapSetup" title="Set up map" aria-label="Set up map"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2.2"/><circle cx="15" cy="12" r="2.2"/><circle cx="8" cy="18" r="2.2"/></svg></button>
+        </nav>
+        <div id="mapAreaOptions" class="map-options hidden" role="group" aria-label="Area shape">
+          <button class="btn small" type="button" data-map-tool="circle" aria-pressed="false">Circle</button>
+          <button class="btn small" type="button" data-map-tool="cone" aria-pressed="false">Cone</button>
+          <button class="btn small" type="button" data-map-tool="line" aria-pressed="false">Line</button>
+          <button class="btn small" type="button" data-map-tool="square" aria-pressed="false">Square</button>
+          <select id="mapShapeColor" aria-label="Area color"></select>
+        </div>
+        <div id="mapSetup" class="map-options map-setup hidden" role="group" aria-labelledby="mapSetupTitle">
+          <strong id="mapSetupTitle">Set up map</strong>
+          <select id="mapSelect" aria-label="Shared table map"></select>
+          <button class="btn small needs-map" id="mapDeploy" type="button">Deploy party</button>
+          <button class="btn small needs-map" type="button" data-map-tool="grid" aria-pressed="false" id="mapGrid">Set grid</button>
+          <button class="btn small needs-map" type="button" id="mapLinesButton" aria-expanded="false" aria-controls="mapLines">Grid lines</button>
+            <div id="mapLines" class="map-lines hidden" role="group" aria-label="Grid lines">
+              <label class="map-lines-show"><input id="mapLinesShow" type="checkbox">Show grid lines</label>
+              <label>Color<select id="mapLinesColor"></select></label>
+              <label>Style<select id="mapLinesStyle"></select></label>
+              <label>Opacity<input id="mapLinesOpacity" type="range" min="5" max="100" step="5"></label>
+              <label>Thickness<input id="mapLinesWidth" type="range" min="0.5" max="6" step="0.5"></label>
+              <p>Shared with the table, for this map.</p>
+            </div>
+          <button class="btn small needs-map" type="button" id="mapSnap" aria-pressed="true" title="Tokens settle into squares, and areas start on grid points. For this screen only.">Snap to grid</button>
+          <label class="map-scale hidden">Token size<input id="mapScale" type="range" min="1" max="15" step="0.5"></label>
+          <button class="btn small hidden" id="mapClear" type="button">Clear markers</button>
+          <button class="btn small hidden" id="mapClearShapes" type="button">Clear shapes</button>
         </div>
         <div id="mapStage" class="map-stage">
           <div id="mapLayer" class="map-layer"><img id="mapImage" alt="Shared table map" draggable="false"></div>
@@ -337,14 +351,6 @@
             <p id="turnStatus" class="turn-status" role="status"></p>
           </div>
         </section>
-        <div id="mapLines" class="map-lines hidden" role="group" aria-label="Grid lines">
-          <label class="map-lines-show"><input id="mapLinesShow" type="checkbox">Show grid lines</label>
-          <label>Color<select id="mapLinesColor"></select></label>
-          <label>Style<select id="mapLinesStyle"></select></label>
-          <label>Opacity<input id="mapLinesOpacity" type="range" min="5" max="100" step="5"></label>
-          <label>Thickness<input id="mapLinesWidth" type="range" min="0.5" max="6" step="0.5"></label>
-          <p>Shared with the table, for this map.</p>
-        </div>
         <div id="mapSelection" class="map-tool-row map-selection hidden">
           <strong id="mapSelectionName"></strong>
           <label class="map-shape-size hidden" id="mapShapeSize">Size<input id="mapShapeFeet" type="number" min="0" max="1000" step="5" aria-label="Size of this area in feet">ft</label>

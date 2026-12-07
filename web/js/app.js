@@ -882,8 +882,12 @@
     mapUi.tool=tool;mapUi.sketch=null;mapView.setDrawing(!!tool);
     if(tool&&mapUi.linesOpen)setLinesOpen(false);
     for(const button of document.querySelectorAll('[data-map-tool]'))button.setAttribute('aria-pressed',String(button.dataset.mapTool===tool));
-    const area=TableForgeShapes.KINDS.includes(tool)?tool:'';
-    $('mapArea').value=area;$('mapArea').classList.toggle('active',!!area);
+    // Move is the rail's resting tool; Area shows its shapes only while one is chosen.
+    const area=TableForgeShapes.KINDS.includes(tool);
+    if(area)mapUi.lastArea=tool;
+    $('mapMove').setAttribute('aria-pressed',String(!tool));
+    $('mapAreaButton').setAttribute('aria-pressed',String(area));
+    $('mapAreaOptions').classList.toggle('hidden',!area);
     $('mapDrawHint').textContent=TOOL_HINTS[tool]||'';$('mapDrawHint').classList.toggle('hidden',!tool);
     paintOverlay();
   }
@@ -969,12 +973,18 @@
     if(!mapGridNow()&&!state.pilot){setMapTool(null);mapUi.status='A Pilot needs to set this map’s grid first.';mapUi.error=true;renderTableMap();return;}
     // Sizes in feet need to know how big a square is on this map.
     if(tool!=='grid'&&!mapGridNow()){openMapSetup(true);setMapTool('grid');$('mapDrawHint').textContent=`First, set this map’s grid. ${TOOL_HINTS.grid}`;return;}
+    // Measuring or marking closes the setup panel, so only one panel floats over the map.
+    if(tool!=='grid'&&mapUi.setupOpen!==false&&state.pilot){mapUi.setupOpen=false;renderTableMap();}
     setMapTool(tool);
   };
   for(const button of document.querySelectorAll('[data-map-tool]'))button.onclick=()=>chooseMapTool(button.dataset.mapTool);
-  $('mapArea').onchange=()=>chooseMapTool($('mapArea').value);
-  // The setup drawer opens by itself until a map is showing; after that it stays as the Pilot left it.
-  const openMapSetup=open=>{mapUi.setupOpen=open;renderTableMap();};
+  $('mapMove').onclick=()=>chooseMapTool(null);
+  $('mapAreaButton').onclick=()=>chooseMapTool(TableForgeShapes.KINDS.includes(mapUi.tool)?null:mapUi.lastArea||'circle');
+  // The setup panel opens by itself until a map is showing; after that it stays as the Pilot left it.
+  const openMapSetup=open=>{
+    if(open&&mapUi.tool&&mapUi.tool!=='grid')setMapTool(null);
+    mapUi.setupOpen=open;renderTableMap();
+  };
   $('mapSetupButton').onclick=()=>openMapSetup(!$('mapSetupButton').getAttribute('aria-expanded').startsWith('t'));
   document.addEventListener('keydown',event=>{
     if(event.key!=='Escape'||document.querySelector('#modalRoot .overlay'))return;
@@ -1036,7 +1046,8 @@
     for(const element of $('mapPanel').querySelectorAll('.needs-map'))element.classList.toggle('hidden',!current);
     // Placing the party is setup; finding it is anyone's.
     $('mapPlace').classList.toggle('hidden',!current||(!found&&!pilot));
-    $('mapPlace').textContent=found?'Find party':'Place party token';
+    const placeLabel=found?'Find party':'Place party token';
+    $('mapPlace').title=placeLabel;$('mapPlace').setAttribute('aria-label',placeLabel);
     // Map setup is a Pilot drawer: choosing the map, the grid, and deploying or clearing pieces.
     const setupOpen=pilot&&(mapUi.setupOpen??!current);
     $('mapSetupButton').classList.toggle('hidden',!pilot);
@@ -1051,14 +1062,15 @@
     // Snapping needs squares to snap to.
     $('mapSnap').classList.toggle('hidden',!current||!mapGridNow());
     $('mapSnap').setAttribute('aria-pressed',String(mapUi.snap));
-    if(!current||!pilot)mapUi.linesOpen=false;
+    if(!current||!setupOpen)mapUi.linesOpen=false;
     paintLinesPanel();
     // Clearing every area at once is a supervisory control; one at a time is anyone's.
     $('mapClearShapes').classList.toggle('hidden',!current||!mapShapes().length);
     if(!mapUi.previewScale)$('mapScale').value=String(scale*100);
     const undo=mapUi.undo&&mapUi.undo.saveId===s.save.id&&mapUi.undo.assetId===current?.id?mapUi.undo:null;
     $('mapUndo').classList.toggle('hidden',!undo);
-    $('mapUndo').textContent=!undo?'Undo':undo.type==='move'?'Undo move':undo.type==='edit'?'Undo edit':undo.ids.length>1?'Undo clear':'Undo remove';
+    const undoLabel=!undo?'Undo':undo.type==='move'?'Undo move':undo.type==='edit'?'Undo edit':undo.ids.length>1?'Undo clear':'Undo remove';
+    $('mapUndo').title=undoLabel+' (Ctrl+Z)';$('mapUndo').setAttribute('aria-label',undoLabel);
     const selected=markers.find(marker=>marker.id===mapView.selected)||null;
     $('mapSelection').classList.toggle('hidden',!selected);
     if(selected){
