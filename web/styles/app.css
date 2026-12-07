@@ -1004,6 +1004,8 @@ a.btn{text-decoration:none;display:inline-flex;align-items:center}
   max-height:calc(100% - 20px);overflow-y:auto;
   background:rgba(14,17,22,.94);border:1px solid var(--border2);border-radius:12px;box-shadow:0 8px 24px rgba(0,0,0,.45)
 }
+/* With no map shown to a player, every tool is hidden: so is the empty rail. */
+.map-rail:not(:has(.map-rail-btn:not(.hidden))){display:none}
 .map-rail-btn{width:38px;height:38px;flex:none;display:grid;place-items:center;padding:0;border:1px solid transparent;border-radius:9px;background:none;color:var(--text);cursor:pointer}
 .map-rail-btn svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .map-rail-btn:hover{background:#1e252e}
