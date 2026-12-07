@@ -943,8 +943,25 @@ def identifies_on_use(item, known):
 
 
 def transcript_details(reveals):
-    """Reveal lines for the narration: a seen record that is only the item's name adds nothing there."""
-    return [reveal['text'] for reveal in reveals if not reveal.get('nameOnly')]
+    """Reveal lines for the narration, one per item.
+
+    A seen record that is only the item's name adds nothing there. When one response
+    reports several stages of the same item (seen, handled and taken in a single
+    pickup), they read as one line instead of repeating the item's name each time.
+    The save still records every stage separately."""
+    lines, groups = [], {}
+    for reveal in reveals:
+        if reveal.get('nameOnly'):
+            continue
+        text, name = reveal['text'], reveal.get('name')
+        group = groups.get(reveal['itemId'])
+        if group is None or not name or group['name'] != name:
+            groups[reveal['itemId']] = {'name': name, 'index': len(lines)}
+            lines.append(text)
+            continue
+        prefix = f'{name}. '
+        lines[group['index']] += ' ' + (text[len(prefix):] if text.startswith(prefix) else text)
+    return lines
 
 
 def identification(item, name, properties, method):
@@ -1080,7 +1097,8 @@ def resolve(records, items, events, locations, contributions, combat_outcome=Fal
             elif item['magical']:
                 detail = f'{name}. It feels magical. Cast Identify or focus on it while touching it for a Short Rest to learn its properties.'
             else:
-                detail = f'{name}. It feels like ordinary gear. {price_text(item)}'
+                value = f' {price_text(item)}' if table_value(item) is not None else ''
+                detail = f'{name}. It feels like ordinary gear.{value}'
         elif stage == 'taken':
             if 'handled' not in previous:
                 refuse(record, 'report handled with taken:true for an item not yet handled')
@@ -1263,7 +1281,7 @@ def resolve(records, items, events, locations, contributions, combat_outcome=Fal
             reveals.append({'itemId': item_id, 'key': 'identified', 'text': use_identity[0],
                             'identification': use_identity[1], **extra})
         known[item_id] = {**previous, stage: detail}
-        reveal = {'itemId': item_id, 'key': stage, 'text': detail, **extra}
+        reveal = {'itemId': item_id, 'key': stage, 'text': detail, 'name': name, **extra}
         if stage == 'seen' and number is not None:
             reveal['number'] = number
         if stage == 'seen' and detail == f'{name}.':
@@ -1284,6 +1302,6 @@ def resolve(records, items, events, locations, contributions, combat_outcome=Fal
         if take:
             pickup = next_key('taken', known[item_id])
             known[item_id][pickup] = f'{name}. Carried by the party.'
-            reveals.append({'itemId': item_id, 'key': pickup, 'text': known[item_id][pickup], **extra})
+            reveals.append({'itemId': item_id, 'key': pickup, 'text': known[item_id][pickup], 'name': name, **extra})
             places[item_id] = 'carried'
     return reveals

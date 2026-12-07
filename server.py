@@ -310,6 +310,11 @@ def initialize():
             conn.execute('ALTER TABLE ai_requests ADD COLUMN player_id TEXT REFERENCES players(id)')
         if 'summary_draft_receipt' not in columns:
             conn.execute('ALTER TABLE ai_requests ADD COLUMN summary_draft_receipt TEXT')
+        # Diagnostics: the provider's raw reply, and the transcript message it produced.
+        if 'response_text' not in columns:
+            conn.execute('ALTER TABLE ai_requests ADD COLUMN response_text TEXT')
+        if 'message_id' not in columns:
+            conn.execute('ALTER TABLE ai_requests ADD COLUMN message_id INTEGER')
         columns = {row['name'] for row in conn.execute('PRAGMA table_info(summaries)')}
         if 'combat_report_ids' not in columns:
             conn.execute("ALTER TABLE summaries ADD COLUMN combat_report_ids TEXT NOT NULL DEFAULT '[]'")
@@ -840,6 +845,8 @@ def request_log(conn, save_id, player_id, pilot):
         }
         capture = captures.get(row['id'], {})
         entry['payload'] = capture.get('payload')
+        entry['responseText'] = row['response_text']
+        entry['messageId'] = row['message_id']
         entries.append(entry)
     # Earlier usage rows only know the model used for metering. Do not invent a route
     # or treat that model as proof of what OpenAI was asked for or reported.
@@ -855,6 +862,69 @@ def request_log(conn, save_id, player_id, pilot):
             'finishedAt': None, 'error': None, 'payload': None, **metering.request_usage(row),
         })
     return {'entries': sorted(entries, key=lambda entry: entry['startedAt'])}
+
+
+def latest_ai_message(conn, save_id):
+    row = conn.execute("SELECT MAX(id) AS id FROM messages WHERE save_id=? AND kind='ai'", (save_id,)).fetchone()
+    return row['id']
+
+
+# Session events a published AI-DM message can leave behind, keyed by messageId in their body.
+DIAGNOSTIC_EVENTS = (treasure.EVENT, treasure.REJECTION_EVENT, treasure.AUDIT_EVENT, passive_discovery.EVENT,
+                     'ready_override')
+
+
+def message_diagnostics(conn, save_id, player_id, pilot, message_id):
+    """Pilot-only trace of one AI-DM message: the raw reply, what TableForge did with it, and failed attempts.
+
+    The raw reply holds hidden metadata (item records, room observers), so this stays behind Pilot Mode."""
+    state = snapshot(conn, save_id)
+    require_player(state, player_id)
+    if pilot is not True:
+        raise ValueError('Enable Pilot Mode to inspect AI-DM messages')
+    message = conn.execute("SELECT id,session_id,body,created_at FROM messages WHERE save_id=? AND id=? AND kind='ai'",
+                           (save_id, message_id)).fetchone()
+    if not message:
+        raise ValueError('AI-DM message not found')
+
+    def request_entry(row):
+        return {'id': row['id'], 'purpose': row['purpose'], 'status': row['status'], 'provider': row['provider'],
+                'model': row['reported_model'] or row['requested_model'] or row['configured_model'],
+                'startedAt': row['started_at'], 'finishedAt': row['finished_at'], 'error': row['error'],
+                'responseText': row['response_text']}
+
+    request = conn.execute('SELECT * FROM ai_requests WHERE save_id=? AND message_id=?',
+                           (save_id, message_id)).fetchone()
+    previous = conn.execute("SELECT created_at FROM messages WHERE save_id=? AND kind='ai' AND id<? "
+                            'ORDER BY id DESC LIMIT 1', (save_id, message_id)).fetchone()
+    # Table requests that ended without publishing, between the previous narration and this one.
+    failed = conn.execute(
+        "SELECT * FROM ai_requests WHERE save_id=? AND purpose='advance' AND message_id IS NULL "
+        "AND status IN ('failed','interrupted') AND started_at>? AND started_at<=? ORDER BY rowid",
+        (save_id, previous['created_at'] if previous else '', message['created_at'])).fetchall()
+    events = conn.execute(
+        f"SELECT kind,body FROM session_events WHERE save_id=? AND kind IN ({','.join('?' * len(DIAGNOSTIC_EVENTS))}) "
+        "AND json_valid(body) AND json_extract(body,'$.messageId')=? ORDER BY id",
+        (save_id, *DIAGNOSTIC_EVENTS, message_id)).fetchall()
+    reveals, refused, audits, notices, other = [], [], [], [], []
+    for event in events:
+        body = json.loads(event['body'])
+        if event['kind'] == treasure.EVENT:
+            reveals += body.get('reveals', [])
+        elif event['kind'] == treasure.REJECTION_EVENT:
+            refused += body.get('rejected', [])
+        elif event['kind'] == treasure.AUDIT_EVENT:
+            audits += body.get('audits', [])
+        elif event['kind'] == passive_discovery.EVENT:
+            notices += body.get('notices', [])
+        else:
+            other.append({'kind': event['kind'], 'body': body})
+    added = [f"{notice['character']}: {notice['notice']}" for notice in notices] + treasure.transcript_details(reveals)
+    return {'messageId': message_id, 'body': message['body'], 'createdAt': message['created_at'],
+            'request': request_entry(request) if request else None,
+            'failedAttempts': [request_entry(row) for row in failed],
+            'addedLines': added, 'itemRecords': reveals, 'refusedRecords': refused, 'itemAudits': audits,
+            'observations': notices, 'otherEvents': other}
 
 
 def fail_combat_resume(conn, save_id, context):
@@ -2041,6 +2111,14 @@ class Handler(BaseHTTPRequestHandler):
                 with LOCK, db() as conn:
                     return self.respond(request_log(conn, parts[2], query.get('playerId', [None])[0],
                                                     query.get('pilot', ['false'])[0] == 'true'))
+            if len(parts) == 6 and parts[:2] == ['api', 'saves'] and parts[3] == 'messages' and parts[5] == 'diagnostics':
+                query = parse_qs(urlparse(self.path).query)
+                if not parts[4].isdigit():
+                    raise ValueError('AI-DM message not found')
+                with LOCK, db() as conn:
+                    return self.respond(message_diagnostics(conn, parts[2], query.get('playerId', [None])[0],
+                                                            query.get('pilot', ['false'])[0] == 'true',
+                                                            int(parts[4])))
             if len(parts) == 4 and parts[:2] == ['api', 'saves'] and parts[3] == 'artifacts':
                 query = parse_qs(urlparse(self.path).query)
                 with LOCK, db() as conn:
@@ -2823,8 +2901,9 @@ class Handler(BaseHTTPRequestHandler):
                 with db() as conn:
                     if isinstance(generated, ai.GeneratedText):
                         record_usage(conn, generated)
-                    conn.execute("UPDATE ai_requests SET status='complete',finished_at=? WHERE id=?",
-                                 (utc(), request_entry['id']))
+                    # Keep the raw reply even if publishing rejects it, so Pilot diagnostics can show why.
+                    conn.execute("UPDATE ai_requests SET status='complete',finished_at=?,response_text=? WHERE id=?",
+                                 (utc(), text, request_entry['id']))
                 # Provider usage is billable even if saving the narration later fails.
                 # Commit the audit before publishing so it remains useful in that case.
                 with db() as conn:
@@ -2835,12 +2914,17 @@ class Handler(BaseHTTPRequestHandler):
                         if (not saved_beat or saved_beat['beat'] != context['beat'] or not session or
                                 session['id'] != request_entry['sessionId']):
                             raise ValueError('This narration is no longer for the current beat.')
+                    latest_ai = latest_ai_message(conn, save_id)
                     if streaming:
                         result = publish(conn, save_id, text, streamed=True)
                     elif context.get('purpose') == 'summary':
                         result = publish(conn, save_id, text, request_id=attempt)
                     else:
                         result = publish(conn, save_id, text)
+                    published_ai = latest_ai_message(conn, save_id)
+                    if published_ai != latest_ai:
+                        conn.execute('UPDATE ai_requests SET message_id=? WHERE id=?',
+                                     (published_ai, request_entry['id']))
                 if streaming:
                     message_id = result['messages'][-1]['id']
                 request_entry['status'] = 'complete'

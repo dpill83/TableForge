@@ -72,6 +72,27 @@ class TranscriptDetailsTest(unittest.TestCase):
         self.assertEqual(treasure.transcript_details(handled), [r['text'] for r in handled])
         self.assertEqual(len(treasure.journal(table.events)[0]['details']), 2)
 
+    def test_one_pickup_reads_as_one_line(self):
+        # Playtest: a key seen, handled and taken in one response printed three "Choir key." lines.
+        key = {'id': 'choir-key', 'roomNumber': 7, 'treasureIndex': 0, 'visibleName': 'Choir key',
+               'visibleDescription': 'A small steel key.', 'source': 'Quest item', 'magical': False,
+               'unpriced': True}
+        records = [{'itemId': 'choir-key', 'stage': 'seen'},
+                   act('choir-key', 'handled', 1, taken=True)]
+        reveals = treasure.resolve(records, {'choir-key': key}, [], {7}, {1: 'george'})
+        self.assertEqual([r['key'] for r in reveals], ['seen', 'handled', 'taken'])
+        self.assertEqual(treasure.transcript_details(reveals),
+                         ['Choir key. A small steel key. It feels like ordinary gear. Carried by the party.'])
+
+    def test_different_items_keep_their_own_lines(self):
+        reveals = [{'itemId': 'a', 'key': 'seen', 'text': 'Rope. Coiled hemp.', 'name': 'Rope'},
+                   {'itemId': 'b', 'key': 'seen', 'text': 'Lamp. Brass.', 'name': 'Lamp'},
+                   {'itemId': 'a', 'key': 'taken', 'text': 'Rope. Carried by the party.', 'name': 'Rope'},
+                   # Saves from before reveals carried a name are left as they were.
+                   {'itemId': 'b', 'key': 'taken', 'text': 'Lamp. Carried by the party.'}]
+        self.assertEqual(treasure.transcript_details(reveals),
+                         ['Rope. Coiled hemp. Carried by the party.', 'Lamp. Brass.', 'Lamp. Carried by the party.'])
+
 
 if __name__ == '__main__':
     unittest.main()

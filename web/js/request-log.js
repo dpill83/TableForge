@@ -82,6 +82,7 @@ const TableForgeRequestLog = (() => {
       ${!direct && route && (route.routerContacted == null || internalFallback == null) ? '<p class="muted">Unknown means this fallback layer or router contact status was not recorded or reported.</p>' : ''}
       ${entry.legacy ? '<p class="muted">Older record: routing and distinct provider models were not recorded.</p>' : ''}
       ${entry.error ? `<p class="binding-issue" role="alert">${esc(entry.error)}</p>` : ''}
+      ${entry.responseText != null ? `<details class="request-payload request-response"><summary>Raw provider reply${entry.messageId ? ` (message ${esc(entry.messageId)})` : ''}</summary><pre>${esc(entry.responseText)}</pre></details>` : ''}
       ${entry.payload ? `<details class="request-payload"><summary>Temporary provider request payload</summary><pre>${esc(entry.payload)}</pre></details>` : '<p class="muted">Full payload unavailable (temporary capture only).</p>'}
       </div></details>`;
   };

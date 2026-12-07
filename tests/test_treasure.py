@@ -290,6 +290,34 @@ class TreasureFlowTest(unittest.TestCase):
         self.assertEqual(first['messages'], again['messages'])
         self.assertEqual(len([e for e in again['events'] if e['kind'] == treasure.EVENT]), 1)
 
+    def test_pilot_diagnostics_trace_one_narration(self):
+        save_id, player = self.focused_save(MODULE, {'rooms': [{'roomNumber': 4, 'treasure': ['Blackthorn spear']}],
+                                                     'treasureItems': [ORDINARY]})
+        path = f'/api/saves/{save_id}'
+        self.api(path + '/location', {'playerId': player, 'location': 4})
+        sent = self.api(path + '/messages', {'playerId': player, 'text': 'I pick up the spear.'})['messages'][-1]['id']
+        broken = 'Narration\n```tableforge-item-reveals\n{'
+        with patch('ai.current_provider', return_value=test_flow.FakeProvider(broken)):
+            self.api_error(path + '/advance', {'playerId': player, 'override': True})
+        reply = marker([reveal('spear-ordinary', 'seen'), action('spear-ordinary', 'handled', sent, taken=True),
+                        action('spear-ordinary', 'identified', sent, method='examine')], area=4)
+        with patch('ai.current_provider', return_value=test_flow.FakeProvider(reply)):
+            played = self.api(path + '/advance', {'playerId': player, 'override': True})
+        message = played['messages'][-1]
+        # One pickup, one transcript line.
+        self.assertEqual(message['body'].count('Blackthorn spear'), 1, message['body'])
+        query = f'{path}/messages/{message["id"]}/diagnostics?playerId={player}'
+        self.assertIn('Enable Pilot Mode', self.api_error(query)['error'])
+        trace = self.api(query + '&pilot=true')
+        self.assertEqual(trace['request']['responseText'], reply)
+        self.assertEqual([r['key'] for r in trace['itemRecords']], ['seen', 'handled', 'taken'])
+        self.assertEqual(len(trace['addedLines']), 1)
+        self.assertIn(trace['addedLines'][0], message['body'])
+        self.assertEqual([r['reason'] for r in trace['refusedRecords']], ['ordinary gear needs no identification'])
+        self.assertEqual(len(trace['failedAttempts']), 1)
+        self.assertEqual(trace['failedAttempts'][0]['responseText'], broken)
+        self.assertIn('not found', self.api_error(f'{path}/messages/{sent}/diagnostics?playerId={player}&pilot=true')['error'])
+
     def test_mundane_consumable_and_streaming_boundaries(self):
         self.assertEqual(treasure.price_text({**DAGGER, 'consumable': True}), 'Table value 1,000 gp. Sale value 500 gp.')
         history = [{'kind': treasure.EVENT, 'body': json.dumps({'reveals': [
