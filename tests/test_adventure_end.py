@@ -75,6 +75,12 @@ class AdventureEndTest(unittest.TestCase):
             session = server.active_session(conn, save_id)
             conn.execute('INSERT INTO session_events (save_id,session_id,player_id,kind,body,created_at) VALUES (?,?,?,?,?,?)',
                          (save_id, session['id'], player, 'combat_outcome', 'Three ghouls destroyed.', server.utc()))
+            # A tracked item found long ago: only its published facts reach the wrap-up.
+            conn.execute('INSERT INTO session_events (save_id,session_id,kind,body,created_at) VALUES (?,?,?,?,?)',
+                         (save_id, session['id'], 'loot_reveal', json.dumps({'messageId': None, 'reveals': [
+                             {'itemId': 'gem', 'number': 1, 'key': 'handled', 'text': 'A star-shaped sapphire.'},
+                             {'itemId': 'gem', 'number': 1, 'key': 'parted', 'text': 'Given to the abbess.'}]}),
+                          server.utc()))
         fake = test_flow.FakeProvider('## Epilogue\n\nDone.')
         self.wrap_up(save_id, player, provider=fake)
         content = ai.chat_messages(fake.context)[0]['content']
@@ -82,6 +88,8 @@ class AdventureEndTest(unittest.TestCase):
         self.assertIn('## Rewards (OOC)', content)
         self.assertIn('Three ghouls destroyed.', content)
         self.assertIn('Party:', content)
+        self.assertIn('A star-shaped sapphire.', content)
+        self.assertIn('"status": "Gone"', content)
         self.assertNotIn('Private authored item reference', content)
 
     def test_no_wrap_up_mid_fight_and_a_fight_drops_the_ending_marker(self):

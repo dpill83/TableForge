@@ -73,7 +73,8 @@ runtime assumptions while preserving Stage 3's narration and pacing philosophy:
   live preview) and the chat offers **Wrap up the adventure** under that reply;
   Pilot Controls offer **Wrap up adventure** at any time. The wrap-up is one
   request (`purpose: wrapup`) built from the operational context plus adventure
-  records, every combat outcome and the party list, without the private item
+  records, the published loot journal, every combat outcome and the party list,
+  without the private item
   reference. It returns an in-character epilogue, an OOC table of XP per
   character (module rewards first, otherwise 5e encounter XP with the arithmetic),
   gold and items with holders, loose threads and a short recap. It is posted as

@@ -11,6 +11,8 @@ changes no Ready state or beat, and is not sent back to the AI-DM.
 import json
 import re
 
+import treasure
+
 MARKER = re.compile(r'^[ \t]*\[\s*Adventure\s*:\s*complete\s*\][ \t]*\r?$', re.I | re.M)
 SUGGESTED = 'adventure_end_suggested'
 WRAPUP = 'adventure_wrapup'
@@ -75,7 +77,10 @@ def context(base, state):
         used += len(body)
     records = [{'category': entry['category'], **entry['fields']}
                for entry in (state.get('adventureRecords') or {}).get('entries', [])]
+    # Cartridge-tracked treasure lives in the published loot journal, not the records:
+    # player-safe facts only (what was found, identified, used up or given away).
     return {**base, 'purpose': 'wrapup', 'pilot': [],
+            'lootJournal': treasure.public_context(state.get('events', [])),
             'party': [{'character': p['character'], 'player': p['name']} for p in state['players']],
             'records': records, 'allOutcomes': outcomes}
 
@@ -88,6 +93,9 @@ def chat_messages(context, summary_text, rename_text):
     if context['records']:
         system += ('\n\nAdventure records kept during play (loot with holder and status, NPCs, places, '
                    'encounters):\n' + json.dumps(context['records'], ensure_ascii=False))
+    if context.get('lootJournal'):
+        system += ('\n\nLoot journal of cartridge treasure the party found (status Consumed or Gone means it is '
+                   'no longer held):\n' + json.dumps(context['lootJournal'], ensure_ascii=False))
     if context['allOutcomes']:
         system += '\n\nRecorded combat outcomes, oldest first:\n' + '\n'.join('- ' + item for item in context['allOutcomes'])
     table = context.get('messages') or []
