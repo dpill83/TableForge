@@ -250,9 +250,10 @@
       if(this.pointers.size===1&&this.drawing){
         const from=this.pointAt(at);this.sketch={from,to:from};this.tap=null;this.onSketch(this.sketch,false);
       }else if(this.pointers.size===1){
-        const item=this.hit(event.target);
+        const handle=this.hit(event.target);
+        const item=handle||this.items.get(event.target.closest?.('[data-map-area]')?.dataset.mapArea);
         const chosen=item&&(item.owner||item.id);
-        if(item&&!item.locked&&(event.pointerType!=='touch'||this.selected===chosen)){
+        if(handle&&!handle.locked&&(event.pointerType!=='touch'||this.selected===chosen)){
           this.select(chosen);this.tap=null;
           this.drag={item,before:{...item.position},moved:false};item.element.classList.add('dragging');
           this.hold(item);

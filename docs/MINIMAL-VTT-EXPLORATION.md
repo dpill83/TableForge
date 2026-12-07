@@ -195,7 +195,7 @@ the map shows what humans decide and never decides anything.
 | 1 | Docs, general map objects, faster map updates | Done |
 | 2 | Marker tokens, party deployment, combat layout | Done |
 | 3 | Turn-order list in the sidebar, linked to tokens | Done |
-| 4 | Grid calibration, ruler, snapping, area-of-effect templates | Done, except token-attached templates |
+| 4 | Grid calibration, ruler, snapping, area-of-effect templates | Done |
 | 5 | Manual fog of war | Outline only |
 | 6 | AdventureForge image room outlines and player-safe maps; automatic reveal and movement | Outline only |
 
@@ -510,9 +510,10 @@ After the first table use:
   **Attached to** list names a token or character on the map. When that token
   moves (dragged, arrow keys or Undo) the area moves with it, keeping its place
   beside it. Moving the area alone keeps it attached at its new distance;
-  **Nothing** detaches it. An attached area's dot sits under its token so the
-  token can be dragged from anywhere. The token's selection bar lists its areas
-  to select them. Attaching decides nothing about who is inside.
+  **Detach** leaves it in place. Select an attached area by clicking its outline
+  or its **Edit** button in the token's selection bar. Gathering the party
+  detaches areas from its character tokens and leaves the areas where they are.
+  Attaching decides nothing about who is inside.
 
 ## Outline of later steps
 - **Fog of war:** Pilot-Mode reveal and re-hide of rectangles and polygons. A

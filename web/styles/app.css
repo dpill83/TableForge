@@ -1084,6 +1084,8 @@ a.btn{text-decoration:none;display:inline-flex;align-items:center}
 .map-overlay .area{fill-opacity:.28;stroke-width:2;stroke-linejoin:round}
 .map-overlay .area.sketch{stroke-dasharray:7 5}
 .map-overlay .area.selected{stroke-width:4}
+.map-area-hit{fill:none;stroke:transparent;stroke-width:12}
+.map-stage:not(.drawing) .map-area-hit{pointer-events:stroke;cursor:pointer}
 .map-overlay .rule{stroke:#fff3dc;stroke-width:3;stroke-dasharray:8 5;filter:drop-shadow(0 0 2px #000)}
 .map-overlay .end{fill:#fff3dc;stroke:#000}
 .map-overlay .grid-box{fill:none;stroke:#fff3dc;stroke-width:2;stroke-dasharray:6 4;filter:drop-shadow(0 0 2px #000)}
@@ -1096,7 +1098,7 @@ a.btn{text-decoration:none;display:inline-flex;align-items:center}
 .map-selection .map-shape-size input{width:76px;margin:0}
 .map-selection .map-shape-attach{display:flex;align-items:center;gap:6px;width:auto;margin:0;white-space:nowrap}
 .map-selection .map-shape-attach select{width:auto;max-width:160px;margin:0}
-.map-attached-areas{display:flex;gap:6px}
+.map-attached-areas{display:flex;flex-wrap:wrap;gap:6px}
 .map-selection select{width:auto;margin:0}
 .map-marker{
   position:absolute;z-index:1;width:var(--token);height:var(--token);margin:calc(var(--token) / -2) 0 0 calc(var(--token) / -2);
