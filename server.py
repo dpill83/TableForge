@@ -52,6 +52,8 @@ load_env(ROOT / '.env')
 WEB = ROOT / "web"
 DATA = Path(os.environ.get("TABLEFORGE_DATA", ROOT / "data"))
 LOCK = threading.RLock()
+# A GM Map image a Pilot sent to the shared chat. Shown to the table; never AI context.
+ASSET_SHARED = 'asset_shared'
 # save_id -> 'advance' | 'ask' | 'summary' | 'summary-advance' while the AI-DM is generating.
 GENERATING = {}
 # save_id -> threading.Event for a running automatic summary; it never holds GENERATING.
@@ -1799,6 +1801,51 @@ def answer_public_question(save_id, request_id, token, context, session_id):
                          (utc(), 'Public question failed; retry is available', audit_id))
 
 
+def reveal_asset(conn, state, player, asset_id, stamp):
+    """Show a cartridge image or added map to every player. Returns its name, or raises."""
+    save_id = state['save']['id']
+    if asset_id.startswith(save_maps.PREFIX):
+        found = save_maps.find(conn, save_id, asset_id)
+        if save_maps.reveal(conn, save_id, asset_id, player['id'], stamp):
+            record_map_event(conn, save_id, player['id'], 'asset_revealed', asset_id, stamp)
+        return found['name']
+    assets = {asset['id']: asset for asset in package_assets(stored_cartridge_files(state['cartridge']['id']))}
+    asset = assets.get(asset_id)
+    if not asset:
+        raise ValueError('Choose an image from this cartridge')
+    changed = conn.execute('INSERT OR IGNORE INTO revealed_assets '
+                           '(save_id,asset_id,path,media_type,revealed_by,revealed_at) VALUES (?,?,?,?,?,?)',
+                           (save_id, asset_id, asset['path'], asset['mediaType'], player['id'], stamp)).rowcount
+    if changed:
+        session = active_session(conn, save_id)
+        conn.execute('INSERT INTO session_events (save_id,session_id,player_id,kind,body,created_at) '
+                     'VALUES (?,?,?,?,?,?)',
+                     (save_id, session['id'], player['id'], 'asset_revealed',
+                      json.dumps({'assetId': asset_id, 'path': asset['path']}), stamp))
+        table_map.touch(conn, save_id)
+        conn.execute('UPDATE saves SET updated_at=? WHERE id=?', (stamp, save_id))
+    return asset['path']
+
+
+def share_asset(conn, save_id, asset_id, payload):
+    """Post a GM Map image into the shared chat, revealing it first. A table event: it is not a
+    player contribution, changes no Ready state or beat, and is never sent to the AI-DM."""
+    state = snapshot(conn, save_id)
+    player = require_player(state, payload.get('playerId'))
+    if payload.get('pilot') is not True:
+        raise ValueError('Enable Pilot Mode to send an image to the table')
+    session = active_session(conn, save_id)
+    if not session:
+        raise ValueError('Start a session before sending an image to the table')
+    stamp = utc()
+    name = reveal_asset(conn, state, player, asset_id, stamp)
+    conn.execute('INSERT INTO session_events (save_id,session_id,player_id,kind,body,created_at) VALUES (?,?,?,?,?,?)',
+                 (save_id, session['id'], player['id'], ASSET_SHARED,
+                  json.dumps({'assetId': asset_id, 'name': name}), stamp))
+    conn.execute('UPDATE saves SET updated_at=? WHERE id=?', (stamp, save_id))
+    return snapshot(conn, save_id)
+
+
 def record_map_event(conn, save_id, player_id, kind, map_id, stamp):
     # Every client receives session events, so a map is named only once it is revealed.
     detail = {'assetId': map_id}
@@ -2323,28 +2370,10 @@ class Handler(BaseHTTPRequestHandler):
                     player = require_player(state, payload.get('playerId'))
                     if payload.get('pilot') is not True:
                         raise ValueError('Enable Pilot Mode to reveal a map')
-                    if asset_id.startswith(save_maps.PREFIX):
-                        stamp = utc()
-                        if save_maps.reveal(conn, save_id, asset_id, player['id'], stamp):
-                            record_map_event(conn, save_id, player['id'], 'asset_revealed', asset_id, stamp)
-                        return self.respond({'revealed': True, 'assetId': asset_id})
-                    assets = {asset['id']: asset for asset in package_assets(stored_cartridge_files(state['cartridge']['id']))}
-                    asset = assets.get(asset_id)
-                    if not asset:
-                        raise ValueError('Choose an image from this cartridge')
-                    stamp = utc()
-                    changed = conn.execute('INSERT OR IGNORE INTO revealed_assets '
-                                           '(save_id,asset_id,path,media_type,revealed_by,revealed_at) VALUES (?,?,?,?,?,?)',
-                                           (save_id, asset_id, asset['path'], asset['mediaType'], player['id'], stamp)).rowcount
-                    if changed:
-                        session = active_session(conn, save_id)
-                        conn.execute('INSERT INTO session_events (save_id,session_id,player_id,kind,body,created_at) '
-                                     'VALUES (?,?,?,?,?,?)',
-                                     (save_id, session['id'], player['id'], 'asset_revealed',
-                                      json.dumps({'assetId': asset_id, 'path': asset['path']}), stamp))
-                        table_map.touch(conn, save_id)
-                        conn.execute('UPDATE saves SET updated_at=? WHERE id=?', (stamp, save_id))
+                    reveal_asset(conn, state, player, asset_id, utc())
                     return self.respond({'revealed': True, 'assetId': asset_id})
+                if len(parts) == 6 and parts[:2] == ['api', 'saves'] and parts[3] == 'assets' and parts[5] == 'share':
+                    return self.respond(share_asset(conn, parts[2], parts[4], payload))
                 if len(parts) == 4 and parts[:2] == ['api', 'saves'] and parts[3] == 'maps':
                     return self.respond(add_map(conn, parts[2], payload))
                 if len(parts) == 6 and parts[:2] == ['api', 'saves'] and parts[3] == 'maps' and parts[5] == 'remove':
