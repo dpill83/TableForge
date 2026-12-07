@@ -657,7 +657,8 @@
     applyMap(s.save.id,s.tableMap);
     return mapUi.live?.saveId===s.save.id?mapUi.live.map:{assetId:null,tokens:{}};
   };
-  const mapAssetName=asset=>asset.name||asset.path.split('/').at(-1);
+  // A cartridge map is named by its file, shown without the extension ("Amberrun Cathedral battlemap").
+  const mapAssetName=asset=>asset.name||asset.path.split('/').at(-1).replace(/\.(png|jpe?g|webp|gif)$/i,'');
   const mapOpen=()=>!$('mapPanel').classList.contains('hidden');
   const showMapPanel=()=>{$('mapPanel').classList.toggle('hidden',!layoutUi.active);sidebar.refresh();};
   const restoreTableMap=()=>{
@@ -881,6 +882,8 @@
     mapUi.tool=tool;mapUi.sketch=null;mapView.setDrawing(!!tool);
     if(tool&&mapUi.linesOpen)setLinesOpen(false);
     for(const button of document.querySelectorAll('[data-map-tool]'))button.setAttribute('aria-pressed',String(button.dataset.mapTool===tool));
+    const area=TableForgeShapes.KINDS.includes(tool)?tool:'';
+    $('mapArea').value=area;$('mapArea').classList.toggle('active',!!area);
     $('mapDrawHint').textContent=TOOL_HINTS[tool]||'';$('mapDrawHint').classList.toggle('hidden',!tool);
     paintOverlay();
   }
@@ -932,6 +935,7 @@
   $('mapLinesStyle').innerHTML=options(TableForgeShapes.LINE_STYLES,TableForgeShapes.NEW_LINES.style);
   $('mapLinesButton').onclick=()=>{
     if(mapUi.linesOpen)return setLinesOpen(false);
+    if(!state.pilot)return;
     setMapTool(null);
     // Lines are drawn from the grid, so it comes first.
     if(!mapGridNow()){setMapTool('grid');$('mapDrawHint').textContent=`First, set this map’s grid. ${TOOL_HINTS.grid}`;return;}
@@ -959,13 +963,19 @@
     if(field.value.trim()&&feet>=1&&feet<=1000)return editShape(id,{feet});
     mapUi.status='A shape runs 1 to 1000 feet.';mapUi.error=true;field.dataset.shape='';renderTableMap();
   };
-  for(const button of document.querySelectorAll('[data-map-tool]'))button.onclick=()=>{
-    const tool=button.dataset.mapTool;
-    if(mapUi.tool===tool)return setMapTool(null);
+  const chooseMapTool=tool=>{
+    if(!tool||mapUi.tool===tool)return setMapTool(null);
+    // Setting the grid is map setup, which is a Pilot control.
+    if(!mapGridNow()&&!state.pilot){setMapTool(null);mapUi.status='A Pilot needs to set this map’s grid first.';mapUi.error=true;renderTableMap();return;}
     // Sizes in feet need to know how big a square is on this map.
-    if(tool!=='grid'&&!mapGridNow()){setMapTool('grid');$('mapDrawHint').textContent=`First, set this map’s grid. ${TOOL_HINTS.grid}`;return;}
+    if(tool!=='grid'&&!mapGridNow()){openMapSetup(true);setMapTool('grid');$('mapDrawHint').textContent=`First, set this map’s grid. ${TOOL_HINTS.grid}`;return;}
     setMapTool(tool);
   };
+  for(const button of document.querySelectorAll('[data-map-tool]'))button.onclick=()=>chooseMapTool(button.dataset.mapTool);
+  $('mapArea').onchange=()=>chooseMapTool($('mapArea').value);
+  // The setup drawer opens by itself until a map is showing; after that it stays as the Pilot left it.
+  const openMapSetup=open=>{mapUi.setupOpen=open;renderTableMap();};
+  $('mapSetupButton').onclick=()=>openMapSetup(!$('mapSetupButton').getAttribute('aria-expanded').startsWith('t'));
   document.addEventListener('keydown',event=>{
     if(event.key!=='Escape'||document.querySelector('#modalRoot .overlay'))return;
     if(mapUi.tool)setMapTool(null);
@@ -1021,29 +1031,33 @@
     const token=current?shared.tokens?.[current.id]||null:null,partyMove=current?heldMove('party',current.id):null;
     mapView.setPosition(partyMove?partyMove.point:token);
     $('mapToken').classList.toggle('pending',!!partyMove);
-    $('mapPlace').classList.toggle('hidden',!current);
-    $('mapPlace').textContent=token||partyMove||deployed?'Find party':'Place party token';
+    // Everyone gets the tools for playing on the map. Unavailable tools are hidden rather than grayed out.
+    const pilot=state.pilot,found=!!(token||partyMove||deployed);
+    for(const element of $('mapPanel').querySelectorAll('.needs-map'))element.classList.toggle('hidden',!current);
+    // Placing the party is setup; finding it is anyone's.
+    $('mapPlace').classList.toggle('hidden',!current||(!found&&!pilot));
+    $('mapPlace').textContent=found?'Find party':'Place party token';
+    // Map setup is a Pilot drawer: choosing the map, the grid, and deploying or clearing pieces.
+    const setupOpen=pilot&&(mapUi.setupOpen??!current);
+    $('mapSetupButton').classList.toggle('hidden',!pilot);
+    $('mapSetupButton').setAttribute('aria-expanded',String(setupOpen));
+    $('mapSetup').classList.toggle('hidden',!setupOpen);
+    if(!pilot&&mapUi.tool==='grid')setMapTool(null);
     $('mapDeploy').textContent=deployed?'Gather party':'Deploy party';
-    $('mapDeploy').disabled=!deployed&&!token;
-    $('mapFit').disabled=!current;
-    $('mapAddToken').disabled=!current;
-    // These stay in place when unavailable, so the map does not shift as they change.
-    $('mapClear').disabled=!current||!mapMarkers().length;
-    $('mapScale').disabled=!markers.length;
-    for(const button of document.querySelectorAll('[data-map-tool]'))button.disabled=!current;
+    $('mapDeploy').classList.toggle('hidden',!current||(!deployed&&!token));
+    $('mapClear').classList.toggle('hidden',!current||!mapMarkers().length);
+    $('mapScale').closest('.map-scale').classList.toggle('hidden',!markers.length);
     $('mapGrid').textContent=mapGridNow()?'Change grid':'Set grid';
-    $('mapLinesButton').disabled=!current;
     // Snapping needs squares to snap to.
-    $('mapSnap').disabled=!current||!mapGridNow();
+    $('mapSnap').classList.toggle('hidden',!current||!mapGridNow());
     $('mapSnap').setAttribute('aria-pressed',String(mapUi.snap));
-    if(!current)mapUi.linesOpen=false;
+    if(!current||!pilot)mapUi.linesOpen=false;
     paintLinesPanel();
     // Clearing every area at once is a supervisory control; one at a time is anyone's.
-    $('mapClearShapes').classList.toggle('hidden',!state.pilot);
-    $('mapClearShapes').disabled=!current||!mapShapes().length;
+    $('mapClearShapes').classList.toggle('hidden',!current||!mapShapes().length);
     if(!mapUi.previewScale)$('mapScale').value=String(scale*100);
     const undo=mapUi.undo&&mapUi.undo.saveId===s.save.id&&mapUi.undo.assetId===current?.id?mapUi.undo:null;
-    $('mapUndo').disabled=!undo;
+    $('mapUndo').classList.toggle('hidden',!undo);
     $('mapUndo').textContent=!undo?'Undo':undo.type==='move'?'Undo move':undo.type==='edit'?'Undo edit':undo.ids.length>1?'Undo clear':'Undo remove';
     const selected=markers.find(marker=>marker.id===mapView.selected)||null;
     $('mapSelection').classList.toggle('hidden',!selected);
@@ -1067,12 +1081,12 @@
     }
     $('mapEmpty').classList.toggle('hidden',!!current);
     if(!current)$('mapEmpty').innerHTML=mapUi.loadError?`<p class="binding-issue">${esc(mapUi.loadError)}</p>`:
-      assets.length?'<p>Choose a map above to share it with the table.</p>':
+      assets.length?(state.pilot?'<p>Choose a map in <strong>Set up map</strong> to share it with the table.</p>':'<p>Waiting for a Pilot to choose a map.</p>'):
       `<p>No maps have been revealed to the party yet.</p><p>${state.pilot?'Reveal one from <strong>GM Map</strong> in Pilot Controls.':'A player in Pilot Mode can reveal one.'}</p>`;
     const subject=selected?{name:selected.name||selected.props.label||'Token',by:selected.updatedBy,verb:'changed'}:
       token?{name:'Party token',by:token.movedBy,verb:'moved'}:null;
     const who=subject?.by&&s.players.find(p=>p.id===subject.by)?.character;
-    $('mapStatus').textContent=mapUi.status||(current?(subject?(who?`${subject.name} last ${subject.verb} by ${who}.`:`${subject.name} placed.`):deployed?'The party is deployed.':'Place the party token where the party is.'):'');
+    $('mapStatus').textContent=mapUi.status||(current?(subject?(who?`${subject.name} last ${subject.verb} by ${who}.`:`${subject.name} placed.`):deployed?'The party is deployed.':state.pilot?'Place the party token where the party is.':'Waiting for a Pilot to place the party.'):'');
     $('mapStatus').classList.toggle('error',mapUi.error&&!!mapUi.status);
   };
   const markerForm=marker=>{
@@ -1315,6 +1329,7 @@
     if(await mapAction(saveId,body,failure)){mapUi.undo=null;renderTableMap();}
   };
   $('mapDeploy').onclick=async()=>{
+    if(!state.pilot)return;
     const saveId=state.save?.save.id,assetId=sharedMap().assetId,image=$('mapImage');if(!saveId||!assetId||!state.identity)return;
     if(deployedParty().length){
       modal(`<h3>Gather party?</h3><p>Everyone’s character tokens become one party token again, at the middle of where they stand now.</p><div class="actions"><button class="btn" data-close>Cancel</button><button class="btn warn" id="confirmGather">Gather party</button></div>`);
@@ -1323,7 +1338,8 @@
     }
     if(!image.naturalWidth||!image.naturalHeight)return;
     const button=$('mapDeploy');button.disabled=true;
-    await partyAction(saveId,{op:'deploy',assetId,aspect:image.naturalWidth/image.naturalHeight,...snapRequest()},'Couldn’t deploy the party');
+    try{await partyAction(saveId,{op:'deploy',assetId,aspect:image.naturalWidth/image.naturalHeight,...snapRequest()},'Couldn’t deploy the party');}
+    finally{button.disabled=false;}
   };
   $('mapDuplicate').onclick=async()=>{
     const objectId=newRequestId(),button=$('mapDuplicate');button.disabled=true;
@@ -1339,11 +1355,12 @@
     // as ending a session does, keeps the map panel and its selection as they were.
     if(!command||!$('play').classList.contains('active')||!mapOpen()||$('workarea').classList.contains('tool-open')||document.querySelector('#modalRoot .overlay'))return;
     const button=$(command==='undo'?'mapUndo':'mapRemove');
-    if(command==='undo'?button.disabled:!removableSelection())return;
+    if(command==='undo'?button.classList.contains('hidden'):!removableSelection())return;
     event.preventDefault();button.click();
   });
-  $('mapClearShapes').onclick=()=>removeMarkers(mapShapes().map(shape=>shape.id));
+  $('mapClearShapes').onclick=()=>state.pilot&&removeMarkers(mapShapes().map(shape=>shape.id));
   $('mapClear').onclick=()=>{
+    if(!state.pilot)return;
     const ids=mapMarkers().map(marker=>marker.id);if(!ids.length)return;
     modal(`<h3>Clear markers?</h3><p>This removes ${ids.length} token${ids.length>1?'s':''} from this map for everyone. The party token stays.</p><div class="actions"><button class="btn" data-close>Cancel</button><button class="btn warn" id="confirmClear">Clear markers</button></div>`);
     $('confirmClear').onclick=()=>{$('modalRoot').replaceChildren();removeMarkers(ids);};
@@ -1356,6 +1373,7 @@
   };
   $('mapScale').oninput=()=>{mapUi.previewScale=Number($('mapScale').value)/100;renderTableMap();};
   $('mapScale').onchange=async()=>{
+    if(!state.pilot)return;
     const saveId=state.save?.save.id,assetId=sharedMap().assetId,scale=Number($('mapScale').value)/100;
     mapUi.previewScale=scale;
     if(saveId&&assetId)await mapAction(saveId,{op:'scale',assetId,scale},'Couldn’t resize tokens');
@@ -1465,7 +1483,7 @@
     state.save&&state.identity&&mapOpen()&&!document.hidden&&$('play').classList.contains('active')?state.save.save.id:null);
   document.addEventListener('visibilitychange',syncMapLink);
   setInterval(()=>{syncMapLink();mapLink.tick();},1000);
-  $('mapSelect').onchange=()=>{if($('mapSelect').value)showOnTableMap($('mapSelect').value);};
+  $('mapSelect').onchange=()=>{if(state.pilot&&$('mapSelect').value)showOnTableMap($('mapSelect').value);};
   $('mapFit').onclick=()=>mapView.fit();
   $('mapPlace').onclick=()=>{
     if(mapView.position)return mapView.focusToken();
@@ -1474,7 +1492,7 @@
       const middle=axis=>party.reduce((sum,piece)=>sum+piece[axis],0)/party.length;
       return mapView.focusOn({x:middle('x'),y:middle('y')});
     }
-    const point=mapView.center();if(!point)return;
+    const point=mapView.center();if(!point||!state.pilot)return;
     moveToken('party',settled(point,1));
   };
   const voicePreference=TableForgeReadAloud.voicePreference(localStorage);

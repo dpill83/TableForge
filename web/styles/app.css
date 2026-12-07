@@ -997,8 +997,12 @@ a.btn{text-decoration:none;display:inline-flex;align-items:center}
 .map-tools{grid-row:2}
 .map-stage,.turn-panel{grid-row:3;grid-column:1}
 .map-status{grid-row:4}
-.map-head{display:flex;gap:6px;align-items:center;padding:8px;border-bottom:1px solid var(--border);min-width:0}
-.map-head select{flex:1;min-width:0;width:auto}
+.map-head{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 8px;border-bottom:1px solid var(--border);min-width:0}
+.map-head select,.map-setup select{width:auto;height:32px;margin:0;padding:0 6px;font-size:13px}
+.map-spacer{flex:1}
+#mapArea.active,#mapSetupButton[aria-expanded="true"]{border-color:var(--accent);background:#3a2e1a;color:#f1d9b4}
+.map-setup{background:#11151b}
+.map-setup #mapSelect{flex:1 1 180px;min-width:0;max-width:320px}
 .map-stage{position:relative;overflow:hidden;touch-action:none;cursor:grab;user-select:none}
 .map-stage:active{cursor:grabbing}
 .map-layer{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform}
@@ -1026,10 +1030,9 @@ a.btn{text-decoration:none;display:inline-flex;align-items:center}
 .map-tool-row strong{flex:1;min-width:60px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
 .map-scale{display:flex;gap:6px;align-items:center;margin:0 0 0 auto;font-size:12px;color:var(--muted)}
 .map-scale input{width:90px}
-.map-tools button:disabled,.map-scale input:disabled{opacity:.45;cursor:default}
-.map-tools [data-map-tool][aria-pressed="true"],#mapSnap[aria-pressed="true"],#mapLinesButton[aria-expanded="true"]{border-color:var(--accent);background:#3a2e1a;color:#f1d9b4}
-#mapShapeColor{width:auto;padding:3px 4px;font-size:12px;text-transform:capitalize}
-#mapGrid{margin-left:auto}
+.map-head button:disabled,.map-tools button:disabled,.map-scale input:disabled{opacity:.45;cursor:default}
+.map-head [data-map-tool][aria-pressed="true"],.map-tools [data-map-tool][aria-pressed="true"],#mapSnap[aria-pressed="true"],#mapLinesButton[aria-expanded="true"]{border-color:var(--accent);background:#3a2e1a;color:#f1d9b4}
+#mapShapeColor{text-transform:capitalize}
 /* Floats over the map's upper right, so opening it never shifts the map. */
 .map-lines{
   grid-row:3;grid-column:1;align-self:start;justify-self:end;z-index:7;width:240px;max-width:calc(100% - 20px);max-height:calc(100% - 20px);
