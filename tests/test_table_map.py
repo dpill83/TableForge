@@ -471,8 +471,11 @@ class AreaTest(unittest.TestCase):
         undone = self.shapes(self.act('move', objectId='marker-0001', x=0.4, y=0.4, expect={'x': 0.6, 'y': 0.3}))
         self.assertAlmostEqual(undone[0]['x'], 0.5)
         # An area pushed past the map's edge stops at the edge, as any object does.
-        self.act('move', objectId='marker-0001', x=1.25, y=0.4)
         self.assertEqual(self.shapes(self.act('move', objectId='marker-0001', x=1.25, y=0.4))[0]['x'], table_map.HIGHEST)
+        # Undoing that move puts the area back exactly, not short by what the edge cut off.
+        back = self.shapes(self.act('move', objectId='marker-0001', x=0.4, y=0.4, expect={'x': 1.25, 'y': 0.4}))
+        self.assertEqual((back[0]['x'], back[0]['y']), (0.5, 0.5))
+        self.act('move', objectId='marker-0001', x=1.25, y=0.4)
         # Moving the area by itself keeps it attached, at its new distance.
         self.act('move', objectId='shape-0001', x=1.0, y=0.4)
         self.assertAlmostEqual(self.shapes(self.act('move', objectId='marker-0001', x=1.0, y=0.4))[0]['x'], 0.75)

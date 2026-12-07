@@ -411,7 +411,10 @@ def _move(conn, save_id, asset_id, player_id, payload, stamp):
         conn.execute('UPDATE map_objects SET x=?,y=?,updated_by=?,updated_at=? '
                      'WHERE save_id=? AND asset_id=? AND id=?',
                      (x, y, player_id, stamp, save_id, asset_id, object_id))
-        _carry_attached(conn, save_id, asset_id, object_id, x - row['x'], y - row['y'], player_id, stamp)
+        if row['kind'] == SHAPE:
+            _keep_offset(conn, row, x, y)
+        else:
+            _carry_attached(conn, save_id, asset_id, object_id, x, y, player_id, stamp)
     elif object_id == PARTY:
         # Moving the party marker for the first time places it.
         _insert(conn, save_id, asset_id, PARTY, PARTY, x, y, {}, player_id, stamp)
@@ -420,16 +423,33 @@ def _move(conn, save_id, asset_id, player_id, payload, stamp):
     touch(conn, save_id)
 
 
-def _carry_attached(conn, save_id, asset_id, token_id, dx, dy, player_id, stamp):
-    """Areas attached to a token keep their place beside it when it moves."""
-    if not dx and not dy:
-        return
+def _offset(area, token):
+    return [area['x'] - token['x'], area['y'] - token['y']]
+
+
+def _keep_offset(conn, row, x, y):
+    """An attached area moved by itself stays attached at its new distance."""
+    props = json.loads(row['props'])
+    token = props.get('attachedTo') and _find(conn, row['save_id'], row['asset_id'], props['attachedTo'])
+    if token and not token['removed_at']:
+        props['offset'] = _offset({'x': x, 'y': y}, token)
+        conn.execute('UPDATE map_objects SET props=? WHERE save_id=? AND asset_id=? AND id=?',
+                     (json.dumps(props), row['save_id'], row['asset_id'], row['id']))
+
+
+def _carry_attached(conn, save_id, asset_id, token_id, x, y, player_id, stamp):
+    """Areas attached to a token keep their place beside it when it moves. Each is put
+    back at its remembered offset, so stopping at the map's edge and then undoing the
+    move returns it exactly where it was."""
     for row in _active(conn, save_id, asset_id):
-        if row['kind'] == SHAPE and json.loads(row['props']).get('attachedTo') == token_id:
-            conn.execute('UPDATE map_objects SET x=?,y=?,updated_by=?,updated_at=? '
-                         'WHERE save_id=? AND asset_id=? AND id=?',
-                         (min(max(row['x'] + dx, LOWEST), HIGHEST), min(max(row['y'] + dy, LOWEST), HIGHEST),
-                          player_id, stamp, save_id, asset_id, row['id']))
+        props = json.loads(row['props'])
+        if row['kind'] != SHAPE or props.get('attachedTo') != token_id or not props.get('offset'):
+            continue
+        dx, dy = props['offset']
+        conn.execute('UPDATE map_objects SET x=?,y=?,updated_by=?,updated_at=? '
+                     'WHERE save_id=? AND asset_id=? AND id=?',
+                     (min(max(x + dx, LOWEST), HIGHEST), min(max(y + dy, LOWEST), HIGHEST),
+                      player_id, stamp, save_id, asset_id, row['id']))
 
 
 def _create(conn, save_id, asset_id, player_id, payload, stamp):
@@ -482,6 +502,10 @@ def _reshape(conn, row, player_id, payload, stamp):
         token = isinstance(raw['attachedTo'], str) and _find(conn, row['save_id'], row['asset_id'], raw['attachedTo'])
         if not token or token['removed_at'] or token['kind'] not in (MARKER, CHARACTER):
             raise ValueError('Attach the area to a token on this map')
+        # Where the area sits beside its token, kept as it was drawn.
+        raw = {**raw, 'offset': _offset(row, token)}
+    elif 'attachedTo' in raw:
+        raw = {**raw, 'offset': None}
     if 'feet' in raw:
         _within(raw['feet'], SHORTEST_FEET, LONGEST_FEET, 'A shape runs 1 to 1000 feet')
     if 'angle' in raw:
