@@ -1,7 +1,7 @@
 const assert=require('node:assert/strict');
 const {test}=require('node:test');
 const layout=require('../web/js/layout.js');
-const {DEFAULTS,maxWidth,isOverlay,dragStep,keyWidth,parsePrefs,serializePrefs,captureAnchor,anchorTop,FeedAnchor,createSidebar,combatView,parseView,centerMap,unreadCount}=layout;
+const {DEFAULTS,maxWidth,isOverlay,dragStep,keyWidth,parsePrefs,serializePrefs,captureAnchor,anchorTop,readingTop,FeedAnchor,createSidebar,combatView,parseView,centerMap,unreadCount}=layout;
 
 test('sidebar max leaves the minimum chat width and never drops below min',()=>{
   assert.equal(maxWidth(1366),400);
@@ -324,4 +324,17 @@ test('choosing an item can put away the floating sidebar, and never the docked o
   assert.equal(dom.toggle.attributes['aria-expanded'],'true');
   api.dismiss();
   assert.equal(dom.toggle.attributes['aria-expanded'],'false');
+});
+
+test('a growing reply is followed until its first line reaches the top, then held',()=>{
+  const view={rowTop:1000,clientHeight:500};
+  // Still fits: follow to the bottom.
+  assert.equal(readingTop({...view,before:700,scrollHeight:1300}),800);
+  // Overflows: hold with the reply's first line at the top.
+  assert.equal(readingTop({...view,before:800,scrollHeight:1900}),988);
+  assert.equal(readingTop({...view,before:988,scrollHeight:2600}),988);
+  // A reader who scrolled past the first line keeps following the bottom.
+  assert.equal(readingTop({...view,before:1400,scrollHeight:2600}),2100);
+  // Short feeds never scroll below zero.
+  assert.equal(readingTop({rowTop:5,before:0,scrollHeight:300,clientHeight:500}),0);
 });

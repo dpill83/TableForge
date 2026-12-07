@@ -116,6 +116,14 @@
   /* Keeps an anchor current while the reader scrolls, takes a fresh one before
      TableForge itself changes the chat width, and restores it after reflow.
      A resize observer only runs after layout, so it never captures. */
+  /* Where to scroll when a reply grows while the reader follows the chat. It keeps
+     following until the reply's first line reaches the top of the feed, then holds
+     there so the line being read never slides away. A reader already scrolled past
+     that line (they chose to follow the bottom) keeps following. */
+  const readingTop=({rowTop,before,scrollHeight,clientHeight,margin=12})=>{
+    const bottom=Math.max(0,scrollHeight-clientHeight);
+    return before>rowTop?bottom:Math.min(bottom,Math.max(0,rowTop-margin));
+  };
   class FeedAnchor{
     constructor({feed,isFollowing,raf=root.requestAnimationFrame?.bind(root),now=()=>Date.now()}){
       this.feed=feed;this.isFollowing=isFollowing;this.raf=raf||(fn=>setTimeout(fn,16));this.now=now;
@@ -291,6 +299,6 @@
     };
   }
 
-  const api={DEFAULTS,STORAGE_KEY,maxWidth,isOverlay,dragStep,keyWidth,parsePrefs,serializePrefs,combatView,parseView,centerMap,unreadCount,captureAnchor,anchorTop,FeedAnchor,createSidebar};
+  const api={DEFAULTS,STORAGE_KEY,maxWidth,isOverlay,dragStep,keyWidth,parsePrefs,serializePrefs,combatView,parseView,centerMap,unreadCount,captureAnchor,anchorTop,readingTop,FeedAnchor,createSidebar};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.TableForgeLayout=api;
 })(typeof window==='undefined'?globalThis:window);
