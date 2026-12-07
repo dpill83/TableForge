@@ -731,6 +731,19 @@ class DeployTest(unittest.TestCase):
         self.assertIn('shape', self.refused('duplicate', sourceId='token-0001', objectId='token-0004',
                                             snap=True, aspect=0))
 
+    def test_a_copy_of_a_token_on_a_grid_crossing_stays_on_a_crossing(self):
+        self.prepare()
+        self.act('grid', grid={'size': 0.1, 'x': 0.02, 'y': 0.03, 'feet': 5})
+        # The browser dropped this goblin where grid lines cross (0.32, 0.045 × 1.5 tall squares).
+        self.act('create', objectId='token-0001', x=0.32, y=0.03 * 1.5 + 0.1 * 1.5 * 3, props={'size': 1})
+        self.act('duplicate', sourceId='token-0001', objectId='token-0002', aspect=1.5, snap=True)
+        copy = self.objects()['token-0002']
+        self.assertOnSquares(copy, spaces=2)
+        # A token in a square still copies into a square.
+        self.act('create', objectId='token-0003', x=0.37, y=0.75, props={'size': 1})
+        self.act('duplicate', sourceId='token-0003', objectId='token-0004', aspect=1.5, snap=True)
+        self.assertOnSquares(self.objects()['token-0004'])
+
     def test_settling_stays_where_tokens_may_be_parked(self):
         grid = {'size': 0.4, 'x': 0, 'y': 0}
         for value in (-0.25, 1.25):

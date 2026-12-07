@@ -781,7 +781,8 @@
   const snappedMove=(id,point)=>{
     const grid=snapGrid();if(!grid)return point;
     if(mapShapes().some(shape=>shape.id===id))return TableForgeShapes.snapAnchor(point,grid,imageSize());
-    return settled(point,mapPieces().find(piece=>piece.id===id)?.props.size||1);
+    // A dragged token may also stand where grid lines cross; new tokens start in a square.
+    return TableForgeShapes.snapToken(point,mapPieces().find(piece=>piece.id===id)?.props.size||1,grid,imageSize(),{crossings:true});
   };
   // What the server needs to settle the pieces it places itself.
   const snapRequest=()=>snapGrid()?{snap:true,aspect:imageSize().w/imageSize().h}:{};

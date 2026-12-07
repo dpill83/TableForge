@@ -18,10 +18,19 @@
   };
   // One square along each side.
   const squareStep=(grid,size)=>({x:grid.size,y:square(grid,size)/size.h});
+  // How close to where grid lines cross a dragged token must be dropped to stand there.
+  const CROSSING_REACH=0.25;
   // A token settles where it covers whole squares: an odd width centers on a
-  // square, an even one on a corner. It stays within where tokens may be parked.
-  const snapToken=(point,spaces,grid,size)=>{
-    const found=snap(point,grid,size,1,spaces%2?0.5:0),step=squareStep(grid,size);
+  // square, an even one on a corner. With `crossings`, as when a token is dragged,
+  // an odd width dropped near where grid lines cross stands on the crossing instead.
+  // It stays within where tokens may be parked.
+  const snapToken=(point,spaces,grid,size,{crossings=false}={})=>{
+    let found=snap(point,grid,size,1,spaces%2?0.5:0);
+    if(crossings&&spaces%2){
+      const corner=snap(point,grid,size,1,0),a=toPixels(point,size),b=toPixels(corner,size);
+      if(Math.hypot(a.x-b.x,a.y-b.y)<=CROSSING_REACH*square(grid,size))found=corner;
+    }
+    const step=squareStep(grid,size);
     const parked=(value,by)=>value>HIGHEST?value-by:value<LOWEST?value+by:value;
     return {x:parked(found.x,step.x),y:parked(found.y,step.y)};
   };
