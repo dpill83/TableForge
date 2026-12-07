@@ -543,16 +543,18 @@
     const names=s.players.filter(p=>p.id!==state.identity&&s.activity?.typing?.includes(p.id)).map(p=>p.character);
     const live=currentNarration();
     // An Advance past the normal context cap waits for an automatic summary first.
-    const summarizing=s.activity?.aiDm==='summary-advance';
+    // A summary before an Advance, or the end-of-adventure wrap-up, shows its own status line.
+    const busyText=s.activity?.aiDm==='summary-advance'?'Summarizing the adventure':s.activity?.aiDm==='wrapup'?'Writing the adventure wrap-up':'';
+    const summarizing=!!busyText;
     const narrating=!summarizing&&(aiDmBusy('advance')||live?.status==='waiting'||live?.status==='streaming')&&live?.status!=='failed';
     const who=summarizing||narrating&&!live?.text?'AI-DM':names.length>2?'Several players':names.join(' and ');
-    const text=summarizing?'Summarizing the adventure':who?`${who} ${names.length>1&&who!=='AI-DM'?'are':'is'} typing`:'';
+    const text=summarizing?busyText:who?`${who} ${names.length>1&&who!=='AI-DM'?'are':'is'} typing`:'';
     if(el.dataset.text!==text){
       el.dataset.text=text;
       el.classList.toggle('ai',who==='AI-DM');
       el.innerHTML=!text?'':summarizing?`<strong>${esc(text)}</strong> ${dots()}`:`<strong>${esc(who)}</strong>${esc(text.slice(who.length))} ${dots()}`;
     }
-    $('tableStatus').textContent=summarizing?'Summarizing the adventure…':narrating?(live?.text?'The AI-DM is narrating':'The AI-DM is typing'):`Session ${s.sessions.at(-1)?.number || 1} · ${combatPending()?'Combat paused':`${s.players.filter(p=>p.ready).length} of ${s.players.length} Ready`}`;
+    $('tableStatus').textContent=summarizing?busyText+'…':narrating?(live?.text?'The AI-DM is narrating':'The AI-DM is typing'):`Session ${s.sessions.at(-1)?.number || 1} · ${combatPending()?'Combat paused':`${s.players.filter(p=>p.ready).length} of ${s.players.length} Ready`}`;
     const status=$('pilotAskStatus');
     if(status) status.innerHTML=aiDmBusy('ask')?'The AI-DM is typing '+dots():'';
   };
@@ -1678,7 +1680,7 @@
     try{TableForgeSavedPortrait.remember(localStorage,s.players.find(p=>p.id===state.identity)?.portraitUrl);}catch{/* Not remembered. */}
     $('illustrateScene').disabled=!state.identity||!s.messages.some(m=>m.kind==='ai');
     // Rebuild the feed only when its content changes, so Ready/typing updates keep the reading position.
-    const feed=$('feed'),feedKey=JSON.stringify([s.save.id,state.identity,canRead,s.messages.map(m=>[m.id,m.body.length,m.ooc,m.choices,m.image_id,!!s.images?.some(i=>i.id===m.image_id),s.attachments?.filter(a=>a.messageId===m.id).map(a=>`${a.id}:${!!a.inMaps}`).join()]),state.pilot,s.players.map(p=>[p.id,p.character,p.portraitUrl]),s.events.filter(e=>['adventure_start','combat_outcome','combat_skipped','combat_override','combat_correction','character_rename'].includes(e.kind)),pendingTravelOffer(s)]);
+    const feed=$('feed'),feedKey=JSON.stringify([s.save.id,state.identity,canRead,s.messages.map(m=>[m.id,m.body.length,m.ooc,m.choices,m.image_id,!!s.images?.some(i=>i.id===m.image_id),s.attachments?.filter(a=>a.messageId===m.id).map(a=>`${a.id}:${!!a.inMaps}`).join()]),state.pilot,s.players.map(p=>[p.id,p.character,p.portraitUrl]),s.events.filter(e=>['adventure_start','combat_outcome','combat_skipped','combat_override','combat_correction','character_rename','adventure_wrapup'].includes(e.kind)),pendingTravelOffer(s),pendingEnding(s)]);
     const feedChanged=feedKey!==state.feedKey,sameSave=state.feedSaveId===s.save.id,previousIds=new Set(state.feedKey?[...$('feedInner').children].map(el=>el.id):[]);
     const followLatest=state.followLatest!==false;
     if(feedChanged){
@@ -1691,10 +1693,24 @@
       try{const detail=JSON.parse(e.body);overrides.set(detail.messageId,{...detail,playerId:e.player_id});}catch(error){console.error(error);}
     }
     const character=id=>s.players.find(p=>p.id===id)?.character||'A player';
-    const combatEvents=(s.events||[]).filter(e=>['adventure_start','combat_outcome','combat_skipped','combat_override','combat_correction','character_rename'].includes(e.kind));
+    const combatEvents=(s.events||[]).filter(e=>['adventure_start','combat_outcome','combat_skipped','combat_override','combat_correction','character_rename','adventure_wrapup'].includes(e.kind));
     let combatEventIndex=0;
     const appendCombatEvent=e=>{
       const row=document.createElement('div');row.className='message combat-event';row.id='event-'+e.id;
+      if(e.kind==='adventure_wrapup'){
+        let detail={};try{detail=JSON.parse(e.body);}catch(error){console.error(error);}
+        row.classList.add('adventure-wrapup');
+        row.innerHTML=`<div class="avatar">🏆</div><div><div class="message-head"><strong>Adventure complete</strong>${chatTime(e.created_at)}</div><div class="message-body markdown-body"></div><div class="message-actions"><button class="copy-message" type="button" title="Copy wrap-up" aria-label="Copy wrap-up">${TableForgeMessageActions.copyIcon}</button></div></div>`;
+        row.querySelector('.message-body').innerHTML=TableForgeMarkdown.render(detail.text||'');
+        row.querySelector('.copy-message').onclick=async event=>{
+          const button=event.currentTarget,copied=await copyText('Adventure wrap-up:\n\n'+(detail.text||''));
+          button.innerHTML=copied?TableForgeMessageActions.checkIcon:TableForgeMessageActions.errorIcon;
+          if(!copied)notify(Error('Copy failed. Select the text to copy it.'));
+          setTimeout(()=>{button.innerHTML=TableForgeMessageActions.copyIcon;},1200);
+        };
+        row.dataset.searchText=('adventure complete '+(detail.text||'')).toLowerCase();
+        $('feedInner').append(row);return;
+      }
       if(e.kind==='character_rename'){
         row.innerHTML=`<div class="avatar">✎</div><div><div class="message-head"><strong>${esc(e.body)}</strong>${chatTime(e.created_at)}</div></div>`;
         row.dataset.searchText=e.body.toLowerCase();
@@ -1745,6 +1761,14 @@
           controls.append(button);
         }
         row.querySelector('.message-actions').append(controls);
+      }
+      const ending=pendingEnding(s);
+      if(ending&&ending.messageId===m.id){
+        // The AI-DM thinks the story is over; a Pilot confirms with the wrap-up.
+        const note=document.createElement('div');note.className='travel-offer ending-offer';
+        note.innerHTML=`<span><strong>The adventure seems complete.</strong> ${state.pilot?'Wrap it up for an epilogue and a tally of XP, gold and loot. You can keep playing either way.':'A Pilot can wrap it up for an epilogue and a tally of XP, gold and loot.'}</span>${state.pilot?'<button class="btn small" type="button">Wrap up the adventure</button>':''}`;
+        note.querySelector('button')?.addEventListener('click',wrapUpAdventure);
+        row.querySelector('.message-body').after(note);
       }
       const travel=pendingTravelOffer(s);
       if(travel&&travel.messageId===m.id){
@@ -2389,6 +2413,23 @@
       else if(event.kind==='travel_plan')offer=null;
     }
     return offer&&offer.messageId===latest?offer:null;
+  };
+  // Mirrors adventure_end.pending: the AI-DM's ending call, until a wrap-up is written.
+  const pendingEnding=s=>{
+    let offer=null;
+    for(const event of s.events||[]){
+      if(event.kind==='adventure_end_suggested'){try{offer=JSON.parse(event.body);}catch{offer=null;}}
+      else if(event.kind==='adventure_wrapup')offer=null;
+    }
+    return offer;
+  };
+  const wrapUpAdventure=async()=>{
+    const s=state.save;if(!s||!state.identity)return;
+    if(!state.pilot)return notify(Error('Enable Pilot Mode to wrap up the adventure.'));
+    const again=s.events.some(event=>event.kind==='adventure_wrapup');
+    if(!confirm(`${again?'Write another wrap-up':'Wrap up the adventure'}? The AI-DM writes an epilogue and tallies XP, gold and loot for everyone to see. It uses one AI request and does not end the session.`))return;
+    try{state.save=await request(`saves/${s.save.id}/wrap-up`,{playerId:state.identity,pilot:true});render();}
+    catch(error){notify(error);}
   };
   const travelPlanActive=s=>{
     let active=false;
@@ -3194,7 +3235,9 @@
     }
     $('endChapter').disabled=blocked||!open;
     $('endChapter').textContent=open?`End Chapter ${open.number}…`:'End chapter…';
+    $('wrapUpAdventure').disabled=blocked||!s.messages.some(m=>m.kind==='ai');
   };
+  $('wrapUpAdventure').onclick=wrapUpAdventure;
   $('endChapter').onclick=()=>{
     const s=state.save,open=s?.chapters?.at(-1);if(!open||!state.pilot||!state.identity)return;
     modal(`<h3>End ${esc(chapterName(open))}?</h3><p>Everything up to the latest AI-DM narration becomes this chapter's recap in the Journal, and the recap replaces that chat in the AI-DM's context. Messages sent since then start the next chapter.</p><label>Next chapter title <span class="muted">(optional)</span><input id="nextChapterTitle" maxlength="80" placeholder="Chapter ${open.number+1}"></label><div class="actions"><button class="btn" data-close>Cancel</button><button class="btn primary" id="confirmEndChapter">End chapter</button></div>`);

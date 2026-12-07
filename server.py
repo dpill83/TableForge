@@ -38,6 +38,7 @@ import runtime_prompts
 import table_map
 import turn_order
 import travel_offer
+import adventure_end
 import treasure
 import passive_discovery
 import public_questions
@@ -1061,6 +1062,40 @@ def begin_ask(conn, save_id, payload):
     return context
 
 
+def begin_wrapup(conn, save_id, payload):
+    """Start the end-of-adventure wrap-up. One AI request; it publishes a table event, not narration."""
+    state = snapshot(conn, save_id)
+    if not state['cartridge']['available']:
+        raise ValueError('Locate the cartridge before wrapping up the adventure')
+    if not active_session(conn, save_id):
+        raise ValueError('Start a session before wrapping up the adventure')
+    require_player(state, payload.get('playerId'))
+    if payload.get('pilot') is not True:
+        raise ValueError('Enable Pilot Mode to wrap up the adventure')
+    if state['save']['mode'] == 'combat' or (state.get('combat') and state['combat']['phase'] != 'complete'):
+        raise ValueError('Finish the fight before wrapping up the adventure')
+    if not any(m['kind'] == 'ai' for m in state['messages']):
+        raise ValueError('Play some of the adventure before wrapping it up')
+    if save_id in GENERATING:
+        raise ValueError('The AI-DM is already responding')
+    base = ai.build_context(state, DATA, purpose='ask')
+    GENERATING[save_id] = 'wrapup'
+    return adventure_end.context(base, state)
+
+
+def publish_wrapup(conn, save_id, text, player_id):
+    text = str(text or '').strip()
+    if not text:
+        raise ValueError('The AI-DM returned an empty wrap-up. Try again.')
+    session = active_session(conn, save_id)
+    stamp = utc()
+    conn.execute('INSERT INTO session_events (save_id,session_id,player_id,kind,body,created_at) VALUES (?,?,?,?,?,?)',
+                 (save_id, session['id'], player_id, adventure_end.WRAPUP,
+                  json.dumps({'text': text[:adventure_end.WRAPUP_LIMIT]}), stamp))
+    conn.execute('UPDATE saves SET updated_at=? WHERE id=?', (stamp, save_id))
+    return snapshot(conn, save_id)
+
+
 def record_travel_plan(conn, save_id, payload):
     """Save, or clear, the Pilot's travel itinerary as shared context for the AI-DM."""
     state = snapshot(conn, save_id)
@@ -1608,6 +1643,9 @@ def publish_advance(conn, save_id, text, override=None, accepted_combat_outcome=
     text, marked, location = module_context.take_marker(text)
     text, suggested_chapter = chapters.take_marker(text)
     text, travel_destination = travel_offer.take_marker(text)
+    text, ending = adventure_end.take_marker(text)
+    if combat_started or repeated_combat:
+        ending = False
     # The offer only points at the travel tool; a fight or an itinerary already sent makes it moot.
     if combat_started or repeated_combat or ai.travel_plan(state):
         travel_destination = None
@@ -1703,6 +1741,9 @@ def publish_advance(conn, save_id, text, override=None, accepted_combat_outcome=
         conn.execute('INSERT INTO session_events (save_id,session_id,kind,body,created_at) VALUES (?,?,?,?,?)',
                      (save_id, session['id'], treasure.AUDIT_EVENT,
                       json.dumps({'messageId': message_id, 'beat': state['save']['beat'], 'audits': audits}), stamp))
+    if ending:
+        conn.execute('INSERT INTO session_events (save_id,session_id,kind,body,created_at) VALUES (?,?,?,?,?)',
+                     (save_id, session['id'], adventure_end.SUGGESTED, json.dumps({'messageId': message_id}), stamp))
     if travel_destination:
         conn.execute('INSERT INTO session_events (save_id,session_id,kind,body,created_at) VALUES (?,?,?,?,?)',
                      (save_id, session['id'], travel_offer.EVENT,
@@ -2213,6 +2254,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self.respond(record_travel_plan(conn, parts[2], payload))
             if len(parts) == 4 and parts[:2] == ['api', 'saves'] and parts[3] == 'ask':
                 return self.handle_ask(parts[2], payload)
+            if len(parts) == 4 and parts[:2] == ['api', 'saves'] and parts[3] == 'wrap-up':
+                return self.handle_wrapup(parts[2], payload)
             if len(parts) == 4 and parts[:2] == ['api', 'saves'] and parts[3] == 'public-question':
                 return self.handle_public_question(parts[2], payload)
             if len(parts) == 4 and parts[:2] == ['api', 'saves'] and parts[3] == 'summary-draft':
@@ -3156,6 +3199,12 @@ class Handler(BaseHTTPRequestHandler):
         def publish(conn, save_id, text):
             return publish_ask(conn, save_id, text, payload['playerId'])
         return self.run_generation(save_id, begin, publish, payload)
+
+    def handle_wrapup(self, save_id, payload):
+        def publish(conn, save_id, text):
+            return publish_wrapup(conn, save_id, text, payload['playerId'])
+
+        return self.run_generation(save_id, begin_wrapup, publish, payload)
 
     def handle_ask(self, save_id, payload):
         def publish(conn, save_id, text):

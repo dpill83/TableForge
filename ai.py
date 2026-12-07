@@ -27,6 +27,7 @@ import public_questions
 import routing_settings
 import runtime_prompts
 import travel_offer
+import adventure_end
 
 ASK_PROMPT = (
     'You are the AI-DM for TableForge in an operational Pilot console. '
@@ -556,6 +557,7 @@ def build_context(state, data_dir, purpose='advance', start_notes=None):
     context['locationInstructions'] = adventure.marker_instructions()
     if not opening_stage:
         context['chapterInstructions'] = chapters.INSTRUCTIONS
+    context['endingInstructions'] = adventure_end.instructions(state, opening_stage)
     outcomes = [event for event in state.get('events', []) if event['kind'] == 'combat_outcome']
     context['checkpoint'] = state.get('checkpoint')
     sent = [event for event in reports if event['kind'] == 'combat_outcome']
@@ -652,9 +654,12 @@ def chat_messages(context):
         return ask_chat_messages(context)
     if context.get('purpose') == 'summary':
         return summary_chat_messages(context)
+    if context.get('purpose') == 'wrapup':
+        return adventure_end.chat_messages(context, summary_text, rename_text)
     system = context['narrationPrompt']['instructions'] + context.get('locationInstructions', '')
     system += context.get('chapterInstructions', '')
     system += context.get('travelInstructions', '')
+    system += context.get('endingInstructions', '')
     system += combat.INSTRUCTIONS
     system += narration_pacing.INSTRUCTIONS
     if context.get('choiceInstructions'):
@@ -926,6 +931,7 @@ def routing_description(context):
         'ask': 'Answer the Pilot operational question about rules, tactics, or adventure state; do not advance play.',
         'ooc': 'Answer a public rules or action question or make a DM ruling on observable conditions without advancing play.',
         'summary': 'Update the cumulative campaign summary from earlier play, retaining facts and open threads.',
+        'wrapup': 'Write the end-of-adventure wrap-up: epilogue, XP and treasure tally, loose threads.',
     }
     task = tasks.get(purpose, tasks['advance'])
     if purpose == 'advance' and context.get('opening'):
@@ -968,6 +974,12 @@ class MockProvider:
             on_request(json.dumps({'model': runtime_status()['model'], 'messages': chat_messages(context)}))
         if context.get('adventureRecords'):
             return '{"observations": []}'
+        if context.get('purpose') == 'wrapup':
+            names = [member['character'] for member in context['party']]
+            return ('## Epilogue\n\nMock epilogue: the patron counts out your reward.\n\n## Rewards (OOC)\n\n'
+                    '| Character | XP | Notes |\n|---|---|---|\n'
+                    + ''.join(f'| {name} | 100 | Mock tally |\n' for name in names)
+                    + '\n## Loose threads\n\n- Mock thread.\n\n## The adventure in brief\n\nMock recap.')
         if context.get('purpose') == 'summary':
             previous = context['previousSummary'] + ' ' if context['previousSummary'] else ''
             text = f"Mock summary: {previous}{len(context['messages'])} more messages of play happened."
@@ -1022,7 +1034,7 @@ def routing_state(enabled):
 def request_type(context):
     """Classify the request from its server-side purpose and current play state."""
     purpose = context.get('purpose', 'advance')
-    if purpose in ('summary', 'ooc', 'ask'):
+    if purpose in ('summary', 'ooc', 'ask', 'wrapup'):
         return purpose
     if context.get('combatResume'):
         return 'aftermath'

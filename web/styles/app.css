@@ -924,6 +924,9 @@ body.sidebar-dragging iframe{pointer-events:none}
 .travel-offer{display:flex;align-items:center;gap:10px;margin:8px 0 2px;padding:8px 10px;border:1px solid var(--border2);border-left:3px solid var(--accent2);border-radius:8px;background:rgba(255,255,255,.03);color:var(--muted);font-size:13px}
 .travel-offer strong{color:var(--text)}
 .travel-offer .btn{flex:none;margin-left:auto}
+/* The end-of-adventure wrap-up stands out from ordinary table lines. */
+.message.adventure-wrapup{border:1px solid rgba(219,173,83,.55);border-radius:12px;background:rgba(219,173,83,.06);padding:14px}
+.message.adventure-wrapup .message-head strong{color:var(--accent2)}
 
 /* Party knowledge */
 .note-list{display:grid;gap:10px;margin-top:12px}

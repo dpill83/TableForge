@@ -40,6 +40,7 @@ class PrefixTest(unittest.TestCase):
             '[Opening: arrival]',
             '[Chapter: The Hidden Traitor]',
             "[Travel: Gillian's Hill]",
+            '[Adventure: complete]',
             combat.MARKER,
             '\x60\x60\x60tableforge-choices\n{"secret":"next encounter"}\n\x60\x60\x60',
         ]
