@@ -130,6 +130,20 @@ test('tokens settle to cover whole squares',()=>{
   assert.ok(edge.x<=1.25&&edge.y>=-0.25);
 });
 
+test('a dragged token dropped near where grid lines cross stands on the crossing',()=>{
+  // Squares are 50 pixels; (100,100) is a crossing and (125,75) a square's middle.
+  const where=(point,spaces,crossings=true)=>{const found=shapes.snapToken(point,spaces,grid,size,{crossings});return [Math.round(found.x*size.w),Math.round(found.y*size.h)];};
+  assert.deepEqual(where(at(108,94),1),[100,100]);
+  // Farther than a quarter square from the crossing, it settles in the square as before.
+  assert.deepEqual(where(at(115,88),1),[125,75]);
+  assert.deepEqual(where(at(112,97),3),[100,100]);
+  // Even widths already stand on crossings; new tokens (no `crossings`) keep to squares.
+  assert.deepEqual(where(at(108,94),2),[100,100]);
+  assert.deepEqual(where(at(108,94),1,false),[125,75]);
+  // Arrow keys move a square at a time, so a token on a crossing stays on crossings.
+  assert.deepEqual(where(at(150,100),1),[150,100]);
+});
+
 test('with snapping off an area starts where it was drawn, still sized in squares',()=>{
   const made=shapes.shapeFromDrag('circle',at(113,87),at(311,87),grid,size,false);
   assert.deepEqual(made,{...at(113,87),props:{shape:'circle',feet:20,angle:0}});

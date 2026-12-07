@@ -520,11 +520,19 @@ def _aspect(payload):
     return aspect
 
 
-def _settle(grid, x, y, spaces, aspect):
-    """The nearest place where a token this many spaces wide covers whole squares."""
+def _on_crossing(grid, x, y, aspect):
+    """Does this point stand where grid lines cross, as a token dragged there does?"""
+    def near(value, corner, side):
+        return abs((value - corner) / side - round((value - corner) / side)) < 1e-6
+    return near(x, grid['x'], grid['size']) and near(y, grid['y'] * aspect, grid['size'] * aspect)
+
+
+def _settle(grid, x, y, spaces, aspect, crossing=False):
+    """The nearest place where a token this many spaces wide covers whole squares,
+    or, with `crossing`, the nearest place where grid lines cross."""
     def axis(value, corner, side):
         # An odd width centers on a square, an even one on a corner.
-        origin = corner + (side / 2 if spaces % 2 else 0)
+        origin = corner + (side / 2 if spaces % 2 and not crossing else 0)
         found = origin + math.floor((value - origin) / side + 0.5) * side
         if found > HIGHEST:
             found -= side
@@ -585,7 +593,10 @@ def _duplicate(conn, save_id, asset_id, player_id, payload, stamp):
     near = {'x': source['x'], 'y': source['y']}
     grid = _snap_grid(conn, save_id, asset_id, payload)
     if grid:
-        near['x'], near['y'] = _settle(grid, near['x'], near['y'], props['size'], _aspect(payload))
+        aspect = _aspect(payload)
+        # A copy of a token standing where grid lines cross stands on a crossing too.
+        crossing = _on_crossing(grid, near['x'], near['y'], aspect)
+        near['x'], near['y'] = _settle(grid, near['x'], near['y'], props['size'], aspect, crossing)
         step = grid['size'] * props['size']
     x = _free_spot(conn, save_id, asset_id, near, step)
     _insert(conn, save_id, asset_id, object_id, MARKER, x, near['y'], props, player_id, stamp)
