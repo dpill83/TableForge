@@ -1687,7 +1687,7 @@
     try{TableForgeSavedPortrait.remember(localStorage,s.players.find(p=>p.id===state.identity)?.portraitUrl);}catch{/* Not remembered. */}
     $('illustrateScene').disabled=!state.identity||!s.messages.some(m=>m.kind==='ai');
     // Rebuild the feed only when its content changes, so Ready/typing updates keep the reading position.
-    const feed=$('feed'),feedKey=JSON.stringify([s.save.id,state.identity,canRead,s.messages.map(m=>[m.id,m.body.length,m.ooc,m.choices,m.image_id,!!s.images?.some(i=>i.id===m.image_id),s.attachments?.filter(a=>a.messageId===m.id).map(a=>`${a.id}:${!!a.inMaps}`).join()]),state.pilot,s.players.map(p=>[p.id,p.character,p.portraitUrl]),s.events.filter(e=>['adventure_start','combat_outcome','combat_skipped','combat_override','combat_correction','character_rename'].includes(e.kind)),pendingTravelOffer(s)]);
+    const feed=$('feed'),feedKey=JSON.stringify([s.save.id,state.identity,canRead,s.messages.map(m=>[m.id,m.body.length,m.ooc,m.choices,m.image_id,!!s.images?.some(i=>i.id===m.image_id),s.attachments?.filter(a=>a.messageId===m.id).map(a=>`${a.id}:${!!a.inMaps}`).join()]),state.pilot,s.players.map(p=>[p.id,p.character,p.portraitUrl]),s.events.filter(e=>['adventure_start','combat_outcome','combat_skipped','combat_override','combat_correction','character_rename','asset_shared'].includes(e.kind)),pendingTravelOffer(s)]);
     const feedChanged=feedKey!==state.feedKey,sameSave=state.feedSaveId===s.save.id,previousIds=new Set(state.feedKey?[...$('feedInner').children].map(el=>el.id):[]);
     const followLatest=state.followLatest!==false;
     if(feedChanged){
@@ -1700,10 +1700,21 @@
       try{const detail=JSON.parse(e.body);overrides.set(detail.messageId,{...detail,playerId:e.player_id});}catch(error){console.error(error);}
     }
     const character=id=>s.players.find(p=>p.id===id)?.character||'A player';
-    const combatEvents=(s.events||[]).filter(e=>['adventure_start','combat_outcome','combat_skipped','combat_override','combat_correction','character_rename'].includes(e.kind));
+    const combatEvents=(s.events||[]).filter(e=>['adventure_start','combat_outcome','combat_skipped','combat_override','combat_correction','character_rename','asset_shared'].includes(e.kind));
     let combatEventIndex=0;
     const appendCombatEvent=e=>{
       const row=document.createElement('div');row.className='message combat-event';row.id='event-'+e.id;
+      if(e.kind==='asset_shared'){
+        // A Pilot sent a GM Map image to the table. It is revealed, so anyone can open it or put it on the table map.
+        let detail={};try{detail=JSON.parse(e.body);}catch(error){console.error(error);}
+        const name=mapAssetName({path:String(detail.name||'Image')});
+        row.classList.add('shared-image');
+        row.innerHTML=`<div class="avatar">🗺</div><div><div class="message-head"><strong>${esc(character(e.player_id))} shared ${esc(name)}</strong>${chatTime(e.created_at)}</div><div class="message-body"></div><div class="message-actions"><button class="btn small" type="button">Show on table map</button></div></div>`;
+        row.querySelector('.message-body').append(chatImageThumbnail(`/api/saves/${encodeURIComponent(s.save.id)}/shared-images/${encodeURIComponent(e.id)}?playerId=${encodeURIComponent(state.identity||'')}`,name));
+        row.querySelector('.message-actions button').onclick=()=>showOnTableMap(detail.assetId);
+        row.dataset.searchText=(character(e.player_id)+' shared '+name).toLowerCase();
+        $('feedInner').append(row);return;
+      }
       if(e.kind==='character_rename'){
         row.innerHTML=`<div class="avatar">✎</div><div><div class="message-head"><strong>${esc(e.body)}</strong>${chatTime(e.created_at)}</div></div>`;
         row.dataset.searchText=e.body.toLowerCase();
@@ -2916,7 +2927,7 @@
     catch(error){return notify(error);}
     const items=result.assets.map(asset=>{
       const name=mapAssetName(asset);
-      const actions=pilot?[asset.revealed?'':'<button class="btn primary reveal-asset">Reveal to players</button>',asset.added?'<button class="btn remove-map">Remove</button>':''].join(''):'';
+      const actions=pilot?[asset.revealed?'':'<button class="btn primary reveal-asset">Reveal to players</button>','<button class="btn share-asset" title="Reveal it and post it in the chat for everyone">Send to table</button>',asset.added?'<button class="btn remove-map">Remove</button>':''].join(''):'';
       const show=asset.revealed?'<button class="btn table-map-asset">Show on table map</button>':'';
       return `<section class="note-card" data-asset="${esc(asset.id)}" data-name="${esc(name)}"><div class="row"><strong>${esc(name)}</strong><span>${asset.revealed?'Revealed':pilot?'Pilot only':''}</span></div>${asset.added?`<div class="muted">Added during play by ${esc(asset.addedBy)} · ${esc(new Date(asset.addedAt).toLocaleString())}</div>`:''}<img src="${esc(asset.url)}" alt="${esc(name)}" style="display:block;max-width:100%;max-height:65vh;margin:12px auto">${actions||show?`<div class="actions">${actions}${show}</div>`:''}</section>`;
     }).join('');
@@ -2940,6 +2951,13 @@
     }
     $('modalRoot').querySelectorAll('.table-map-asset').forEach(button=>button.onclick=()=>{
       const assetId=button.closest('[data-asset]').dataset.asset;$('modalRoot').replaceChildren();showOnTableMap(assetId);
+    });
+    $('modalRoot').querySelectorAll('.share-asset').forEach(button=>button.onclick=async()=>{
+      const card=button.closest('[data-asset]');
+      if(!confirm(`Show "${card.dataset.name}" to everyone in the chat?${card.querySelector('.reveal-asset')?' This also reveals it to players.':''}`))return;
+      button.disabled=true;
+      try{state.save=await request(`saves/${saveId}/assets/${card.dataset.asset}/share`,{playerId:state.identity,pilot:true});$('modalRoot').replaceChildren();render();}
+      catch(error){button.disabled=false;notify(error);}
     });
     $('modalRoot').querySelectorAll('.reveal-asset').forEach(button=>button.onclick=async()=>{
       const assetId=button.closest('[data-asset]').dataset.asset;
