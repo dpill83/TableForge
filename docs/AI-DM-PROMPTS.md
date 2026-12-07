@@ -58,6 +58,14 @@ runtime assumptions while preserving Stage 3's narration and pacing philosophy:
   govern resumption; the prompt adds no combat automation.
 - Ready controls when generation happens. History comes from the save; the AI
   cannot assume private provider memory or access to absent optional resources.
+- Travel offer: while no Pilot travel itinerary is active, the AI-DM is told
+  that when the party commits to a journey of a day or more, it should narrate
+  the departure, stop there, and add a final `[Travel: Destination]` line. The
+  server strips it (it never shows in the live preview) and the chat shows a note
+  under that reply pointing at **Tools → Travel**. The tool stays optional: on
+  the next beat the AI-DM is told the table continued without an itinerary and
+  narrates the journey itself. A reply that starts a fight drops the offer, and
+  sending an itinerary removes the note and the instruction.
 
 Save creation makes no provider call. The first authorized advance sends an
 explicit opening request, including existing player contributions. Later advances
