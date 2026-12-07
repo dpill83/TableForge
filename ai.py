@@ -26,6 +26,7 @@ import opening_flow
 import public_questions
 import routing_settings
 import runtime_prompts
+import travel_offer
 
 ASK_PROMPT = (
     'You are the AI-DM for TableForge in an operational Pilot console. '
@@ -510,6 +511,7 @@ def build_context(state, data_dir, purpose='advance', start_notes=None):
     reports = uncovered_combat_reports(state, summary)
     context['combatCorrections'] = [e['body'] for e in reports if e['kind'] == 'combat_correction']
     context['travelPlan'] = travel_plan(state)
+    context['travelInstructions'] = travel_offer.instructions(state, bool(context['travelPlan']))
     context['characterRenames'] = rename_notes(state)
     handoff = state.get('combat')
     if handoff and handoff['phase'] in ('resuming', 'failed'):
@@ -652,6 +654,7 @@ def chat_messages(context):
         return summary_chat_messages(context)
     system = context['narrationPrompt']['instructions'] + context.get('locationInstructions', '')
     system += context.get('chapterInstructions', '')
+    system += context.get('travelInstructions', '')
     system += combat.INSTRUCTIONS
     system += narration_pacing.INSTRUCTIONS
     if context.get('choiceInstructions'):

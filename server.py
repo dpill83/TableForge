@@ -37,6 +37,7 @@ import opening_flow
 import runtime_prompts
 import table_map
 import turn_order
+import travel_offer
 import treasure
 import passive_discovery
 import public_questions
@@ -1606,6 +1607,10 @@ def publish_advance(conn, save_id, text, override=None, accepted_combat_outcome=
     arrival_marked, arrival = module_context.take_arrival(text)
     text, marked, location = module_context.take_marker(text)
     text, suggested_chapter = chapters.take_marker(text)
+    text, travel_destination = travel_offer.take_marker(text)
+    # The offer only points at the travel tool; a fight or an itinerary already sent makes it moot.
+    if combat_started or repeated_combat or ai.travel_plan(state):
+        travel_destination = None
     if repeated_combat:
         # The discarded narration cannot move the party, suggest a chapter, or advance the opening.
         arrival_marked, arrival, marked, location, suggested_chapter = False, None, False, None, None
@@ -1698,6 +1703,10 @@ def publish_advance(conn, save_id, text, override=None, accepted_combat_outcome=
         conn.execute('INSERT INTO session_events (save_id,session_id,kind,body,created_at) VALUES (?,?,?,?,?)',
                      (save_id, session['id'], treasure.AUDIT_EVENT,
                       json.dumps({'messageId': message_id, 'beat': state['save']['beat'], 'audits': audits}), stamp))
+    if travel_destination:
+        conn.execute('INSERT INTO session_events (save_id,session_id,kind,body,created_at) VALUES (?,?,?,?,?)',
+                     (save_id, session['id'], travel_offer.EVENT,
+                      json.dumps({'messageId': message_id, 'destination': travel_destination}), stamp))
     if notices:
         conn.execute('INSERT INTO session_events (save_id,session_id,kind,body,created_at) VALUES (?,?,?,?,?)',
                      (save_id, session['id'], passive_discovery.EVENT,

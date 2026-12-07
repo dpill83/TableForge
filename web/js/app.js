@@ -1678,7 +1678,7 @@
     try{TableForgeSavedPortrait.remember(localStorage,s.players.find(p=>p.id===state.identity)?.portraitUrl);}catch{/* Not remembered. */}
     $('illustrateScene').disabled=!state.identity||!s.messages.some(m=>m.kind==='ai');
     // Rebuild the feed only when its content changes, so Ready/typing updates keep the reading position.
-    const feed=$('feed'),feedKey=JSON.stringify([s.save.id,state.identity,canRead,s.messages.map(m=>[m.id,m.body.length,m.ooc,m.choices,m.image_id,!!s.images?.some(i=>i.id===m.image_id),s.attachments?.filter(a=>a.messageId===m.id).map(a=>`${a.id}:${!!a.inMaps}`).join()]),state.pilot,s.players.map(p=>[p.id,p.character,p.portraitUrl]),s.events.filter(e=>['adventure_start','combat_outcome','combat_skipped','combat_override','combat_correction','character_rename'].includes(e.kind))]);
+    const feed=$('feed'),feedKey=JSON.stringify([s.save.id,state.identity,canRead,s.messages.map(m=>[m.id,m.body.length,m.ooc,m.choices,m.image_id,!!s.images?.some(i=>i.id===m.image_id),s.attachments?.filter(a=>a.messageId===m.id).map(a=>`${a.id}:${!!a.inMaps}`).join()]),state.pilot,s.players.map(p=>[p.id,p.character,p.portraitUrl]),s.events.filter(e=>['adventure_start','combat_outcome','combat_skipped','combat_override','combat_correction','character_rename'].includes(e.kind)),pendingTravelOffer(s)]);
     const feedChanged=feedKey!==state.feedKey,sameSave=state.feedSaveId===s.save.id,previousIds=new Set(state.feedKey?[...$('feedInner').children].map(el=>el.id):[]);
     const followLatest=state.followLatest!==false;
     if(feedChanged){
@@ -1745,6 +1745,14 @@
           controls.append(button);
         }
         row.querySelector('.message-actions').append(controls);
+      }
+      const travel=pendingTravelOffer(s);
+      if(travel&&travel.messageId===m.id){
+        // The AI-DM stopped at the departure; the travel tool is optional.
+        const note=document.createElement('div');note.className='travel-offer';
+        note.innerHTML=`<span><strong>Setting out${travel.destination?` for ${esc(travel.destination)}`:''}.</strong> If you like, roll the road in Travel first; a Pilot can send the itinerary to the AI-DM. Or just carry on and the AI-DM will narrate the journey.</span><button class="btn small" type="button">Open Travel</button>`;
+        note.querySelector('button').onclick=()=>showTool('showTravelViewer');
+        row.querySelector('.message-body').after(note);
       }
       const override=overrides.get(m.id);
       if(override){
@@ -2373,6 +2381,15 @@
     if($('attachmentBtn').disabled)return;
     attachImages(files.map((file,index)=>({file,name:pastedImageName(file.type,new Date(),files.length>1?index+1:0)})));
   });
+  // Mirrors travel_offer.pending on the server: the offer on the latest AI-DM message, until an itinerary is sent.
+  const pendingTravelOffer=s=>{
+    const latest=s.messages.findLast(m=>m.kind==='ai')?.id;let offer=null;
+    for(const event of s.events||[]){
+      if(event.kind==='travel_offered'){try{offer=JSON.parse(event.body);}catch{offer=null;}}
+      else if(event.kind==='travel_plan')offer=null;
+    }
+    return offer&&offer.messageId===latest?offer:null;
+  };
   const travelPlanActive=s=>{
     let active=false;
     for(const event of s?.events||[]){
