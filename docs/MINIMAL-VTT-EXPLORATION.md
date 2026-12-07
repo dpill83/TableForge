@@ -462,10 +462,11 @@ After the first table use:
   viewer, in the panel (folded or not) and in the combat status bar.
 - The clock restarts whenever the turn passes: **Start**, **Next**, **Back**, or
   removing whoever is up. Other edits leave it running.
-- Any player may set an optional **Limit** (30 seconds to 5 minutes, none by
-  default). The clock turns amber for the last quarter and red once the limit is
-  reached. Nothing else happens: no sound, and no turn is advanced.
-- The limit carries into the save's next fight. There is no pause.
+- Beside it, a **fight clock** counts from the fight's first **Start** until the
+  fight closes, shown as `Turn 0:42 · Fight 12:34`. Passing turns never restarts
+  it, and each fight starts fresh. There is no pause.
+- The optional turn **Limit** (December 4) was retired on December 6 after play:
+  the table didn't use it and asked for the fight's total time instead.
 
 ### 4. Grid, ruler and areas (built December 4, 2026)
 

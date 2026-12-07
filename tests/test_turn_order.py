@@ -214,7 +214,6 @@ class TurnOrderTest(unittest.TestCase):
         # Editing the list, or a stale second press, leaves the clock running.
         self.assertGreaterEqual(self.add('entry-cccc', 'C', 1)['elapsed'], 100)
         self.assertGreaterEqual(self.act('next', **{'from': None, 'round': 0})['elapsed'], 100)
-        self.assertGreaterEqual(self.act('limit', seconds=60)['elapsed'], 100)
         self.assertLess(self.forward()['elapsed'], 5)
         self.aged(100)
         self.assertLess(self.forward('back')['elapsed'], 5)
@@ -224,19 +223,40 @@ class TurnOrderTest(unittest.TestCase):
         self.act('remove', entryId='entry-bbbb')
         self.assertNotIn('elapsed', self.act('remove', entryId='entry-cccc'))
 
-    def test_a_turn_limit_is_shared_and_carries_into_the_next_fight(self):
+    def fight_aged(self, seconds):
+        started = (datetime.now(timezone.utc) - timedelta(seconds=seconds)).isoformat()
+        with server.db() as conn:
+            data = json.loads(conn.execute('SELECT data FROM turn_orders WHERE encounter_id=?',
+                                           (self.encounter,)).fetchone()['data'])
+            data['fightStarted'] = started
+            conn.execute('UPDATE turn_orders SET data=? WHERE encounter_id=?', (json.dumps(data), self.encounter))
+
+    def test_the_fight_clock_runs_from_the_first_turn_and_each_fight_starts_fresh(self):
         self.fight()
-        self.assertNotIn('limit', self.order())
-        for seconds in (True, 9, 3601, 60.5, '60'):
-            self.assertIn('turn limit', self.refused('limit', seconds=seconds))
-        self.assertEqual(self.act('limit', seconds=90)['limit'], 90)
-        self.assertEqual(self.order()['limit'], 90)
-        # It only colors the clock: an old turn stays where it is.
         self.add('entry-aaaa', 'A', 3)
         self.add('entry-bbbb', 'B', 2)
-        self.forward()
-        self.aged(1000)
-        self.assertEqual(self.order()['current'], 'entry-aaaa')
+        self.assertNotIn('fightElapsed', self.order())
+        self.assertLess(self.forward()['fightElapsed'], 5)
+        self.fight_aged(600)
+        # Passing turns restarts the turn clock, never the fight clock.
+        moved = self.forward()
+        self.assertLess(moved['elapsed'], 5)
+        self.assertGreaterEqual(moved['fightElapsed'], 600)
+        self.assertLess(self.forward('back')['elapsed'], 5)
+        self.assertGreaterEqual(self.order()['fightElapsed'], 600)
+        # Emptying the list stops the turn clock; the fight goes on.
+        self.act('remove', entryId='entry-aaaa')
+        cleared = self.act('remove', entryId='entry-bbbb')
+        self.assertNotIn('elapsed', cleared)
+        self.assertGreaterEqual(cleared['fightElapsed'], 600)
+        # A fight saved before the turn limit was retired no longer shows one.
+        with server.db() as conn:
+            data = json.loads(conn.execute('SELECT data FROM turn_orders WHERE encounter_id=?',
+                                           (self.encounter,)).fetchone()['data'])
+            data['limit'] = 90
+            conn.execute('UPDATE turn_orders SET data=? WHERE encounter_id=?', (json.dumps(data), self.encounter))
+        self.assertNotIn('limit', self.order())
+        self.assertIn('Unknown', self.refused('limit', seconds=60))
         report = self.api(f'/api/saves/{self.save_id}/combat-report', {
             'playerId': self.first, 'handoffId': self.encounter, 'action': 'claim',
             'revision': 0, 'editorToken': 'turn-editor'})
@@ -244,8 +264,8 @@ class TurnOrderTest(unittest.TestCase):
             'playerId': self.first, 'handoffId': self.encounter, 'requestId': str(uuid.uuid4()),
             'revision': report['combat']['revision'], 'editorToken': 'turn-editor', 'text': 'They fled.'})
         self.encounter = self.begin()
-        self.assertEqual((self.order()['limit'], self.order()['entries']), (90, []))
-        self.assertNotIn('limit', self.act('limit', seconds=None))
+        self.assertEqual(self.order()['entries'], [])
+        self.assertNotIn('fightElapsed', self.order())
 
     def test_conditions_and_death_follow_the_creature(self):
         self.fight()
@@ -356,9 +376,10 @@ class TurnOrderTest(unittest.TestCase):
                 self.assertNotIn('Quietfang', json.dumps(ai.build_context(state, server.DATA, purpose=purpose)))
 
         server.initialize()
-        # The clock keeps counting across a restart; the rest is unchanged.
+        # The clocks keep counting across a restart; the rest is unchanged.
         restarted, kept = self.order(), after['turnOrder']
         self.assertGreaterEqual(restarted.pop('elapsed'), kept.pop('elapsed'))
+        self.assertGreaterEqual(restarted.pop('fightElapsed'), kept.pop('fightElapsed'))
         self.assertEqual(restarted, kept)
         # It stays while the outcome is being written up.
         report = self.api(f'/api/saves/{self.save_id}/combat-report', {

@@ -693,7 +693,7 @@ save and player, so they do not depend on a map.
 The turn order is stored in `turn_orders`: one row per save and combat
 encounter, holding the ordered entries (name, player-typed number or none,
 color, and the player or map token it stands for), the current entry, the
-round, when the current turn began (`turnStarted`), and any turn limit in seconds. A character's name is read from the player, and
+round, when the current turn began (`turnStarted`), and when the fight's first turn began (`fightStarted`). Older rows may still hold a retired turn `limit`, which is ignored. A character's name is read from the player, and
 a linked token's name and color from the token. It is sent to pages only
 while its fight is open, and never to the AI-DM. It is a table aid, not a
 combat log.
