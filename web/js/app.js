@@ -1258,18 +1258,16 @@
     // A short pause so the second half of a double click lands on a disabled button.
     finally{setTimeout(()=>{turnUi.busy=false;renderTurns();},350);}
   };
-  // How long the current turn has run. It colors itself and does nothing else.
+  // How long the current turn and the whole fight have run. They do nothing else.
   const paintClock=()=>{
-    const order=turnOrder(),running=order?.elapsed!=null;
-    const seconds=running?order.elapsed+(performance.now()-order.receivedAt)/1000:0;
-    const mark=running?TableForgeTurns.clockState(seconds,order.limit):'';
-    const text=running?TableForgeTurns.clockText(seconds)+(order.limit?` / ${TableForgeTurns.clockText(order.limit)}`:''):'';
-    const title=mark==='over'?'This turn is over the limit':mark==='near'?'This turn is nearly at the limit':'Time on this turn';
+    const order=turnOrder(),since=order?(performance.now()-order.receivedAt)/1000:0;
+    const age=seconds=>seconds==null?null:seconds+since;
+    const text=order?TableForgeTurns.clocksText(age(order.elapsed),age(order.fightElapsed)):'';
     for(const id of ['turnClock','turnClockBar']){
       const clock=$(id);
-      clock.classList.toggle('hidden',!running);clock.classList.toggle('near',mark==='near');clock.classList.toggle('over',mark==='over');
+      clock.classList.toggle('hidden',!text);
       if(clock.textContent!==text)clock.textContent=text;
-      clock.title=title;
+      clock.title='Time on this turn, and since the first turn of this fight';
     }
   };
   setInterval(paintClock,500);
@@ -1290,10 +1288,6 @@
     $('turnNextBar').textContent=order?.current?'Next turn':'Start turns';
     paintClock();
     if(!order){turnUi.listKey='';turnUi.status='';return;}
-    const limits=[...new Set([...TableForgeTurns.LIMITS,...(order.limit?[order.limit]:[])])].sort((a,b)=>a-b);
-    const options='<option value="">No limit</option>'+limits.map(limit=>`<option value="${limit}">${TableForgeTurns.limitText(limit)}</option>`).join('');
-    if($('turnLimit').dataset.options!==options){$('turnLimit').innerHTML=options;$('turnLimit').dataset.options=options;}
-    $('turnLimit').value=order.limit||'';
     // Open by default, except on narrow screens where it would cover the map.
     turnUi.collapsed??=flag(TURNS_KEY,!!narrowScreen?.matches);
     $('turnPanel').classList.toggle('collapsed',turnUi.collapsed);
@@ -1354,7 +1348,6 @@
   $('turnToggle').onclick=()=>{turnUi.collapsed=!turnUi.collapsed;keepFlag(TURNS_KEY,turnUi.collapsed);renderTurns();};
   $('turnAdd').onclick=()=>turnForm(null);
   $('turnParty').onclick=()=>turnAction({op:'party'});
-  $('turnLimit').onchange=()=>turnAction({op:'limit',seconds:Number($('turnLimit').value)||null});
   $('turnList').addEventListener('click',event=>{
     const row=event.target.closest('li'),order=turnOrder();if(!row||!order)return;
     const index=order.entries.findIndex(entry=>entry.id===row.dataset.id);if(index<0)return;
