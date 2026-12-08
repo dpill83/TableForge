@@ -66,6 +66,20 @@ runtime assumptions while preserving Stage 3's narration and pacing philosophy:
   the next beat the AI-DM is told the table continued without an itinerary and
   narrates the journey itself. A reply that starts a fight drops the offer, and
   sending an itinerary removes the note and the instruction.
+- Ending: during ordinary play (not the opening), until a wrap-up exists, the
+  AI-DM is told that when the main story has clearly concluded, or anyone at the
+  table says the adventure seems over, it narrates a short closing scene and adds
+  a final `[Adventure: complete]` line. The server strips it (never shown in the
+  live preview) and the chat offers **Wrap up the adventure** under that reply;
+  Pilot Controls offer **Wrap up adventure** at any time. The wrap-up is one
+  request (`purpose: wrapup`) built from the operational context plus adventure
+  records, the published loot journal, every combat outcome and the party list,
+  without the private item
+  reference. It returns an in-character epilogue, an OOC table of XP per
+  character (module rewards first, otherwise 5e encounter XP with the arithmetic),
+  gold and items with holders, loose threads and a short recap. It is posted as
+  an **Adventure complete** table event: no session end, Ready, beat or message
+  change, and it is never sent back to the AI-DM.
 
 Save creation makes no provider call. The first authorized advance sends an
 explicit opening request, including existing player contributions. Later advances
