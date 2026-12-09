@@ -80,6 +80,34 @@ class ChatExportTest(unittest.TestCase):
         self.assertNotIn('wrong label', text)
         self.assertEqual(before, self.api(f'/api/saves/{save_id}'))
 
+    def test_choice_menus_once_player_roster_and_attachments(self):
+        save_id = self.ready_save()
+        state = self.api(f'/api/saves/{save_id}')
+        session = state['sessions'][0]['id']
+        player = state['players'][0]['id']
+        choices = {'groups': [{'playerId': None, 'options': [{'letter': 'A', 'text': 'Enter'},
+                                                            {'letter': 'B', 'text': 'Wait'}]}]}
+        with server.db() as conn:
+            conn.execute('DELETE FROM messages WHERE save_id=?', (save_id,))
+            # Narration is saved with its choice footer already attached.
+            saved = chat_export.narration_choices.public_body('A doorway.', choices, state['players'])
+            conn.execute('INSERT INTO messages (save_id,session_id,kind,name,body,created_at,choices_json) '
+                         'VALUES (?,?,?,?,?,?,?)', (save_id, session, 'ai', 'AI-DM', saved,
+                                                     '2026-11-12T10:00:00+00:00', json.dumps(choices)))
+            for body, images, stamp in [('', 1, '10:01:00'), ('Look at this.', 2, '10:02:00')]:
+                message = conn.execute('INSERT INTO messages (save_id,session_id,player_id,kind,name,body,created_at) '
+                                       'VALUES (?,?,?,?,?,?,?)', (save_id, session, player, 'player', 'George', body,
+                                                                  f'2026-11-12T{stamp}+00:00')).lastrowid
+                server.insert_chat_images(conn, save_id, message, player, [('image/png', b'png')] * images)
+        with server.db() as conn:
+            _, data = chat_export.export_chat(conn, save_id)
+        text = data.decode('utf-8')
+        self.assertEqual(text.count('**A.** Enter'), 1)
+        self.assertEqual(text.count('**Party**'), 1)
+        self.assertIn('Players: George (Dan), Ethereal (Dani)', text)
+        self.assertRegex(text, r'### George · [^\n]+\n\n\*\[Attached image\]\*\n')
+        self.assertIn('Look at this.\n\n*[2 attached images]*', text)
+
     def test_missing_save_is_an_error(self):
         with self.assertRaises(urllib.error.HTTPError) as caught:
             urllib.request.urlopen(self.base + '/api/saves/missing/chat.md')
