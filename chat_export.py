@@ -13,18 +13,26 @@ def export_chat(conn, save_id):
         (save_id,)).fetchone()
     if not save:
         raise ValueError('Save not found')
-    players = [dict(row) for row in conn.execute('SELECT id,character FROM players WHERE save_id=?', (save_id,))]
+    players = [dict(row) for row in conn.execute('SELECT id,name,character FROM players WHERE save_id=? ORDER BY rowid', (save_id,))]
     characters = {p['id']: p['character'] for p in players}
     sessions = {row['id']: dict(row) for row in conn.execute(
         'SELECT id,number,started_at,ended_at FROM sessions WHERE save_id=? ORDER BY number', (save_id,))}
     # Query the durable tables directly; never depend on a client snapshot or feed window.
+    image_counts = dict(conn.execute(
+        'SELECT message_id, COUNT(*) FROM chat_images WHERE save_id=? GROUP BY message_id', (save_id,)).fetchall())
     entries = []
     for row in conn.execute(
             "SELECT * FROM messages WHERE save_id=? AND kind IN ('ai','player') ORDER BY id", (save_id,)):
         label = 'AI-DM' if row['kind'] == 'ai' else row['name']
         body = row['body']
         if row['kind'] == 'ai' and row['choices_json']:
-            body = narration_choices.public_body(body, json.loads(row['choices_json']), players)
+            choices = json.loads(row['choices_json'])
+            # Saved narration already carries its choice footer; rebuild it once, not twice.
+            body = narration_choices.public_body(narration_choices.prose_for_read_aloud(body, choices), choices, players)
+        images = image_counts.get(row['id'], 0)
+        if images:
+            note = '*[Attached image]*' if images == 1 else f'*[{images} attached images]*'
+            body = f'{body}\n\n{note}' if body else note
         entries.append((row['created_at'], 1, row['id'], row['session_id'], 'message', label, body))
     for row in conn.execute(
             "SELECT * FROM session_events WHERE save_id=? AND kind IN ('combat_started','combat_outcome','combat_correction','character_rename','asset_shared','adventure_wrapup') "
@@ -85,6 +93,11 @@ def export_chat(conn, save_id):
         if combat_lengths:
             summary.append(f"Combat: {len(combat_lengths)} {'fight' if len(combat_lengths) == 1 else 'fights'} · "
                            f"{_duration(sum(combat_lengths.values(), first - first))} total")
+        md = narration_choices.markdown_text
+        roster = [md(p['character']) if p['name'] in ('', p['character']) else f"{md(p['character'])} ({md(p['name'])})"
+                  for p in players]
+        if roster:
+            summary.append('Players: ' + ', '.join(roster))
         summary.append(f"Times shown in {first.strftime('%Z') or 'local time'}.")
         parts.append('  \n'.join(summary))
     previous, previous_day = object(), None
