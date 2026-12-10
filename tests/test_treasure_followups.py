@@ -94,5 +94,38 @@ class TranscriptDetailsTest(unittest.TestCase):
                          ['Rope. Coiled hemp. Carried by the party.', 'Lamp. Brass.', 'Lamp. Carried by the party.'])
 
 
+class NotePlacementTest(unittest.TestCase):
+    KEY = {'id': 'loot-1-1', 'visibleName': 'Ratchet Winding Key',
+           'visibleDescription': 'A short winding handle shaped to fit a ratchet socket.'}
+    LINE = {'itemId': 'loot-1-1', 'name': 'Ratchet Winding Key',
+            'text': 'Ratchet Winding Key. A short winding handle shaped to fit a ratchet socket.'}
+    NOTE = '> **Ratchet Winding Key.** A short winding handle shaped to fit a ratchet socket.'
+
+    def test_note_sits_under_the_paragraph_that_describes_the_item(self):
+        # Playtest: the key's line landed after another character's paragraph, just before the roll prompt.
+        prose = ('Caravaggio examines the broken bailiff and its shield while Sharghruuk looks for a way to open '
+                 'the bronze box.\n\n'
+                 'Behind the fallen shield, Caravaggio spots a leather pocket with the metal end of a short '
+                 'winding handle sticking out. It looks shaped to turn a mechanism. It\'s still in the pocket.\n\n'
+                 'Sharghruuk finds no obvious latch on the box. The lid sits flush against the bronze.')
+        placed, unplaced = treasure.place_notes(prose, [self.LINE], {'loot-1-1': self.KEY})
+        self.assertEqual(unplaced, [])
+        paragraphs = placed.split('\n\n')
+        self.assertEqual(paragraphs[2], self.NOTE)
+        self.assertTrue(paragraphs[1].startswith('Behind the fallen shield'))
+        self.assertTrue(paragraphs[3].startswith('Sharghruuk finds'))
+
+    def test_note_with_no_describing_paragraph_stays_for_the_usual_spot(self):
+        prose = 'You stow the finds in the shared bag.'
+        self.assertEqual(treasure.place_notes(prose, [self.LINE], {'loot-1-1': self.KEY}), (prose, [self.NOTE]))
+
+    def test_note_escapes_the_name_and_quotes_every_line(self):
+        entry = {'itemId': 'x', 'name': 'Cloak *of* stars', 'text': 'Cloak *of* stars. Dark wool.\n\nIt hums.'}
+        self.assertEqual(treasure.transcript_note(entry), '> **Cloak \\*of\\* stars.** Dark wool.\n>\n> It hums.')
+        # A line that does not lead with the name, such as an identification, is quoted as it is.
+        self.assertEqual(treasure.transcript_note({'itemId': 'x', 'name': None, 'text': 'It is a wand.'}),
+                         '> It is a wand.')
+
+
 if __name__ == '__main__':
     unittest.main()

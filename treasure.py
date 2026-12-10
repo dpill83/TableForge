@@ -942,26 +942,71 @@ def identifies_on_use(item, known):
             and not item.get('specialRevealConditions') and not item.get('gated') and not item.get('secrets'))
 
 
-def transcript_details(reveals):
-    """Reveal lines for the narration, one per item.
+def transcript_entries(reveals):
+    """Reveal lines for the narration, one per item, as {itemId, name, text}.
 
     A seen record that is only the item's name adds nothing there. When one response
     reports several stages of the same item (seen, handled and taken in a single
     pickup), they read as one line instead of repeating the item's name each time.
     The save still records every stage separately."""
-    lines, groups = [], {}
+    entries, groups = [], {}
     for reveal in reveals:
         if reveal.get('nameOnly'):
             continue
         text, name = reveal['text'], reveal.get('name')
         group = groups.get(reveal['itemId'])
         if group is None or not name or group['name'] != name:
-            groups[reveal['itemId']] = {'name': name, 'index': len(lines)}
-            lines.append(text)
+            groups[reveal['itemId']] = {'name': name, 'index': len(entries)}
+            entries.append({'itemId': reveal['itemId'], 'name': name, 'text': text})
             continue
         prefix = f'{name}. '
-        lines[group['index']] += ' ' + (text[len(prefix):] if text.startswith(prefix) else text)
-    return lines
+        entries[group['index']]['text'] += ' ' + (text[len(prefix):] if text.startswith(prefix) else text)
+    return entries
+
+
+def transcript_details(reveals):
+    return [entry['text'] for entry in transcript_entries(reveals)]
+
+
+def transcript_note(entry):
+    """A reveal line as a quoted item note, so it does not read as the narrator speaking."""
+    name, text = entry['name'], entry['text']
+    if name and text.startswith(f'{name}. '):
+        label = re.sub(r'([\\`*_\[\]~])', r'\\\1', name)
+        text = f'**{label}.** {text[len(name) + 2:]}'
+    return '\n'.join(f'> {line}' if line.strip() else '>' for line in text.splitlines())
+
+
+# A paragraph is about an item when it shares at least this many content words with the item's public
+# name, appearance and published line.
+PLACEMENT_WORDS = 2
+
+
+def place_notes(prose, entries, items):
+    """Put each item note directly under the paragraph of prose that describes that item.
+
+    Returns the prose with those notes in place and the notes no paragraph clearly describes, which go
+    where reveal lines always went. Only public text picks the paragraph: the visible name and
+    description and the line being published."""
+    paragraphs = [part.strip() for part in re.split(r'\n[ \t]*\n', prose) if part.strip()]
+    words = [content_words(part) for part in paragraphs]
+    under, unplaced = {}, []
+    for entry in entries:
+        item = items.get(entry['itemId'], {})
+        public = content_words(' '.join(filter(None, [item.get('visibleName'), item.get('visibleDescription'),
+                                                      entry['text']])))
+        scores = [len(public & found) for found in words]
+        best = max(scores, default=0)
+        if best < PLACEMENT_WORDS:
+            unplaced.append(transcript_note(entry))
+            continue
+        under.setdefault(scores.index(best), []).append(transcript_note(entry))
+    if not under:
+        return prose, unplaced
+    placed = []
+    for index, part in enumerate(paragraphs):
+        placed += [part, *under.get(index, [])]
+    return '\n\n'.join(placed), unplaced
 
 
 def identification(item, name, properties, method):
