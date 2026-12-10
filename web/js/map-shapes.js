@@ -4,6 +4,9 @@
    shapes keep their proportions on maps that are not square. */
 (function(root){
   const KINDS=['circle','cone','line','square'];
+  // Boxes and outlines drawn by hand. They need no grid. Fog is one of their colors.
+  const DRAW_KINDS=['rect','polygon'];
+  const FOG='fog';
   // How far past the image's edges a token may be parked, as the server allows.
   const LOWEST=-0.25,HIGHEST=1.25;
   const toPixels=(point,size)=>({x:point.x*size.w,y:point.y*size.h});
@@ -135,6 +138,20 @@
     return {size:fraction,x:corner(Math.min(a.x,b.x)),y:corner(Math.min(a.y,b.y)),feet};
   };
 
-  const api={KINDS,NEW_LINES,LINE_STYLES,linesOf,gridLines,pixelsPerFoot,squareStep,anchorStep,snapAnchor,snapCenter,snapToken,measure,measureText,reshape,shapeFromDrag,farEnd,outline,describe,gridFromDrag};
+  // A box dragged corner to corner, or null when it is too thin to see (as the server judges).
+  const boxFromDrag=(from,to)=>{
+    if(Math.abs(to.x-from.x)<0.002||Math.abs(to.y-from.y)<0.002)return null;
+    return {shape:'rect',points:[[Math.min(from.x,to.x),Math.min(from.y,to.y)],[Math.max(from.x,to.x),Math.max(from.y,to.y)]]};
+  };
+  // A drawing's corners as map points, moved by an offset while its handle is dragged.
+  const drawingCorners=(props,dx=0,dy=0)=>{
+    const points=props.shape==='rect'?(([[l,t],[r,b]])=>[[l,t],[r,t],[r,b],[l,b]])(props.points):props.points;
+    return points.map(([x,y])=>({x:x+dx,y:y+dy}));
+  };
+  // Twice the area an outline encloses, in map units; near zero for a sliver.
+  const outlineArea=points=>Math.abs(points.reduce((sum,a,i)=>{const b=points[(i+1)%points.length];return sum+a.x*b.y-b.x*a.y;},0));
+  const describeDrawing=props=>`${props.color===FOG?'Fog':props.color[0].toUpperCase()+props.color.slice(1)} ${props.shape==='rect'?'rectangle':'polygon'}`;
+
+  const api={KINDS,DRAW_KINDS,FOG,boxFromDrag,drawingCorners,outlineArea,describeDrawing,NEW_LINES,LINE_STYLES,linesOf,gridLines,pixelsPerFoot,squareStep,anchorStep,snapAnchor,snapCenter,snapToken,measure,measureText,reshape,shapeFromDrag,farEnd,outline,describe,gridFromDrag};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.TableForgeShapes=api;
 })(typeof window==='undefined'?globalThis:window);

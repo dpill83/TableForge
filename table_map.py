@@ -21,6 +21,13 @@ MARKER = 'marker'
 SHAPE = 'shape'
 SHAPES = ('circle', 'cone', 'line', 'square')
 SHORTEST_FEET, LONGEST_FEET = 1, 1000
+# A box or outline drawn by hand, corner by corner. Fog is a drawing players see as solid
+# black and Pilots see through. It hides what is under it on screen only: the map image is
+# still sent whole, so it guards against spoilers by accident, not by intent.
+DRAWING = 'drawing'
+DRAWINGS = ('rect', 'polygon')
+FOG = 'fog'
+MOST_CORNERS = 64
 # A map's grid: one square's side and one corner, as fractions of the image width.
 SMALLEST_SQUARE, LARGEST_SQUARE = 0.005, 0.5
 # Lines TableForge can draw over a grid. They start off, as many maps print their own.
@@ -252,6 +259,69 @@ def _require_image(conn, save_id, props):
         raise ValueError('Choose an uploaded token image')
 
 
+def _corners(raw, shape):
+    if not isinstance(raw, list) or not (len(raw) == 2 if shape == 'rect' else 3 <= len(raw) <= MOST_CORNERS):
+        raise ValueError('Draw a box from corner to corner' if shape == 'rect'
+                         else f'An outline has 3 to {MOST_CORNERS} corners')
+    if any(not isinstance(point, list) or len(point) != 2 for point in raw):
+        raise ValueError('Each corner is a point on the map')
+    return [[_coordinate(x), _coordinate(y)] for x, y in raw]
+
+
+def _drawing(raw, pilot):
+    """Validate a new drawing's shape, corners and color."""
+    if not isinstance(raw, dict) or set(raw) != {'shape', 'points', 'color'} or raw['shape'] not in DRAWINGS:
+        raise ValueError('Choose a rectangle or a polygon')
+    if raw['color'] not in (*COLORS, FOG):
+        raise ValueError('Choose a color from the list')
+    if raw['color'] == FOG and not pilot:
+        raise ValueError('Enable Pilot Mode to draw fog')
+    points = _corners(raw['points'], raw['shape'])
+    if raw['shape'] == 'rect':
+        (left, top), (right, bottom) = points
+        if abs(right - left) < 0.002 or abs(bottom - top) < 0.002:
+            raise ValueError('That box is too small to see')
+        # Stored from the top-left corner, however it was dragged.
+        points = [[min(left, right), min(top, bottom)], [max(left, right), max(top, bottom)]]
+    elif abs(sum(x1 * y2 - x2 * y1 for (x1, y1), (x2, y2) in zip(points, points[1:] + points[:1]))) < 1e-6:
+        raise ValueError('That outline is too small to see')
+    return {'shape': raw['shape'], 'points': points, 'color': raw['color'], 'locked': False}
+
+
+def _middle(points):
+    """Where a drawing's handle sits: the middle of its corners' bounds."""
+    return tuple((min(point[axis] for point in points) + max(point[axis] for point in points)) / 2 for axis in (0, 1))
+
+
+def _require_pilot_for(row, pilot, verb):
+    if row['kind'] == DRAWING and json.loads(row['props']).get('color') == FOG and not pilot:
+        raise ValueError(f'Enable Pilot Mode to {verb} fog')
+
+
+def _draw(conn, save_id, asset_id, player_id, payload, stamp, pilot):
+    object_id = _new_id(payload.get('objectId'))
+    if _find(conn, save_id, asset_id, object_id):
+        return
+    props = _drawing(payload.get('props'), pilot)
+    _require_room(conn, save_id, asset_id)
+    x, y = _middle(props['points'])
+    _insert(conn, save_id, asset_id, object_id, DRAWING, x, y, props, player_id, stamp)
+    touch(conn, save_id)
+
+
+def _carry_corners(conn, row, x, y):
+    """Move a drawing's corners with its handle. Returns where the handle can go: a drawing
+    stops whole at the edge rather than being squeezed."""
+    props = json.loads(row['props'])
+    xs, ys = [point[0] for point in props['points']], [point[1] for point in props['points']]
+    dx = min(max(x - row['x'], LOWEST - min(xs)), HIGHEST - max(xs))
+    dy = min(max(y - row['y'], LOWEST - min(ys)), HIGHEST - max(ys))
+    props['points'] = [[px + dx, py + dy] for px, py in props['points']]
+    conn.execute('UPDATE map_objects SET props=? WHERE save_id=? AND asset_id=? AND id=?',
+                 (json.dumps(props), row['save_id'], row['asset_id'], row['id']))
+    return row['x'] + dx, row['y'] + dy
+
+
 def _new_id(value):
     # The page chooses ids, so a retried request cannot add a second token.
     if (not isinstance(value, str) or value == PARTY or value.startswith(CHARACTER_ID)
@@ -388,7 +458,7 @@ def _set_props(conn, row, props, player_id, stamp):
                  (json.dumps(props), player_id, stamp, row['save_id'], row['asset_id'], row['id']))
 
 
-def _move(conn, save_id, asset_id, player_id, payload, stamp):
+def _move(conn, save_id, asset_id, player_id, payload, stamp, pilot=False):
     # Moves name their map, so a move made just before someone switches maps
     # lands on the map it was made on, never on the newly selected one.
     object_id = payload.get('objectId', PARTY)
@@ -403,11 +473,14 @@ def _move(conn, save_id, asset_id, player_id, payload, stamp):
     if row:
         if json.loads(row['props']).get('locked'):
             raise ValueError('That token is locked')
+        _require_pilot_for(row, pilot, 'move')
         expected = payload.get('expect')
         # Undo names where it expects the token, so it never reverses a later move.
         if expected is not None and (not isinstance(expected, dict)
                                      or (expected.get('x'), expected.get('y')) != (row['x'], row['y'])):
             raise ValueError('That token has moved since')
+        if row['kind'] == DRAWING:
+            x, y = _carry_corners(conn, row, x, y)
         conn.execute('UPDATE map_objects SET x=?,y=?,updated_by=?,updated_at=? '
                      'WHERE save_id=? AND asset_id=? AND id=?',
                      (x, y, player_id, stamp, save_id, asset_id, object_id))
@@ -540,7 +613,8 @@ def _edit(conn, save_id, asset_id, player_id, payload, stamp):
 
 def _free_spot(conn, save_id, asset_id, source, step):
     """The nearest unoccupied x beside a token, to the right first."""
-    taken = [(row['x'], row['y']) for row in _active(conn, save_id, asset_id)]
+    # A drawing covers ground rather than standing on it.
+    taken = [(row['x'], row['y']) for row in _active(conn, save_id, asset_id) if row['kind'] != DRAWING]
     for distance in range(1, MAX_OBJECTS + 1):
         for x in (source['x'] + distance * step, source['x'] - distance * step):
             if LOWEST <= x <= HIGHEST and not any(
@@ -645,14 +719,16 @@ def _duplicate(conn, save_id, asset_id, player_id, payload, stamp):
     touch(conn, save_id)
 
 
-def _remove_or_restore(conn, save_id, asset_id, player_id, payload, stamp):
+def _remove_or_restore(conn, save_id, asset_id, player_id, payload, stamp, pilot=False):
     ids = payload.get('objectIds')
     if not isinstance(ids, list) or not 1 <= len(ids) <= MAX_OBJECTS:
         raise ValueError('Choose tokens on this map')
     rows = [_find(conn, save_id, asset_id, object_id) for object_id in ids]
-    if any(not row or row['kind'] not in (MARKER, SHAPE) for row in rows):
+    if any(not row or row['kind'] not in (MARKER, SHAPE, DRAWING) for row in rows):
         raise ValueError('Choose tokens on this map')
     removing = payload['op'] == 'remove'
+    for row in rows:
+        _require_pilot_for(row, pilot, 'remove' if removing else 'restore')
     # Tokens already in the requested state are left alone, so retries are harmless.
     changing = {row['id'] for row in rows if bool(row['removed_at']) != removing}
     if not changing:
@@ -767,8 +843,9 @@ def _gather(conn, save_id, asset_id, player_id, payload, stamp):
     touch(conn, save_id)
 
 
-def update(conn, save_id, player_id, session_id, payload, stamp):
-    """Select the shared map or change the objects on a map. Any player may do either."""
+def update(conn, save_id, player_id, session_id, payload, stamp, pilot=False):
+    """Select the shared map or change the objects on a map. Any player may do either,
+    except that only Pilot Mode draws, moves or removes fog."""
     asset_id = payload.get('assetId')
     if not _revealed(conn, save_id, asset_id):
         raise ValueError('Choose a map that has been revealed to the party')
@@ -785,7 +862,7 @@ def update(conn, save_id, player_id, session_id, payload, stamp):
                          'VALUES (?,?,?,?,?,?)', (save_id, session_id, player_id, 'table_map_selected',
                                                   json.dumps({'assetId': asset_id}), stamp))
     elif op == 'move':
-        _move(conn, save_id, asset_id, player_id, payload, stamp)
+        _move(conn, save_id, asset_id, player_id, payload, stamp, pilot)
     elif op == 'create':
         _create(conn, save_id, asset_id, player_id, payload, stamp)
     elif op == 'update':
@@ -793,7 +870,7 @@ def update(conn, save_id, player_id, session_id, payload, stamp):
     elif op == 'duplicate':
         _duplicate(conn, save_id, asset_id, player_id, payload, stamp)
     elif op in ('remove', 'restore'):
-        _remove_or_restore(conn, save_id, asset_id, player_id, payload, stamp)
+        _remove_or_restore(conn, save_id, asset_id, player_id, payload, stamp, pilot)
     elif op == 'scale':
         _rescale(conn, save_id, asset_id, payload)
     elif op == 'grid':
@@ -802,6 +879,8 @@ def update(conn, save_id, player_id, session_id, payload, stamp):
         _draw_lines(conn, save_id, asset_id, payload)
     elif op == 'shape':
         _shape(conn, save_id, asset_id, player_id, payload, stamp)
+    elif op == 'draw':
+        _draw(conn, save_id, asset_id, player_id, payload, stamp, pilot)
     elif op == 'deploy':
         _deploy(conn, save_id, asset_id, player_id, payload, stamp)
     elif op == 'gather':

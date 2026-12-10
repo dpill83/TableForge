@@ -111,7 +111,9 @@
       this.drawing=false;this.sketch=null;
       this.view={scale:1,x:0,y:0};this.pointers=new Map();this.drag=null;this.tap=null;this.selected=null;
       this.party={id:'party',element:token,position:null,locked:false};this.items=new Map();this.scale=DEFAULT_SCALE;
-      this.image.addEventListener('load',()=>{this.fit();});
+      // A new map stays hidden until it is fitted and painted over, so fog is
+      // in place before anyone sees what is under it.
+      this.image.addEventListener('load',()=>{this.fit();this.image.style.visibility='';});
       stage.addEventListener('pointerdown',event=>this.pointerDown(event));
       stage.addEventListener('pointermove',event=>this.pointerMove(event));
       for(const type of ['pointerup','pointercancel'])stage.addEventListener(type,event=>this.pointerUp(event));
@@ -134,7 +136,7 @@
     setImage(url){
       if(this.image.getAttribute('src')===url)return;
       this.cancelDrag();this.sketch=null;this.party.position=null;this.setMarkers([],this.scale);this.select(null);
-      if(url)this.image.setAttribute('src',url);else this.image.removeAttribute('src');
+      if(url){this.image.style.visibility='hidden';this.image.setAttribute('src',url);}else this.image.removeAttribute('src');
       this.paint();
     }
     fit(){if(!this.ready())return;this.setView(fitView(this.stage.clientWidth,this.stage.clientHeight,this.size().w,this.size().h));}

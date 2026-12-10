@@ -2531,7 +2531,8 @@ class Handler(BaseHTTPRequestHandler):
                     # A visual aid: allowed during generation and combat.
                     player = require_player(state, payload.get('playerId'))
                     session = active_session(conn, save_id)
-                    table_map.update(conn, save_id, player['id'], session['id'] if session else None, payload, utc())
+                    table_map.update(conn, save_id, player['id'], session['id'] if session else None, payload, utc(),
+                                     payload.get('pilot') is True)
                     turn_order.token_edited(conn, save_id, combat.current(conn, save_id), payload, utc())
                     # Pages loaded before live map updates expect the whole snapshot.
                     if payload.get('reply') == 'map':
