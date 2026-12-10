@@ -708,7 +708,11 @@
       const next=await request(`saves/${job.saveId}/table-map`,{playerId:job.playerId,op:'move',objectId:job.id,reply:'map',pilot:state.pilot===true,assetId:job.assetId,x:job.point.x,y:job.point.y});
       if(state.save?.save.id===job.saveId){
         applyMap(job.saveId,next);mapUi.status='';mapUi.error=false;
-        if(job.before)mapUi.undo={type:'move',saveId:job.saveId,assetId:job.assetId,id:job.id,before:job.before,after:job.point,fog:fogAmong([job.id])};
+        // Undo expects the object where the server put it: a drawing pushed against
+        // the parking edge stops short of where it was dragged.
+        const placed=next.objects?.[job.assetId]?.find(object=>object.id===job.id);
+        const after=placed?{x:placed.x,y:placed.y}:job.point;
+        if(job.before)mapUi.undo={type:'move',saveId:job.saveId,assetId:job.assetId,id:job.id,before:job.before,after,fog:fogAmong([job.id])};
       }
     }catch(error){
       mapUi.status=`Couldn’t move the token: ${error.message}`;mapUi.error=true;mapUi.moves.delete(job.id);
