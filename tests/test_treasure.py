@@ -124,13 +124,14 @@ class TreasureFlowTest(unittest.TestCase):
         touching = send(alice, 'I pick up the sword, the two vials, the plate and the wand and put them in our shared bag.')
         held, _ = advance([action(item_id, 'handled', touching) for item_id in (blade, first_vial, second_vial, plate, rod)],
                           'You stow the finds in the shared bag.')
-        self.assertIn('longsword (item 1). It feels magical', held['messages'][-1]['body'])
+        self.assertIn('> **longsword (item 1).** It feels magical', held['messages'][-1]['body'])
         self.assertNotIn('attack and damage', held['messages'][-1]['body'])
         with server.db() as conn:
             opening, _, _ = server.adventure_records.batch(conn, save_id)
             server.adventure_records.finish(conn, save_id, opening, 'done')
             _, refs, extract_context = server.adventure_records.batch(conn, save_id)
-        quote ='Vial of red liquid (item 2). It feels magical.'
+        # Quoting the item note, markup included, still counts as the tracked line.
+        quote = '**Vial of red liquid (item 2).** It feels magical.'
         source = next(item['id'] for item in extract_context['evidence'] if quote in item['text'])
         duplicate = {'source': source, 'quote': quote, 'category': 'loot', 'fields': {'title': 'Vial of red liquid'}}
         self.assertEqual(server.adventure_records.parse_observations(
@@ -312,7 +313,9 @@ class TreasureFlowTest(unittest.TestCase):
         self.assertEqual(trace['request']['responseText'], reply)
         self.assertEqual([r['key'] for r in trace['itemRecords']], ['seen', 'handled', 'taken'])
         self.assertEqual(len(trace['addedLines']), 1)
-        self.assertIn(trace['addedLines'][0], message['body'])
+        # The trace keeps the plain line; the message shows it as a quoted item note.
+        self.assertIn(trace['addedLines'][0].replace('Blackthorn spear. ', '> **Blackthorn spear.** ', 1),
+                      message['body'])
         self.assertEqual([r['reason'] for r in trace['refusedRecords']], ['ordinary gear needs no identification'])
         self.assertEqual(len(trace['failedAttempts']), 1)
         self.assertEqual(trace['failedAttempts'][0]['responseText'], broken)
@@ -469,7 +472,7 @@ class TreasureFlowTest(unittest.TestCase):
         attuned = advance([action(cloak, 'attuned', attune, method='shortRest', attempt=attempt(60)),
                            action(cloak, 'exception', attune, method='event', triggerMet=True)],
                           'Bram settles the cloak over his shoulders.')
-        self.assertIn('Shoulder cloak (item 3). Attuned.', attuned['messages'][-1]['body'])
+        self.assertIn('> **Shoulder cloak (item 3).** Attuned.', attuned['messages'][-1]['body'])
         self.assertIn('earlier response', refused()[0])
         # Only the latest beat's refusals need attention; older ones are routine.
         rejected = self.api(path + f'/context?pilot=true&playerId={mira}')['report']['rejectedReveals']['rejected']

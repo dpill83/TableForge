@@ -229,12 +229,13 @@ def batch(conn, save_id):
                           LIMIT 12''', (save_id,)).fetchall()
     refs, evidence, selected = {}, [], []
     size = 0
-    tracked = {}
+    tracked, tracked_notes = {}, {}
     if jobs:
         loot_events = conn.execute('SELECT kind,body FROM session_events WHERE save_id=? AND kind=?',
                                    (save_id, treasure.EVENT))
         for reveal, message_id in treasure.history(loot_events):
             tracked.setdefault(message_id, []).append(reveal['text'])
+            tracked_notes.setdefault(message_id, []).append(reveal)
     for job in jobs:
         if selected and (not job['historical'] or not selected[0]['historical']):
             break
@@ -252,7 +253,9 @@ def batch(conn, save_id):
         ref['combatEntryId'] = associate_combat(conn, save_id, handoff_id, ref) if handoff_id else None
         ref['aftermath'] = aftermath
         tracked_loot = tracked.get(ref['id'], []) if ref['type'] == 'message' else []
-        ref['trackedLoot'] = tracked_loot
+        # The message shows each line as a quoted item note, so a quote may carry its markup.
+        notes = treasure.transcript_entries(tracked_notes.get(ref['id'], [])) if tracked_loot else []
+        ref['trackedLoot'] = tracked_loot + [treasure.transcript_note(entry) for entry in notes]
         key = source_key(ref)
         refs[key] = ref
         evidence.append({'id': key, 'kind': ref['kind'], 'text': ref['body'], 'context': context,
