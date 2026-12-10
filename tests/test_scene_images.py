@@ -221,6 +221,42 @@ class SceneImageFlowTest(unittest.TestCase):
             with server.db() as conn:
                 self.assertEqual(conn.execute('SELECT count(*) FROM revealed_assets').fetchone()[0], 0)
 
+    def test_authored_scene_for_the_current_area_is_the_base(self):
+        self.prepare()
+        scenes = {'scenes': [{'roomNumber': 1,
+                              'reveal1': {'prompt': 'Brick vault, locked oak grate north, two silvered figures.', 'safe': True},
+                              'reveal2': {'prompt': 'The figures draw swords.', 'trigger': 'Someone tries the grate.'}},
+                             {'roomNumber': 2, 'reveal1': {'prompt': 'Another room entirely.'}}]}
+        with server.db() as conn:
+            bindings = json.loads(conn.execute('SELECT c.resources FROM saves s JOIN cartridges c ON c.id=s.cartridge_id '
+                                               'WHERE s.id=?', (self.save_id,)).fetchone()[0])
+            conn.execute('UPDATE saves SET location=1, resource_bindings=? WHERE id=?',
+                         (json.dumps({**bindings, 'scenes.json': 'scenes.json'}), self.save_id))
+        files = {'scenes.json': json.dumps(scenes).encode()}
+        path = f'/api/saves/{self.save_id}/image-references?playerId={self.player}&pilot=true'
+        with patch.object(server, 'stored_cartridge_files', return_value=files):
+            bases = self.api(path)['sceneBases']
+            self.assertEqual([base['id'] for base in bases], ['reveal1', 'reveal2'])
+            self.assertIn('arrival view', bases[0]['label'])
+            self.assertIn('Someone tries the grate.', bases[1]['label'])
+            self.assertNotIn('prompt', bases[0])  # Authored prompt text stays on the server.
+            self.payload['sceneBase'] = 'reveal1'
+            image, provider = self.generate()
+            prompt = provider.call_args.args[0]
+            self.assertIn('AUTHORED SCENE FOR THE CURRENT ROOM', prompt)
+            self.assertIn('Brick vault, locked oak grate north', prompt)
+            self.assertNotIn('draw swords', prompt)
+            self.assertNotIn('Another room entirely', prompt)
+            self.assertNotIn('Earlier public table conversation', prompt)
+            self.payload.update(requestId=str(uuid.uuid4()), sceneBase='reveal9')
+            with patch.object(scene_images, 'generate') as unused:
+                self.assertIn('not available', self.api_error(self.image_path, self.payload)['error'])
+                unused.assert_not_called()
+        with server.db() as conn:
+            conn.execute('UPDATE saves SET location=NULL WHERE id=?', (self.save_id,))
+        with patch.object(server, 'stored_cartridge_files', return_value=files):
+            self.assertEqual(self.api(path)['sceneBases'], [])
+
     def test_npc_artwork_names_come_from_the_bound_cast(self):
         self.prepare()
         path = f'/api/saves/{self.save_id}/image-references?playerId={self.player}&pilot=true'
@@ -394,3 +430,20 @@ class RecentSettingTest(unittest.TestCase):
                          "You wait. Celesta eyes your pack.")
         self.assertEqual(scene_images.without_party('Banana bread for Anabel.', party), 'Banana bread for Anabel.')
         self.assertEqual(scene_images.without_party('Text', []), 'Text')
+
+    def test_authored_scenes_lists_reveals_in_order_and_skips_junk(self):
+        document = {'scenes': [{'roomNumber': 3, 'reveal10': {'prompt': 'ten'}, 'reveal2': {'prompt': 'two', 'trigger': 'x'},
+                                'reveal1': {'prompt': 'one'}, 'reveal3': None, 'reveal4': {'prompt': ' '}, 'notes': {'prompt': 'n'}}]}
+        self.assertEqual([v['id'] for v in scene_images.authored_scenes(document, 3)], ['reveal1', 'reveal2', 'reveal10'])
+        self.assertEqual(scene_images.authored_scenes(document, 4), [])
+        self.assertEqual(scene_images.authored_scenes(None, 3), [])
+        self.assertEqual(scene_images.authored_scenes({'scenes': 'bad'}, 3), [])
+
+    def test_selected_characters_join_the_authored_scene(self):
+        prompt = scene_images.prompt_for('Caravaggio steps in.', '', characters=['Caravaggio'], party=['Caravaggio'],
+                                         base='Brick vault.')
+        self.assertIn('alongside the authored figures', prompt)
+        self.assertIn('Brick vault.', prompt)
+        pov = scene_images.prompt_for('Caravaggio steps in.', '', party=['Caravaggio'], base='Brick vault.')
+        self.assertNotIn('Caravaggio', pov)
+        self.assertIn('First-person point of view', pov)

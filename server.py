@@ -1616,6 +1616,28 @@ def scene_location(state, source):
         return None
 
 
+def scene_bases(state, files):
+    """Authored scenes.json views for the party's tracked room, for basing an illustration on.
+
+    Like scene_location, these describe where the party is now, so they apply only to the latest narration.
+    """
+    location = state['save'].get('location')
+    path = state['cartridge']['resources'].get('scenes.json')
+    if location is None or not path or path not in files:
+        return []
+    try:
+        document = json.loads(files[path])
+    except ValueError:
+        return []
+    return scene_images.authored_scenes(document, location)
+
+
+def scene_base_label(view, area):
+    if view['id'] == 'reveal1':
+        return f'{area}: arrival view'
+    return f'{area}: later moment' + (f' ({view["trigger"]})' if view['trigger'] else '')
+
+
 def set_location(conn, state, location, player_id, source, arrival=None, arrival_marked=False):
     """Move the party's tracked location; every change is kept as a session event."""
     previous = state['save'].get('arrival_connection_id')
@@ -2757,9 +2779,13 @@ class Handler(BaseHTTPRequestHandler):
                 except ValueError:
                     cast = None
                 names = scene_images.cast_names(cast)
+                latest = next((m for m in reversed(state['messages']) if m['kind'] == 'ai'), None)
+                area = scene_location(state, latest) if latest else None
+                bases = [{'id': view['id'], 'label': scene_base_label(view, area)}
+                         for view in scene_bases(state, files)] if area else []
                 return self.respond({'assets': [{**asset, 'name': scene_images.suggest_name(asset['path'], names), 'url':
                     f'/api/saves/{save_id}/image-references/{asset["id"]}?playerId={quote(player_id)}&pilot=true'}
-                    for asset in assets]})
+                    for asset in assets], 'sceneBases': bases})
             asset = next((asset for asset in assets if asset['id'] == parts[4]), None)
             if not asset:
                 return self.send_error(404)
@@ -2833,10 +2859,18 @@ class Handler(BaseHTTPRequestHandler):
                     references.append({'label': ref['name'].strip(), 'mime': asset['mediaType'], 'data': files[asset['path']]})
             if sum(len(ref['data']) for ref in references) > scene_images.MAX_REFERENCE_BYTES:
                 raise ValueError('Selected reference images exceed 20 MB. Choose fewer images.')
+            base_id, base = payload.get('sceneBase'), None
+            if base_id is not None:
+                area = scene_location(state, source)
+                view = next((view for view in scene_bases(state, stored_cartridge_files(state['cartridge']['id']))
+                             if view['id'] == base_id), None) if area and isinstance(base_id, str) else None
+                if not view:
+                    raise ValueError('That cartridge scene is not available for the party\'s current area. Reopen Illustrate Scene.')
+                base = view['prompt']
             prompt = scene_images.prompt_for(source['body'], direction.strip(), references, characters,
                                             [member['character'] for member in state['players']],
                                             scene_images.recent_setting(state['messages'], source['id']),
-                                            scene_location(state, source))
+                                            scene_location(state, source), base)
             conn.execute('''INSERT INTO scene_images
                 (id,save_id,session_id,player_id,source_message_id,direction,prompt,model,quality,size,status,created_at)
                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?)''',
