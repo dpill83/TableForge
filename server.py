@@ -1600,6 +1600,22 @@ def adventure_for(state):
     return module_context.load(DATA, cartridge['id'], cartridge['resources'])
 
 
+def scene_location(state, source):
+    """The tracked area name for an illustration of the latest narration, else None.
+
+    The tracked location describes now, so an older narration gets no label; its
+    setting comes from the conversation before it instead.
+    """
+    location = state['save'].get('location')
+    latest = next((m for m in reversed(state['messages']) if m['kind'] == 'ai'), None)
+    if location is None or not latest or latest['id'] != source['id']:
+        return None
+    try:
+        return adventure_for(state).area_name(location)
+    except Exception:  # A missing or unreadable cartridge only loses the label.
+        return None
+
+
 def set_location(conn, state, location, player_id, source, arrival=None, arrival_marked=False):
     """Move the party's tracked location; every change is kept as a session event."""
     previous = state['save'].get('arrival_connection_id')
@@ -2818,7 +2834,9 @@ class Handler(BaseHTTPRequestHandler):
             if sum(len(ref['data']) for ref in references) > scene_images.MAX_REFERENCE_BYTES:
                 raise ValueError('Selected reference images exceed 20 MB. Choose fewer images.')
             prompt = scene_images.prompt_for(source['body'], direction.strip(), references, characters,
-                                            [member['character'] for member in state['players']])
+                                            [member['character'] for member in state['players']],
+                                            scene_images.recent_setting(state['messages'], source['id']),
+                                            scene_location(state, source))
             conn.execute('''INSERT INTO scene_images
                 (id,save_id,session_id,player_id,source_message_id,direction,prompt,model,quality,size,status,created_at)
                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?)''',
