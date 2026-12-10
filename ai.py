@@ -451,6 +451,7 @@ def build_context(state, data_dir, purpose='advance', start_notes=None):
         # Companion artifacts include future continuity and completed outcomes.
         # They are authored references, not the record of the new playthrough.
         'cartridgeResources': {} if opening_stage else adventure.optional_resources,
+        'actionLeadIn': bool(state['save'].get('action_lead_in', 1)),
     }
     if purpose == 'advance':
         identity_focus = module + '\n' + '\n'.join(query for _, query in queries) if opening_stage else None
@@ -643,6 +644,13 @@ def summary_text(context):
     return text
 
 
+def wants_action_lead_in(context):
+    """Retell this beat's player actions only when the table enabled it and players acted."""
+    if not context.get('actionLeadIn') or context.get('combatResume') or context.get('startRequest'):
+        return False
+    return any(item['kind'] == 'player' for item in split_beat(context['messages'])[1])
+
+
 def chat_messages(context):
     if context.get('adventureRecords'):
         return [{'role': 'system', 'content': adventure_records.INSTRUCTIONS},
@@ -737,6 +745,8 @@ def chat_messages(context):
     # Keep in-fiction skill-check requests and their resolutions in the table
     # chat, rather than making players discover them through private Ask AI-DM.
     system += narration_pacing.PUBLIC_CHECK_INSTRUCTIONS
+    if wants_action_lead_in(context):
+        system += narration_pacing.ACTION_LEAD_IN_INSTRUCTIONS
     if entry := context.get('passiveEntry'):
         observers = {player: stats['character'] for player, stats in entry['roster'].items()}
         system += ('\n\n' + passive_discovery.INSTRUCTIONS

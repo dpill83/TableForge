@@ -1927,6 +1927,7 @@
     if($('endSession'))$('endSession').disabled=state.generating||state.updating;
     renderDraft();
     renderLocation();
+    renderActionLeadIn();
     refreshContextFlag();
     fillPilotThread();
     renderActivity();
@@ -2823,6 +2824,16 @@
     if(select.dataset.options!==options){select.innerHTML=options;select.dataset.options=options;}
     select.value=String(state.save.save.location??'');
     select.disabled=!state.identity||state.generating||state.updating;
+  };
+  const renderActionLeadIn=()=>{
+    const box=$('actionLeadIn');
+    if(!state.save)return;
+    box.checked=state.save.save.action_lead_in!==0;
+    box.disabled=!state.identity||state.generating||state.updating;
+  };
+  $('actionLeadIn').onchange=async event=>{
+    await update('action-lead-in',{playerId:state.identity,enabled:event.target.checked});
+    renderActionLeadIn();
   };
   $('pilotLocation').onchange=async event=>{
     const value=event.target.value;

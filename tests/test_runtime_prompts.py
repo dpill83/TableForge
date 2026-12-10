@@ -75,6 +75,27 @@ class PromptFlowTest(unittest.TestCase):
             conn.execute('UPDATE saves SET narration_prompt_id=? WHERE id=?', (runtime_prompts.store(conn, prompt), save_id))
         return prompt
 
+    def test_action_lead_in_retells_this_beats_actions_until_the_table_turns_it_off(self):
+        state = self.new_save()
+        save_id, player = state['save']['id'], state['players'][0]['id']
+        lead_in = narration_pacing.ACTION_LEAD_IN_INSTRUCTIONS
+        self.assertEqual(state['save']['action_lead_in'], 1)
+        self.assertNotIn(lead_in, self.api(f'/api/saves/{save_id}/context')['messages'][0]['content'])
+        fake = test_flow.FakeProvider('Two silent figures guard the grate.')
+        self.api(f'/api/saves/{save_id}/ready', {'playerId': player, 'ready': True})
+        with patch.object(ai, 'current_provider', return_value=fake):
+            self.api(f'/api/saves/{save_id}/advance', {'beat': 1})
+        # Ready alone declares nothing, so there is nothing to retell.
+        self.assertNotIn(lead_in, self.api(f'/api/saves/{save_id}/context')['messages'][0]['content'])
+        self.api(f'/api/saves/{save_id}/messages', {'playerId': player, 'text': 'I wave at the figures.'})
+        self.assertIn(lead_in, self.api(f'/api/saves/{save_id}/context')['messages'][0]['content'])
+        self.assertIn('on or off', self.api_error(f'/api/saves/{save_id}/action-lead-in', {'playerId': player, 'enabled': 'no'})['error'])
+        state = self.api(f'/api/saves/{save_id}/action-lead-in', {'playerId': player, 'enabled': False})
+        self.assertEqual(state['save']['action_lead_in'], 0)
+        toggled = [e for e in state['events'] if e['kind'] == 'action_lead_in']
+        self.assertEqual((toggled[-1]['player_id'], json.loads(toggled[-1]['body'])), (player, {'enabled': False}))
+        self.assertNotIn(lead_in, self.api(f'/api/saves/{save_id}/context')['messages'][0]['content'])
+
     def test_first_narration_then_advance_and_resume_keep_the_saved_instructions(self):
         state = self.new_save()
         save_id, player = state['save']['id'], state['players'][0]['id']
