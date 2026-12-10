@@ -558,6 +558,8 @@ body.sidebar-dragging iframe{pointer-events:none}
 .pilot-panel .btn[data-memory="cap"]{box-shadow:inset 4px 0 0 var(--bad)}
 .pilot-location{display:block;margin-bottom:9px}
 .pilot-location select{display:block;width:100%;margin-top:4px}
+.pilot-toggle{display:flex;align-items:center;gap:8px;margin-bottom:9px;cursor:pointer}
+.pilot-toggle input{width:auto;flex:none;margin:0}
 .context-sections{list-style:none;margin:8px 0;padding:0;display:grid;gap:4px;font-size:13px}
 .context-sections li{display:flex;justify-content:space-between;gap:12px;padding:5px 8px;border-radius:7px;background:#101318}
 .context-sections li span:last-child{flex:none;text-align:right}

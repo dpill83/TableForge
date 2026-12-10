@@ -77,6 +77,23 @@ PUBLIC_CHECK_INSTRUCTIONS = '''\n\nTableForge public discovery and ability-check
   public character checks and their in-fiction results belong at the table.
 '''
 
+# Optional per save (on by default). Players who listen to read-aloud cannot see
+# what quiet typists declared, so the narration briefly retells it in-fiction.
+ACTION_LEAD_IN_INSTRUCTIONS = '''\n\nTableForge action lead-in (some players listen to narration read aloud and
+do not see the chat):
+- Open the narration by briefly retelling, in third person, what each character
+  who contributed this beat did, said, or asked, so a listener knows what the
+  world is reacting to. Then continue with the world's response.
+- One short clause or sentence per character, woven into the prose. Group
+  characters naturally when it reads better. Condense: keep their key words
+  and quote at most a brief phrase of what they said, not whole messages.
+- Retell only what the player stated. Do not add actions, intentions, feelings,
+  gear handling, or results; do not escalate (a hand resting on a pistol is not
+  a drawn pistol). Skip characters who sent nothing this beat.
+- No heading, label, or bullet recap, and never ask players to confirm what
+  they declared. Do not retell earlier beats or recorded combat outcomes.
+'''
+
 # Conservative safeguard for explicit, standalone player prompts. General
 # questions in NPC dialogue and rhetorical questions are not decision boundaries.
 # The model prompt above, not this narrow parser, handles more subtle cases.

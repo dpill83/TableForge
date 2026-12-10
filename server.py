@@ -350,6 +350,9 @@ def initialize():
             # Old saves, including untouched saves, keep their prior behavior.
             # Only newly created saves with authored opening setups use stages.
             conn.execute("ALTER TABLE saves ADD COLUMN opening_stage TEXT NOT NULL DEFAULT 'exploration'")
+        if 'action_lead_in' not in columns:
+            # Narration briefly retells each player's declared action for read-aloud listeners.
+            conn.execute('ALTER TABLE saves ADD COLUMN action_lead_in INTEGER NOT NULL DEFAULT 1')
         columns = {row['name'] for row in conn.execute('PRAGMA table_info(messages)')}
         if 'session_id' not in columns:
             conn.execute('ALTER TABLE messages ADD COLUMN session_id TEXT')
@@ -2601,6 +2604,18 @@ class Handler(BaseHTTPRequestHandler):
                     if not adventure.focused or not adventure.valid(location):
                         raise ValueError('Choose a location from the list')
                     set_location(conn, state, location, player['id'], 'pilot')
+                    return self.respond(snapshot(conn, save_id))
+                if action == 'action-lead-in':
+                    player = require_player(state, payload.get('playerId'))
+                    enabled = payload.get('enabled')
+                    if type(enabled) is not bool:
+                        raise ValueError('Choose on or off')
+                    stamp = utc()
+                    conn.execute('UPDATE saves SET action_lead_in=?, updated_at=? WHERE id=?',
+                                 (int(enabled), stamp, save_id))
+                    conn.execute('INSERT INTO session_events (save_id,session_id,player_id,kind,body,created_at) '
+                                 'VALUES (?,?,?,?,?,?)', (save_id, session['id'], player['id'], 'action_lead_in',
+                                                         json.dumps({'enabled': enabled}), stamp))
                     return self.respond(snapshot(conn, save_id))
                 if action == 'summaries':
                     save_summary(conn, save_id, payload)
