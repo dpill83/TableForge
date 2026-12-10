@@ -172,7 +172,8 @@ class SceneImageFlowTest(unittest.TestCase):
     def test_portrait_selection_and_default_viewpoint(self):
         before = self.prepare()
         image, provider = self.generate()
-        self.assertIn('Keep ALL player characters off-camera', provider.call_args.args[0])
+        self.assertIn('First-person point of view', provider.call_args.args[0])
+        self.assertNotIn('George', provider.call_args.args[0])
         self.assertEqual(len(provider.call_args.args), 2)
         self.payload['requestId'] = str(uuid.uuid4())
         self.payload['characterIds'] = [self.player]
@@ -215,7 +216,7 @@ class SceneImageFlowTest(unittest.TestCase):
             self.assertEqual(references, [{'label': 'Our guide', 'mime': 'image/jpeg', 'data': JPEG}])
             self.assertNotIn('secret-villain', prompt)
             self.assertNotIn('Secret story', prompt)
-            self.assertIn('Keep ALL player characters off-camera', prompt)
+            self.assertIn('First-person point of view', prompt)
             # Choosing an illustration reference does not reveal cartridge assets/maps.
             with server.db() as conn:
                 self.assertEqual(conn.execute('SELECT count(*) FROM revealed_assets').fetchone()[0], 0)
@@ -373,3 +374,23 @@ class RecentSettingTest(unittest.TestCase):
         self.assertIn('AI-DM: The tavern is warm.', prompt)
         self.assertLess(prompt.index('The tavern is warm'), prompt.index('Nadine sips her tea.'))
         self.assertNotIn('Tracked party location', scene_images.prompt_for('Narration', ''))
+
+    def test_point_of_view_prompt_never_names_the_party(self):
+        party = ['Caravaggio', 'Sharghruuk']
+        prompt = scene_images.prompt_for('Caravaggio and Sharghruuk, how do you approach the open culvert?', '',
+                                         party=party, setting='Caravaggio: I follow Celesta.')
+        self.assertNotIn('Caravaggio', prompt)
+        self.assertNotIn('Sharghruuk', prompt)
+        self.assertIn('You, how do you approach the open culvert?', prompt)
+        self.assertIn('You: I follow Celesta.', prompt)
+        self.assertIn('First-person point of view', prompt)
+        shown = scene_images.prompt_for('Caravaggio steps forward.', '', characters=['Caravaggio'], party=party)
+        self.assertIn('Caravaggio steps forward.', shown)
+        self.assertIn('roster', shown)
+
+    def test_without_party_collapses_name_lists_and_possessives(self):
+        party = ['Ana', 'Bo', 'Cy']
+        self.assertEqual(scene_images.without_party("Ana, Bo, and Cy wait. Celesta eyes Bo's pack.", party),
+                         "You wait. Celesta eyes your pack.")
+        self.assertEqual(scene_images.without_party('Banana bread for Anabel.', party), 'Banana bread for Anabel.')
+        self.assertEqual(scene_images.without_party('Text', []), 'Text')
