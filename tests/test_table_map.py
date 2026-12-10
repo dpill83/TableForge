@@ -846,5 +846,117 @@ class DeployTest(unittest.TestCase):
         self.assertEqual(table_map._ring((0.3, 0.7), 1, 0.05, 1), [(0.3, 0.7)])
 
 
+
+class MapDrawingTest(unittest.TestCase):
+    """Boxes and outlines drawn on a map, and the fog only Pilot Mode draws."""
+    setUp = test_flow.FlowTest.setUp
+    tearDown = test_flow.FlowTest.tearDown
+    api = test_flow.FlowTest.api
+    api_error = test_flow.FlowTest.api_error
+    cartridge_zip = test_flow.FlowTest.cartridge_zip
+    mapped_save = TableMapTest.mapped_save
+    reveal = TableMapTest.reveal
+
+    def drawn_map(self):
+        save_id, first, second, upper, _ = self.mapped_save()
+        self.reveal(save_id, first, upper)
+        return save_id, first, second, upper, f'/api/saves/{save_id}/table-map'
+
+    @staticmethod
+    def drawings(state, asset_id):
+        return {o['id']: o for o in state['objects'].get(asset_id, []) if o['kind'] == 'drawing'}
+
+    def test_anyone_draws_a_colored_box_or_outline_without_a_grid(self):
+        save_id, first, second, upper, path = self.drawn_map()
+        # Dragged from the bottom right, a box is kept from its top-left corner.
+        box = self.api(path, {'playerId': second, 'assetId': upper, 'op': 'draw', 'objectId': 'box-0001', 'reply': 'map',
+                              'props': {'shape': 'rect', 'points': [[0.6, 0.5], [0.2, 0.1]], 'color': 'red'}})
+        drawn = self.drawings(box, upper)['box-0001']
+        self.assertEqual(drawn['props'], {'shape': 'rect', 'points': [[0.2, 0.1], [0.6, 0.5]], 'color': 'red', 'locked': False})
+        self.assertEqual((round(drawn['x'], 9), round(drawn['y'], 9), drawn['updatedBy']), (0.4, 0.3, second))
+        outline = self.api(path, {'playerId': first, 'assetId': upper, 'op': 'draw', 'objectId': 'cave-0001', 'reply': 'map',
+                                  'props': {'shape': 'polygon', 'points': [[0.1, 0.1], [0.3, 0.1], [0.2, 0.4]], 'color': 'teal'}})
+        self.assertEqual(set(self.drawings(outline, upper)), {'box-0001', 'cave-0001'})
+        # A retried request adds nothing.
+        again = self.api(path, {'playerId': first, 'assetId': upper, 'op': 'draw', 'objectId': 'cave-0001', 'reply': 'map',
+                                'props': {'shape': 'polygon', 'points': [[0.1, 0.1], [0.3, 0.1], [0.2, 0.4]], 'color': 'teal'}})
+        self.assertEqual(len(self.drawings(again, upper)), 2)
+
+    def test_drawings_reject_bad_shapes_points_and_colors(self):
+        save_id, first, _, upper, path = self.drawn_map()
+        def error(props, object_id='bad-00001'):
+            return self.api_error(path, {'playerId': first, 'assetId': upper, 'op': 'draw', 'objectId': object_id,
+                                         'pilot': True, 'props': props})['error']
+        self.assertIn('rectangle or a polygon', error({'shape': 'circle', 'points': [[0, 0], [1, 1]], 'color': 'red'}))
+        self.assertIn('rectangle or a polygon', error({'shape': 'rect', 'points': [[0, 0], [1, 1]]}))
+        self.assertIn('color', error({'shape': 'rect', 'points': [[0, 0], [1, 1]], 'color': 'mauve'}))
+        self.assertIn('corner to corner', error({'shape': 'rect', 'points': [[0, 0]], 'color': 'red'}))
+        self.assertIn('3 to 64', error({'shape': 'polygon', 'points': [[0, 0], [1, 1]], 'color': 'red'}))
+        self.assertIn('3 to 64', error({'shape': 'polygon', 'points': [[0.1, 0.1]] * 65, 'color': 'red'}))
+        self.assertIn('point on the map', error({'shape': 'polygon', 'points': [[0, 0], [1, 1], 'x'], 'color': 'red'}))
+        self.assertIn('beside the map', error({'shape': 'rect', 'points': [[0, 0], [2, 1]], 'color': 'red'}))
+        self.assertIn('too small', error({'shape': 'rect', 'points': [[0.5, 0.5], [0.5005, 0.9]], 'color': 'red'}))
+        self.assertIn('too small', error({'shape': 'polygon', 'points': [[0, 0], [0.5, 0.5], [1, 1]], 'color': 'red'}))
+        self.assertIn('token id', error({'shape': 'rect', 'points': [[0, 0], [1, 1]], 'color': 'red'}, 'party'))
+
+    def test_only_pilot_mode_draws_moves_or_removes_fog(self):
+        save_id, first, second, upper, path = self.drawn_map()
+        fog = {'shape': 'rect', 'points': [[0.5, 0.5], [0.9, 0.9]], 'color': 'fog'}
+        self.assertIn('Pilot Mode to draw fog', self.api_error(path, {
+            'playerId': second, 'assetId': upper, 'op': 'draw', 'objectId': 'fog-00001', 'props': fog})['error'])
+        drawn = self.api(path, {'playerId': first, 'assetId': upper, 'op': 'draw', 'objectId': 'fog-00001',
+                                'pilot': True, 'reply': 'map', 'props': fog})
+        # Every player receives the fog: their page draws it solid over the map.
+        seen = self.api(f'/api/saves/{save_id}/map')
+        self.assertEqual(self.drawings(seen, upper)['fog-00001']['props']['color'], 'fog')
+        self.assertEqual(self.drawings(seen, upper), self.drawings(drawn, upper))
+        for op in ({'op': 'move', 'objectId': 'fog-00001', 'x': 0.2, 'y': 0.2},
+                   {'op': 'remove', 'objectIds': ['fog-00001']}):
+            self.assertIn('Pilot Mode', self.api_error(path, {'playerId': second, 'assetId': upper, **op})['error'])
+        removed = self.api(path, {'playerId': first, 'assetId': upper, 'op': 'remove', 'objectIds': ['fog-00001'],
+                                  'pilot': True, 'reply': 'map'})
+        self.assertEqual(self.drawings(removed, upper), {})
+        # Undo brings the fog back, again only in Pilot Mode.
+        self.assertIn('Pilot Mode to restore fog', self.api_error(path, {
+            'playerId': second, 'assetId': upper, 'op': 'restore', 'objectIds': ['fog-00001']})['error'])
+        restored = self.api(path, {'playerId': first, 'assetId': upper, 'op': 'restore', 'objectIds': ['fog-00001'],
+                                   'pilot': True, 'reply': 'map'})
+        self.assertIn('fog-00001', self.drawings(restored, upper))
+
+    def test_moving_a_drawing_carries_its_corners_and_stops_whole_at_the_edge(self):
+        save_id, first, second, upper, path = self.drawn_map()
+        self.api(path, {'playerId': first, 'assetId': upper, 'op': 'draw', 'objectId': 'box-0001',
+                        'props': {'shape': 'polygon', 'points': [[0.2, 0.2], [0.4, 0.2], [0.4, 0.6]], 'color': 'gold'}})
+        moved = self.api(path, {'playerId': second, 'assetId': upper, 'op': 'move', 'objectId': 'box-0001',
+                                'x': 0.5, 'y': 0.5, 'reply': 'map'})
+        drawn = self.drawings(moved, upper)['box-0001']
+        self.assertEqual([[round(v, 9) for v in p] for p in drawn['props']['points']], [[0.4, 0.3], [0.6, 0.3], [0.6, 0.7]])
+        self.assertEqual((round(drawn['x'], 9), round(drawn['y'], 9)), (0.5, 0.5))
+        # Pushed past the parking edge, the whole outline stops there instead of being squeezed.
+        pushed = self.api(path, {'playerId': second, 'assetId': upper, 'op': 'move', 'objectId': 'box-0001',
+                                 'x': 1.25, 'y': 1.25, 'reply': 'map'})
+        drawn = self.drawings(pushed, upper)['box-0001']
+        self.assertEqual([[round(v, 9) for v in p] for p in drawn['props']['points']], [[1.05, 0.85], [1.25, 0.85], [1.25, 1.25]])
+        self.assertEqual((round(drawn['x'], 9), round(drawn['y'], 9)), (1.15, 1.05))
+        # Undo names where it expects the drawing, as it does for tokens.
+        back = self.api(path, {'playerId': second, 'assetId': upper, 'op': 'move', 'objectId': 'box-0001', 'x': 0.5, 'y': 0.5,
+                               'expect': {'x': drawn['x'], 'y': drawn['y']}, 'reply': 'map'})
+        self.assertEqual([[round(v, 9) for v in p] for p in self.drawings(back, upper)['box-0001']['props']['points']],
+                         [[0.4, 0.3], [0.6, 0.3], [0.6, 0.7]])
+
+    def test_drawings_are_not_ai_context_and_leave_play_alone(self):
+        save_id, first, second, upper, path = self.drawn_map()
+        before = self.api(f'/api/saves/{save_id}')
+        self.api(path, {'playerId': first, 'assetId': upper, 'op': 'draw', 'objectId': 'fog-00001', 'pilot': True,
+                        'props': {'shape': 'rect', 'points': [[0, 0], [1, 1]], 'color': 'fog'}})
+        after = self.api(f'/api/saves/{save_id}')
+        for key in ('messages', 'players', 'checkpoint'):
+            self.assertEqual(after[key], before[key])
+        self.assertEqual(after['save']['beat'], before['save']['beat'])
+        self.assertEqual(after['save']['updated_at'], before['save']['updated_at'])
+        preview = json.dumps(self.api(f'/api/saves/{save_id}/context?playerId={first}&pilot=true'))
+        self.assertNotIn('fog-00001', preview)
+
+
 if __name__ == '__main__':
     unittest.main()

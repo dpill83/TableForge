@@ -196,7 +196,7 @@ the map shows what humans decide and never decides anything.
 | 2 | Marker tokens, party deployment, combat layout | Done |
 | 3 | Turn-order list in the sidebar, linked to tokens | Done |
 | 4 | Grid calibration, ruler, snapping, area-of-effect templates | Done |
-| 5 | Manual fog of war | Outline only |
+| 5 | Manual fog of war | Part 1 done (drawn fog); part 2 (server-built covered image) outline only |
 | 6 | AdventureForge image room outlines and player-safe maps; automatic reveal and movement | Outline only |
 
 Uploaded token images and pings are wanted but not yet assigned to a step.
@@ -515,9 +515,39 @@ After the first table use:
   detaches areas from its character tokens and leaves the areas where they are.
   Attaching decides nothing about who is inside.
 
+## Step 5, part 1: drawn fog (built December 10, 2026)
+
+- **Drawing:** the Area options add **Rectangle** (drag corner to corner) and
+  **Polygon** (click each corner; click the first corner again or press Enter to
+  finish; Backspace takes back a corner). Neither needs a grid. Without a grid,
+  **Area** opens on Rectangle. Drawing stays on until Escape or Move, so several
+  rooms can be covered in a row. Anyone may draw in the token colors, move a
+  drawing by the dot at its middle, and remove it.
+- **Fog** is a color at the top of the list, offered only in Pilot Mode. Players
+  see fog solid black and cannot select it. Pilot Mode shows it see-through with a
+  dashed edge, so the Pilot can still read the map. Only Pilot Mode draws, moves,
+  removes or restores fog; the server checks the Pilot flag the page sends, as it
+  does for other Pilot actions. **Clear fog** in **Set up map** removes every
+  fog drawing at once. Undo brings removed fog back and is hidden outside Pilot
+  Mode when it would change fog.
+- **Storage:** drawings are map objects of kind `drawing` with `shape` (`rect`
+  or `polygon`), `points` (normalized corners; a rectangle keeps its top-left and
+  bottom-right) and `color`. Their position is the middle of their bounds; moving
+  them carries every corner and stops the whole drawing at the parking edge. They
+  count toward the 200-object limit and, like all map objects, are never AI
+  context and never change Ready, beats or messages.
+- **Load order:** a newly shown map image stays hidden until it is fitted and
+  painted over, so fog is in place before the map appears.
+- **Limits (honor system):** the map image is still sent whole. Opening it in a
+  new tab, the Maps list's thumbnails, and a GM Map image shared to chat show
+  everything. Tokens in fogged areas stay visible. Revealing a map shows it
+  before anyone has drawn fog on it. Part 2 and later steps address these.
+
 ## Outline of later steps
-- **Fog of war:** Pilot-Mode reveal and re-hide of rectangles and polygons. A
-  browser overlay is honor-system; see "Spoiler handling" above.
+- **Fog of war, part 2:** the server builds the covered image from the same fog
+  drawings (Pillow, the first Python dependency), so players are never sent the
+  hidden parts. Then a **Reveal whole / Reveal with fog** choice when a map is
+  revealed, and AdventureForge room outlines for click-to-uncover rooms.
 - **Uploaded tokens (built December 4, 2026, one at a time):** **Add token** and
   **Edit** offer **Upload image** and the game's earlier uploads. The browser
   crops a square to 512 pixels; art with a clear corner is shown as it is, and

@@ -1090,6 +1090,14 @@ a.btn{text-decoration:none;display:inline-flex;align-items:center}
 .map-overlay .area.sketch{stroke-dasharray:7 5}
 .map-overlay .area.selected{stroke-width:4}
 .map-area-hit{fill:none;stroke:transparent;stroke-width:12}
+/* Fog hides the map from players. Pilot Mode sees through it to the map below. */
+.map-overlay .fog{fill:#000;stroke:none}
+.map-overlay .fog.see-through{fill-opacity:.55;stroke:#fff3dc;stroke-width:2;stroke-dasharray:6 4;stroke-linejoin:round}
+.map-overlay .fog.see-through.selected{stroke-width:4}
+.map-overlay .fog.sketch{fill-opacity:.55;stroke:#fff3dc;stroke-width:2;stroke-dasharray:6 4}
+.map-overlay .outline-draft{fill:none;stroke:#fff3dc;stroke-width:2;stroke-dasharray:6 4;filter:drop-shadow(0 0 2px #000)}
+.map-overlay .outline-corner{fill:#fff3dc;stroke:#000}
+.map-overlay .outline-corner.first{r:7;fill:#a87b3d}
 .map-stage:not(.drawing) .map-area-hit{pointer-events:stroke;cursor:pointer}
 .map-overlay .rule{stroke:#fff3dc;stroke-width:3;stroke-dasharray:8 5;filter:drop-shadow(0 0 2px #000)}
 .map-overlay .end{fill:#fff3dc;stroke:#000}

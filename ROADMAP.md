@@ -504,7 +504,7 @@ These are non-goals unless future playtesting creates a specific need.
 - [x] step 2: marker tokens, party deployment, combat layout
 - [x] step 3: turn-order list linked to tokens
 - [ ] step 4: grid calibration, ruler, area-of-effect templates
-- [ ] step 5: manual fog of war
+- [ ] step 5: manual fog of war (part 1, drawn fog, done; part 2, server-built covered image, next)
 - [ ] step 6: AdventureForge image room outlines and player-safe maps
 
 ### Exit criteria

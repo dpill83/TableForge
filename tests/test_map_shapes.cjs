@@ -157,3 +157,20 @@ test('each arrow press moves a snapping token one square',()=>{
   press('ArrowRight');press('ArrowDown');assert.deepEqual(where(),[175,125]);
   press('ArrowLeft',true);assert.deepEqual(where(),[75,125]);
 });
+
+test('a drawn box keeps its top-left corner first and refuses a sliver',()=>{
+  assert.deepEqual(shapes.boxFromDrag({x:0.6,y:0.5},{x:0.2,y:0.1}),{shape:'rect',points:[[0.2,0.1],[0.6,0.5]]});
+  assert.equal(shapes.boxFromDrag({x:0.5,y:0.1},{x:0.5005,y:0.9}),null);
+});
+
+test('drawings give their corners, follow a dragged handle, and are named by color',()=>{
+  const box={shape:'rect',points:[[0.2,0.1],[0.6,0.5]],color:'fog'};
+  assert.deepEqual(shapes.drawingCorners(box),[{x:0.2,y:0.1},{x:0.6,y:0.1},{x:0.6,y:0.5},{x:0.2,y:0.5}]);
+  const outline={shape:'polygon',points:[[0.1,0.1],[0.3,0.1],[0.2,0.4]],color:'teal'};
+  const moved=shapes.drawingCorners(outline,0.5,0.25).map(p=>[Math.round(p.x*100),Math.round(p.y*100)]);
+  assert.deepEqual(moved,[[60,35],[80,35],[70,65]]);
+  assert.equal(shapes.describeDrawing(box),'Fog rectangle');
+  assert.equal(shapes.describeDrawing(outline),'Teal polygon');
+  assert.ok(shapes.outlineArea(shapes.drawingCorners(outline))>0.05);
+  assert.ok(shapes.outlineArea([{x:0,y:0},{x:0.5,y:0.5},{x:1,y:1}])<1e-9);
+});
