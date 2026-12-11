@@ -100,6 +100,7 @@ TYPING_SECONDS = 6
 # save_id -> temporary full payload captures; audit metadata is persisted separately.
 AI_REQUEST_LOGS = {}
 NARRATION_PREVIEWS = NarrationPreviews()
+READ_ALOUD_VOICES = read_aloud.RecentVoices()
 COMBAT_GENERATION_TIMEOUT = 180
 MAX_REQUEST = 32 * 1024 * 1024
 # Keep ZIP uploads below the public proxy's request limit without base64 overhead.
@@ -1930,6 +1931,38 @@ def publish_advance(conn, save_id, text, override=None, accepted_combat_outcome=
     return snapshot(conn, save_id)
 
 
+def read_aloud_text(message):
+    """The words Read Aloud speaks for a saved narration, or None when it has none to speak."""
+    choices = json.loads(message['choices_json'] or 'null')
+    text = read_aloud.spoken_text(narration_choices.prose_for_read_aloud(message['body'], choices))
+    if len(text) > read_aloud.MAX_TEXT or not any(c.isalnum() for c in text):
+        return None
+    return text
+
+
+def prepare_read_aloud(save_id):
+    """Start audio for the newest narration in the voices this table has played lately,
+    so pressing Read Aloud usually plays at once. Tables that never use it cost nothing."""
+    port = read_aloud.port()
+    if port is None:
+        return
+    with LOCK, db() as conn:
+        message = conn.execute("SELECT id,body,choices_json FROM messages WHERE save_id=? AND kind='ai' "
+                               "ORDER BY id DESC LIMIT 1", (save_id,)).fetchone()
+    if not message:
+        return
+    voices = READ_ALOUD_VOICES.claim(save_id, message['id'])
+    text = read_aloud_text(message) if voices else None
+    if text is None:
+        return
+
+    def request():
+        for voice in voices:
+            read_aloud.prepare(port, text, voice)
+
+    threading.Thread(target=request, daemon=True).start()
+
+
 def publish_ask(conn, save_id, text, player_id):
     conn.execute(
         'INSERT INTO pilot_messages (save_id,thread_player_id,kind,name,body,created_at) VALUES (?,?,?,?,?,?)',
@@ -2213,10 +2246,10 @@ class Handler(BaseHTTPRequestHandler):
                                    (save_id, message_id)).fetchone()
         if not message:
             return self.respond({'error': 'Choose a saved AI-DM message.'}, 404)
-        choices = json.loads(message['choices_json'] or 'null')
-        text = read_aloud.spoken_text(narration_choices.prose_for_read_aloud(message['body'], choices))
-        if len(text) > read_aloud.MAX_TEXT or not any(c.isalnum() for c in text):
+        text = read_aloud_text(message)
+        if text is None:
             return self.respond({'error': 'This narration cannot be read aloud.'}, 422)
+        READ_ALOUD_VOICES.record(save_id, voice)
         return self.stream_read_aloud_text(port, text, voice)
 
     def preview_read_aloud(self, voice):
@@ -3261,6 +3294,7 @@ class Handler(BaseHTTPRequestHandler):
             # Every published narration is a beat boundary: a clean point to condense.
             schedule_summary(save_id)
             schedule_adventure_records(save_id)
+        prepare_read_aloud(save_id)
         return self.respond(result)
 
     def handle_adventure_records(self, save_id, payload):

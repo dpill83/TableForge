@@ -96,7 +96,7 @@ No provider credentials are written to the repository or workflow.
 
 ## Enable Kokoro Read Aloud
 
-Read Aloud uses the Kokoro v1.0 model on KILO's CPU. It runs as a separate loopback service on port 8770. The speech process starts with a loaded model and does work when a player presses Read Aloud. It runs one synthesis at a time with two inference threads and caches up to eight completed clips in memory. It requires FFmpeg with the `libmp3lame` encoder and Python with venv support.
+Read Aloud uses the Kokoro v1.0 model on KILO's CPU. It runs as a separate loopback service on port 8770. The speech process starts with a loaded model. It works when a player presses Read Aloud, and on each new narration at a table that has used Read Aloud in the last three hours. It runs one synthesis at a time with two inference threads, taking turns between clips one sentence group at a time so a new request starts quickly. Each clip uses one FFmpeg encoder, and everyone listening to the same narration and voice shares it. Up to eight completed clips stay in memory. It requires FFmpeg with the `libmp3lame` encoder and Python with venv support.
 
 Use the [full-precision Kokoro v1.0 archive](https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-multi-lang-v1_0.tar.bz2) for KILO. Download and unpack it as your normal user before copying the extracted files into the service directory. The [Kokoro model](https://huggingface.co/hexgrad/Kokoro-82M) uses the Apache-2.0 license.
 

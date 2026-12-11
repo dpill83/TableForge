@@ -3,6 +3,8 @@ import http.client
 import json
 import os
 import re
+import threading
+import time
 
 from narration_stream import contains_control, preview_text
 
@@ -55,6 +57,50 @@ def available_voices():
                     if voice in supported]
     except (OSError, http.client.HTTPException, ValueError):
         return []
+    finally:
+        conn.close()
+
+
+class RecentVoices:
+    """Voices each table has played lately, so new narration can be prepared in them.
+    None stands for the table default voice. Kept in memory only."""
+
+    WINDOW = 3 * 60 * 60
+
+    def __init__(self, clock=time.monotonic):
+        self.clock = clock
+        self.lock = threading.Lock()
+        self.used = {}
+        self.prepared = {}
+
+    def record(self, save_id, voice):
+        with self.lock:
+            self.used.setdefault(save_id, {})[voice] = self.clock()
+
+    def claim(self, save_id, message_id):
+        """Most recently used voices first, once per message; [] when nobody listens lately."""
+        with self.lock:
+            cutoff = self.clock() - self.WINDOW
+            voices = {voice: at for voice, at in self.used.get(save_id, {}).items() if at >= cutoff}
+            self.used[save_id] = voices
+            if not voices or self.prepared.get(save_id) == message_id:
+                return []
+            self.prepared[save_id] = message_id
+            return sorted(voices, key=voices.get, reverse=True)
+
+
+def prepare(service_port, text, voice=None):
+    """Ask the speech service to make audio ahead of a click. True when it accepted."""
+    conn = http.client.HTTPConnection('127.0.0.1', service_port, timeout=2)
+    try:
+        conn.request('POST', '/prepare' if voice is None else '/prepare/' + voice,
+                     json.dumps({'text': text}).encode(),
+                     {'Content-Type': 'application/json', 'Connection': 'close'})
+        with conn.getresponse() as response:
+            response.read(512)
+            return response.status == 202
+    except (OSError, http.client.HTTPException):
+        return False
     finally:
         conn.close()
 
