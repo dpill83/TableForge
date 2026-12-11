@@ -869,6 +869,11 @@ body.sidebar-dragging iframe{pointer-events:none}
 .illustrate-meta.over{color:var(--bad)}
 .modal .illustrate-hint{margin:0;font-size:12px;line-height:1.45}
 .modal .illustrate-hint:empty{display:none}
+.illustrate-output{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}
+.illustrate-output label{display:flex;align-items:center;gap:6px;margin:0;font-size:12px;color:var(--muted)}
+.illustrate-output select{width:auto;max-width:220px;padding:4px 8px;font-size:12px}
+.illustrate-output input[type=checkbox]{width:auto;margin:0}
+.illustrate-autoshare{cursor:pointer}
 .illustrate-base{display:flex;flex-direction:column;gap:4px;margin-top:10px}
 .illustrate-base select{width:100%}
 .illustrate-source{background:#171c23;border:1px solid #2a313b;border-radius:8px;padding:12px 14px;display:flex;flex-direction:column;gap:6px}

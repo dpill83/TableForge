@@ -133,7 +133,7 @@ class SceneImageFlowTest(unittest.TestCase):
         before = self.prepare()
         started, release = threading.Event(), threading.Event()
         results = []
-        def slow(prompt, model):
+        def slow(prompt, model, quality=None):
             started.set()
             if not release.wait(5):
                 raise ValueError('test gate timed out')
@@ -430,6 +430,54 @@ class SceneImageFlowTest(unittest.TestCase):
         self.api(self.image_path+'/'+draft['id']+'/share', self.payload)
 
 
+    def test_model_and_quality_are_chosen_per_draft(self):
+        self.prepare()
+        # As if the provider had just listed this key's image models.
+        scene_images._model_list.update(at=scene_images.time.monotonic(), models=['gpt-image-9'])
+        self.addCleanup(scene_images._model_list.update, at=None, models=None)
+        listing = self.api('/api/image-models')
+        self.assertEqual(listing['models'], [scene_images.DEFAULT_MODEL, 'gpt-image-9'])
+        self.assertEqual((listing['default'], listing['listed'], listing['quality']), (scene_images.DEFAULT_MODEL, True, 'low'))
+        self.assertEqual(listing['qualities'], ['low', 'medium', 'high'])
+        self.payload.update(model='gpt-image-9', quality='high')
+        image, provider = self.generate()
+        self.assertEqual(provider.call_args.args[1], 'gpt-image-9')
+        self.assertEqual(provider.call_args.kwargs['quality'], 'high')
+        self.assertEqual((image['model'], image['quality']), (scene_images.DEFAULT_MODEL, 'high'))  # Model as reported back.
+        for change, message in (({'model': 'gpt-5.5'}, 'not available'), ({'quality': 'ultra'}, 'quality')):
+            self.payload.update({'requestId': str(uuid.uuid4()), 'model': 'gpt-image-9', 'quality': 'low', **change})
+            with patch.object(scene_images, 'generate') as unused:
+                self.assertIn(message, self.api_error(self.image_path, self.payload)['error'])
+                unused.assert_not_called()
+        for key in ('model', 'quality'):
+            self.payload.pop(key)
+        self.payload['requestId'] = str(uuid.uuid4())
+        image, provider = self.generate()
+        self.assertEqual((provider.call_args.args[1], provider.call_args.kwargs['quality']), (scene_images.DEFAULT_MODEL, 'low'))
+
+    def test_auto_share_posts_when_ready_unless_the_session_ended(self):
+        before = self.prepare()
+        self.payload['autoShare'] = True
+        image, _ = self.generate()
+        self.assertEqual(image['status'], 'shared')
+        shared = self.api(f'/api/saves/{self.save_id}')
+        self.assertEqual(len(shared['messages']), len(before['messages'])+1)
+        self.assertEqual((shared['messages'][-1]['kind'], shared['messages'][-1]['image_id']), ('image', image['id']))
+        self.assertEqual(shared['save']['beat'], before['save']['beat'])
+        self.api(self.image_path+'/'+image['id']+'/share', self.payload)  # A late manual share changes nothing.
+        self.assertEqual(len(self.api(f'/api/saves/{self.save_id}')['messages']), len(shared['messages']))
+
+        def end_session_then_paint(*args, **kwargs):
+            with server.db() as conn:
+                conn.execute('UPDATE sessions SET ended_at=? WHERE save_id=? AND ended_at IS NULL', (server.utc(), self.save_id))
+            return scene_images.GeneratedImage(JPEG, scene_images.DEFAULT_MODEL, {})
+        self.payload['requestId'] = str(uuid.uuid4())
+        with patch.object(scene_images, 'generate', side_effect=end_session_then_paint):
+            image = self.api(self.image_path, self.payload)['images'][-1]
+        self.assertEqual(image['status'], 'draft')
+        self.assertEqual(len(self.api(f'/api/saves/{self.save_id}')['messages']), len(shared['messages']))
+
+
 del _FlowTest
 
 
@@ -455,6 +503,35 @@ class ImageProviderTest(unittest.TestCase):
                   for part in parts if not part.get_filename()}
         self.assertEqual(fields['prompt'], 'Scene prompt')
         self.assertEqual((fields['n'], fields['quality'], fields['output_format']), ('1', 'low', 'jpeg'))
+
+    def test_quality_reaches_the_provider(self):
+        raw = {'data': [{'b64_json': base64.b64encode(JPEG).decode()}]}
+        with patch.dict(os.environ, {'TABLEFORGE_OPENAI_API_KEY': 'test-key'}), patch.object(
+                scene_images.urllib.request, 'urlopen', return_value=io.BytesIO(json.dumps(raw).encode())) as call:
+            scene_images.generate('A courtyard.', 'gpt-image-9', quality='medium')
+        payload = json.loads(call.call_args.args[0].data)
+        self.assertEqual((payload['model'], payload['quality']), ('gpt-image-9', 'medium'))
+
+    def test_model_list_keeps_image_models_and_survives_failure(self):
+        scene_images._model_list.update(at=None, models=None)
+        self.addCleanup(scene_images._model_list.update, at=None, models=None)
+        listed = {'data': [{'id': 'gpt-image-2.5-flare-2026-09-08'}, {'id': 'gpt-image-9'}, {'id': 'chatgpt-image-latest'},
+                           {'id': 'gpt-5.5'}, {'id': 'dall-e-3'}, {'id': 'whisper-1'}, 'junk']}
+        with patch.dict(os.environ, {'TABLEFORGE_OPENAI_API_KEY': 'test-key', 'TABLEFORGE_IMAGE_MODEL': ''}), patch.object(
+                scene_images.urllib.request, 'urlopen', return_value=io.BytesIO(json.dumps(listed).encode())) as call:
+            models, ok = scene_images.available_models()
+            scene_images.available_models()
+        self.assertEqual(call.call_count, 1)  # Cached.
+        self.assertTrue(ok)
+        self.assertEqual(models, [scene_images.DEFAULT_MODEL, 'chatgpt-image-latest', 'gpt-image-9',
+                                  'gpt-image-2.5-flare-2026-09-08'])
+        scene_images._model_list.update(at=None, models=None)
+        with patch.dict(os.environ, {'TABLEFORGE_OPENAI_API_KEY': 'test-key', 'TABLEFORGE_IMAGE_MODEL': 'my-image'}), \
+                patch.object(scene_images.urllib.request, 'urlopen', side_effect=urllib.error.URLError('down')):
+            self.assertEqual(scene_images.available_models(), (['my-image'], False))
+            self.assertEqual(scene_images.choose(None, None), ('my-image', 'low'))
+            with self.assertRaises(ValueError):
+                scene_images.choose('gpt-image-9', 'low')
 
     def test_payload_decoding_and_usage(self):
         raw = {'data': [{'b64_json': base64.b64encode(JPEG).decode()}],

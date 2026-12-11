@@ -2786,6 +2786,7 @@
     root.querySelectorAll('[data-preset]').forEach(button=>{button.setAttribute('aria-pressed',String(dialog.presets.has(button.dataset.preset)));button.disabled=locked;});
     $('sceneOtherList').querySelectorAll('input').forEach(input=>input.disabled=locked);
     $('sceneDirection').disabled=locked;
+    $('sceneModel').disabled=locked;$('sceneQuality').disabled=locked;$('sceneAutoShare').disabled=locked;
     $('sceneBase').disabled=locked;
     const base=dialog.pilot?$('sceneBase').value:(dialog.hasSceneBase?'default':'none');
     $('sceneBaseHint').textContent=!base||base==='none'?'':dialog.pilot&&$('sceneBase').selectedOptions[0]?.closest('optgroup')?.label==='Other areas'
@@ -2820,8 +2821,15 @@
     const selection=sceneSelection(dialog),direction=sceneDirection(dialog);
     dialog.submitting=true;$('sceneImageError').textContent='';syncSceneSettings(dialog);
     try{
-      await request('saves/'+dialog.saveId+'/images',{playerId:dialog.playerId,pilot:dialog.pilot,requestId:newRequestId(),sourceMessageId:dialog.sourceId,camera:dialog.camera,direction,...(dialog.pilot?{sceneBase:$('sceneBase').value}:{}),...selection});
+      const requestId=newRequestId();
+      const result=await request('saves/'+dialog.saveId+'/images',{playerId:dialog.playerId,pilot:dialog.pilot,requestId,sourceMessageId:dialog.sourceId,camera:dialog.camera,direction,model:$('sceneModel').value||null,quality:$('sceneQuality').value,autoShare:$('sceneAutoShare').checked,...(dialog.pilot?{sceneBase:$('sceneBase').value}:{}),...selection});
       dialog.selectedId=null;  // Show the newest draft.
+      if(result.images?.find(image=>image.id===requestId)?.status==='shared'){
+        const updated=await request('saves/'+dialog.saveId);
+        if(state.save?.save.id===dialog.saveId){state.save=updated;render();}
+        // Auto-shared: the picture is now in chat behind this window.
+        if(imageDialogActive(dialog)){$('sceneImageDialog').querySelector('[data-close]').click();return;}
+      }
     }catch(error){if(imageDialogActive(dialog))$('sceneImageError').textContent=error.message;}
     finally{
       dialog.submitting=false;
@@ -2830,6 +2838,26 @@
   };
   const sceneButton=(label,className,onclick,disabled=false)=>{
     const button=document.createElement('button');button.type='button';button.className='btn '+className;button.innerHTML=label;button.disabled=disabled;button.onclick=onclick;return button;
+  };
+  // Image model and quality, remembered per browser. The model list comes from the server,
+  // which asks the provider which image models this API key can use.
+  const SCENE_QUALITIES=[['low','Low'],['medium','Medium'],['high','High']];
+  const sceneOutputKey=name=>'tableforge.sceneImage.'+name;
+  const scenePreference=name=>{try{return localStorage.getItem(sceneOutputKey(name));}catch{return null;}};
+  const setScenePreference=(name,value)=>{try{localStorage.setItem(sceneOutputKey(name),value);}catch{/* Not remembered. */}};
+  let sceneModelList=null;
+  const loadSceneModels=async dialog=>{
+    try{
+      sceneModelList=sceneModelList||request('image-models').catch(error=>{sceneModelList=null;throw error;});
+      const result=await sceneModelList;
+      // Keep only a real list; after a fallback, the next opening asks again.
+      if(!result.listed)sceneModelList=null;
+      if(!imageDialogActive(dialog))return;
+      const select=$('sceneModel'),saved=scenePreference('model');
+      select.innerHTML=result.models.map(model=>`<option value="${esc(model)}">${esc(model)}${model===result.default?' (default)':''}</option>`).join('');
+      select.value=result.models.includes(saved)?saved:result.default;
+      select.title=result.listed?'Image models your API key can use':'Could not list models from the provider; only the default is offered.';
+    }catch(error){if(imageDialogActive(dialog)){$('sceneModel').innerHTML='<option value="">Default model</option>';$('sceneModel').title='Could not load the model list.';}}
   };
   const renderScenePreview=dialog=>{
     if(!imageDialogActive(dialog))return;
@@ -2875,7 +2903,9 @@
     }
     const busy=dialog.submitting||!!generating;
     const other=generating&&generating.player_id!==dialog.playerId?state.save.players.find(p=>p.id===generating.player_id):null;
-    $('sceneImageStatus').textContent=problem||(generating&&!ownBusy?`${other?.character||'Another player'} is generating an illustration. One image at a time per table.`:'Low quality, landscape · each draft is 1 paid request');
+    const quality=$('sceneQuality').value||'low';
+    $('sceneImageStatus').textContent=problem||(generating&&!ownBusy?`${other?.character||'Another player'} is generating an illustration. One image at a time per table.`
+      :`${quality[0].toUpperCase()+quality.slice(1)} quality, landscape · each image is 1 paid request${quality==='low'?'':'; higher quality costs more'}`);
     const actions=$('sceneActions');actions.replaceChildren();
     if(selected&&!ownBusy){
       actions.append(
@@ -2884,7 +2914,7 @@
         sceneButton('Share with table','primary',()=>resolveSceneImage(dialog,selected.id,'share'),dialog.acting||!!state.save.sessions.at(-1)?.ended_at));
     }else{
       const close=sceneButton('Close','',()=>$('sceneImageDialog').querySelector('[data-close]').click());
-      actions.append(close,sceneButton(ownBusy?'Generating…':'Generate draft','primary',()=>generateScene(dialog),busy||!!problem));
+      actions.append(close,sceneButton(ownBusy?'Generating…':'Generate image','primary',()=>generateScene(dialog),busy||!!problem));
     }
   };
   const refreshSceneImages = async dialog => {
@@ -2962,7 +2992,7 @@
           <div id="sceneDrafts" class="illustrate-drafts hidden"></div>
           <div id="sceneFailures"></div>
           <p id="sceneImageError" class="binding-issue illustrate-hint" role="alert"></p>
-          <footer class="illustrate-foot"><p id="sceneImageStatus" role="status" aria-live="polite"></p><div id="sceneActions" class="illustrate-actions"></div></footer>
+          <footer class="illustrate-foot"><div class="illustrate-output"><label>Model<select id="sceneModel"><option value="">Loading…</option></select></label><label>Quality<select id="sceneQuality">${SCENE_QUALITIES.map(([id,label])=>`<option value="${id}">${label}</option>`).join('')}</select></label><label class="illustrate-autoshare"><input type="checkbox" id="sceneAutoShare">Auto share when ready</label></div><p id="sceneImageStatus" role="status" aria-live="polite"></p><div id="sceneActions" class="illustrate-actions"></div></footer>
         </div>
       </div></div>`,'illustrate');
     const sourceBox=$('sceneSourceText');
@@ -2996,8 +3026,14 @@
     });
     $('sceneDirection').oninput=()=>syncSceneSettings(dialog);
     $('sceneOtherList').addEventListener('input',()=>syncSceneSettings(dialog));
+    $('sceneQuality').value=SCENE_QUALITIES.some(([id])=>id===scenePreference('quality'))?scenePreference('quality'):'low';
+    $('sceneQuality').onchange=()=>{setScenePreference('quality',$('sceneQuality').value);dialog.rendered=null;syncSceneSettings(dialog);};
+    $('sceneAutoShare').checked=scenePreference('autoShare')!=='off';
+    $('sceneAutoShare').onchange=()=>setScenePreference('autoShare',$('sceneAutoShare').checked?'on':'off');
+    $('sceneModel').onchange=()=>{if($('sceneModel').value)setScenePreference('model',$('sceneModel').value);};
     syncSceneSettings(dialog);
     loadSceneReferences(dialog);
+    loadSceneModels(dialog);
     try{await refreshSceneImages(dialog);}catch(error){if(imageDialogActive(dialog))$('sceneImageError').textContent=error.message;}
   };
   $('illustrateScene').onclick=()=>openSceneDialog(state.save?.messages.findLast(m=>m.kind==='ai'));

@@ -1625,6 +1625,15 @@ def illustration_references(state, files, source, pilot):
     return offered
 
 
+def share_scene_image(conn, save_id, session, player, image_id, stamp):
+    conn.execute('''INSERT INTO messages (save_id,session_id,player_id,kind,name,body,created_at,image_id)
+                    VALUES (?,?,?,?,?,?,?,?)''',
+                 (save_id, session['id'], player['id'], 'image', player['character'],
+                  'Scene illustration · Inspired by an AI-DM narration. Illustrative, not authoritative.', stamp, image_id))
+    conn.execute("UPDATE scene_images SET status='shared',shared_at=?,shared_by=?,resolved_by=? WHERE id=?",
+                 (stamp, player['id'], player['id'], image_id))
+
+
 def scene_base_choices(state, files, source, pilot):
     """What the dialog shows about authored scenes: labels only, never the authored text."""
     options, default = scene_bases(state, files, source, pilot) if source else ([], None)
@@ -2230,6 +2239,11 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_header('X-Content-Type-Options', 'nosniff')
                 self.end_headers()
                 return self.wfile.write(content)
+            if path == '/api/image-models':
+                # Outside the database lock: the first call after a while asks the provider.
+                models, listed = scene_images.available_models()
+                return self.respond({'models': models, 'default': models[0], 'listed': listed,
+                                     'qualities': list(scene_images.QUALITIES), 'quality': scene_images.QUALITY})
             if len(parts) in (4, 5) and parts[:2] == ['api', 'saves'] and parts[3] == 'image-references':
                 return self.get_image_references(parts)
             if len(parts) in (4, 5) and parts[:2] == ['api', 'saves'] and parts[3] == 'images':
@@ -2875,10 +2889,13 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(image)
 
     def handle_image(self, save_id, payload):
+        # Checked before the lock: an uncached model list asks the provider.
+        model, quality = scene_images.choose(payload.get('model'), payload.get('quality'))
         with LOCK, db() as conn:
             state = snapshot(conn, save_id)
             player = require_player(state, payload.get('playerId'))
             pilot = payload.get('pilot') is True
+            auto_share = payload.get('autoShare') is True
             try:
                 image_id = str(uuid.UUID(payload.get('requestId', '')))
             except (ValueError, TypeError, AttributeError) as error:
@@ -2959,15 +2976,20 @@ class Handler(BaseHTTPRequestHandler):
                 (id,save_id,session_id,player_id,source_message_id,direction,prompt,model,quality,size,status,created_at)
                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?)''',
                 (image_id, save_id, session['id'], player['id'], source['id'], direction.strip(), prompt,
-                 settings['model'], settings['quality'], settings['size'], 'generating', utc()))
+                 model, quality, settings['size'], 'generating', utc()))
         # Keep the request outside the database lock and the AI-DM generation lock.
         try:
-            generated = (scene_images.generate(prompt, settings['model'], references) if references
-                         else scene_images.generate(prompt, settings['model']))
+            generated = (scene_images.generate(prompt, model, references, quality=quality) if references
+                         else scene_images.generate(prompt, model, quality=quality))
             with LOCK, db() as conn:
                 conn.execute("""UPDATE scene_images SET status='draft',image=?,model=?,usage=?,estimated_cost_usd=?,completed_at=?
                                 WHERE id=?""", (generated.data, generated.model, json.dumps(generated.usage),
                                 metering.image_cost(generated.model, generated.usage), utc(), image_id))
+                # Auto share posts the picture as soon as it is ready. If the session
+                # ended meanwhile, it stays a private draft instead.
+                session = active_session(conn, save_id) if auto_share else None
+                if session:
+                    share_scene_image(conn, save_id, session, player, image_id, utc())
                 conn.execute('UPDATE saves SET updated_at=? WHERE id=?', (utc(), save_id))
         except Exception as error:
             message = str(error) if isinstance(error, ValueError) else 'The image could not be saved or generated. Check provider usage before retrying.'
@@ -2998,12 +3020,7 @@ class Handler(BaseHTTPRequestHandler):
                 session = active_session(conn, save_id)
                 if not session:
                     raise ValueError('Start the next session before sharing an image.')
-                conn.execute('''INSERT INTO messages (save_id,session_id,player_id,kind,name,body,created_at,image_id)
-                                VALUES (?,?,?,?,?,?,?,?)''',
-                             (save_id, session['id'], player['id'], 'image', player['character'],
-                              'Scene illustration · Inspired by an AI-DM narration. Illustrative, not authoritative.', stamp, image_id))
-                conn.execute("UPDATE scene_images SET status='shared',shared_at=?,shared_by=?,resolved_by=? WHERE id=?",
-                             (stamp, player['id'], player['id'], image_id))
+                share_scene_image(conn, save_id, session, player, image_id, stamp)
             else:
                 conn.execute("UPDATE scene_images SET status='discarded',image=NULL,resolved_by=? WHERE id=?", (player['id'], image_id))
             conn.execute('UPDATE saves SET updated_at=? WHERE id=?', (stamp, save_id))
