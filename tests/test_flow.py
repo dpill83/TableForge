@@ -283,7 +283,11 @@ class FlowTest(unittest.TestCase):
         self.assertIn('manifest.json', error['error'])
 
     def test_runtime_reports_mock(self):
-        self.assertEqual(self.api('/api/runtime'), {'provider': 'mock', 'model': 'local mock runtime'})
+        runtime = self.api('/api/runtime')
+        self.assertEqual({key: runtime[key] for key in ('provider', 'model')}, {'provider': 'mock', 'model': 'local mock runtime'})
+        # Host sound files vary by machine; only their shape is fixed.
+        self.assertIsInstance(runtime['notificationSounds'], list)
+        self.assertIsInstance(runtime['notificationSoundRenames'], dict)
 
     def test_api_usage_persists_and_stays_with_its_session(self):
         save_id = self.ready_save()

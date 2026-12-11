@@ -2418,10 +2418,12 @@ class Handler(BaseHTTPRequestHandler):
                     return self.respond(snapshot(conn, path.rsplit('/', 1)[-1]))
             asset = '/index.html' if path == '/' else path
             file = (WEB / unquote(asset).lstrip('/')).resolve()
-            if file.parent == WEB / 'sounds' and file.suffix.lower() in NOTIFICATION_SOUND_TYPES and not file.exists():
-                renamed = notification_sound_renames(notification_sounds()).get(file.name)
-                if renamed:
-                    file = file.with_name(renamed).resolve()
+            # A browser may still ask for a sound by its old name; rename paths are relative to web/sounds.
+            sounds = (WEB / 'sounds').resolve()
+            if file.is_relative_to(sounds) and file.suffix.lower() in NOTIFICATION_SOUND_TYPES and not file.exists():
+                renamed = notification_sound_renames(notification_sounds()).get(file.relative_to(sounds).as_posix())
+                if renamed and (sounds / renamed).resolve().is_relative_to(sounds):
+                    file = (sounds / renamed).resolve()
             if not file.is_relative_to(WEB) or not file.is_file():
                 return self.send_error(404)
             content = file.read_bytes()
