@@ -685,6 +685,26 @@ def bound_cast(state):
     }
 
 
+def cartridge_monsters(state):
+    """List the cartridge's StatblockForge .monster files so Pilot can hand one to a player."""
+    files = stored_cartridge_files(state['cartridge']['id'])
+    monsters = []
+    for path, content in files.items():
+        if not path.lower().endswith('.monster'):
+            continue
+        try:
+            text = content.decode('utf-8-sig')
+            parsed = json.loads(text)
+        except ValueError:
+            continue
+        stem = Path(path.replace('\\', '/')).stem
+        name = parsed.get('name') if isinstance(parsed, dict) else None
+        name = name.strip() if isinstance(name, str) and name.strip() else stem
+        monsters.append({'name': name, 'path': path, 'text': text})
+    monsters.sort(key=lambda monster: (monster['name'].casefold(), monster['path']))
+    return {'monsters': monsters}
+
+
 def bound_scenes(state):
     """Read the scenes resource bound to this save's mounted cartridge."""
     files = stored_cartridge_files(state['cartridge']['id'])
@@ -2422,6 +2442,14 @@ class Handler(BaseHTTPRequestHandler):
                     if query.get('pilot', ['false'])[0] != 'true':
                         raise ValueError('Enable Pilot Mode to view the cartridge cast')
                     return self.respond(bound_cast(state))
+            if len(parts) == 4 and parts[:2] == ['api', 'saves'] and parts[3] == 'monsters':
+                query = parse_qs(urlparse(self.path).query)
+                with LOCK, db() as conn:
+                    state = snapshot(conn, parts[2])
+                    require_player(state, query.get('playerId', [None])[0])
+                    if query.get('pilot', ['false'])[0] != 'true':
+                        raise ValueError('Enable Pilot Mode to open cartridge monsters')
+                    return self.respond(cartridge_monsters(state))
             if len(parts) == 4 and parts[:2] == ['api', 'saves'] and parts[3] == 'scenes':
                 query = parse_qs(urlparse(self.path).query)
                 with LOCK, db() as conn:

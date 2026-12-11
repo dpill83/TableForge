@@ -263,6 +263,7 @@ Tools
 - Cast Viewer   (Pilot only)
 - Module Viewer (Pilot only)
 - Scene Viewer  (Pilot only)
+- Monsters      (Pilot only; opens a cartridge .monster file in StatblockForge)
 - Map
 
 + Add
