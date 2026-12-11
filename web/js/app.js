@@ -35,14 +35,85 @@
       return true;
     }catch(error){console.warn('Notification sound is unavailable.',error);return false;}
   };
-  const playAINotificationSound=()=>{
+  // Notification sound choice and volume are per-browser preferences.
+  const notificationSoundKey='tableforge-ai-dm-sound',notificationVolumeKey='tableforge-ai-dm-volume';
+  // Each preset is a list of notes: [start seconds, frequency, length seconds, waveform, loudness, partials].
+  const notificationSoundPresets={
+    chime:{label:'Chime',notes:[[0,880,0.25,'sine',0.7],[0.11,660,0.35,'sine',0.7]]},
+    bell:{label:'Bell',notes:[[0,784,1.6,'sine',0.8,[[1,1],[2,0.4],[2.76,0.3],[5.4,0.12]]]]},
+    doorbell:{label:'Doorbell',notes:[[0,659,0.7,'triangle',1],[0.45,523,1,'triangle',1]]},
+    fanfare:{label:'Fanfare',notes:[[0,523,0.14,'square',0.35],[0.13,659,0.14,'square',0.35],[0.26,784,0.14,'square',0.35],[0.39,1047,0.6,'square',0.35]]},
+    gong:{label:'Gong',notes:[[0,110,2.6,'sine',1,[[1,1],[1.5,0.5],[2.3,0.35],[3.9,0.2]]]]},
+    alert:{label:'Alert beeps',notes:[[0,1175,0.12,'square',0.35],[0.18,1175,0.12,'square',0.35],[0.36,1568,0.22,'square',0.35]]},
+  };
+  const notificationSoundChoice=()=>{try{return localStorage.getItem(notificationSoundKey)||'chime';}catch{return 'chime';}};
+  const notificationVolume=()=>{try{const value=Number(localStorage.getItem(notificationVolumeKey));return localStorage.getItem(notificationVolumeKey)!==null&&Number.isFinite(value)?Math.min(1,Math.max(0,value)):0.8;}catch{return 0.8;}};
+  const setNotificationPreference=(key,value)=>{try{localStorage.setItem(key,String(value));}catch(error){console.error(error);}};
+  const notificationSoundBuffers=new Map();
+  const notificationSoundFile=name=>{
+    if(!notificationSoundBuffers.has(name))notificationSoundBuffers.set(name,fetch('/sounds/'+name.split('/').map(encodeURIComponent).join('/'),{cache:'no-store'})
+      .then(response=>{if(!response.ok)throw Error(`Sound file unavailable (${response.status})`);return response.arrayBuffer();})
+      .then(bytes=>new Promise((resolve,reject)=>notificationAudio.decodeAudioData(bytes,resolve,reject)))
+      .catch(error=>{notificationSoundBuffers.delete(name);throw error;}));
+    return notificationSoundBuffers.get(name);
+  };
+  // A new sound cuts off the one still playing, so stepping through the list never stacks them.
+  let notificationSoundOutput=null,notificationSoundPlay=0;
+  const playAINotificationSound=async(choice=notificationSoundChoice(),volume=notificationVolume())=>{
     if(!notificationAudio||notificationAudio.state!=='running')return;
+    const play=++notificationSoundPlay;
+    try{notificationSoundOutput?.disconnect();}catch{}
+    notificationSoundOutput=null;
+    if(volume<=0)return;
     try{
-      const oscillator=notificationAudio.createOscillator(),gain=notificationAudio.createGain(),now=notificationAudio.currentTime;
-      oscillator.type='sine';oscillator.frequency.setValueAtTime(880,now);oscillator.frequency.setValueAtTime(660,now+0.11);
-      gain.gain.setValueAtTime(0.0001,now);gain.gain.exponentialRampToValueAtTime(0.12,now+0.015);gain.gain.exponentialRampToValueAtTime(0.0001,now+0.24);
-      oscillator.connect(gain);gain.connect(notificationAudio.destination);oscillator.start(now);oscillator.stop(now+0.25);
+      const ctx=notificationAudio,master=ctx.createGain(),limiter=ctx.createDynamicsCompressor();
+      master.gain.value=volume;master.connect(limiter);limiter.connect(ctx.destination);
+      if(choice.startsWith('file:')){
+        try{
+          const buffer=await notificationSoundFile(choice.slice(5)),source=ctx.createBufferSource();
+          if(play!==notificationSoundPlay){limiter.disconnect();return;}
+          notificationSoundOutput=limiter;
+          source.buffer=buffer;source.connect(master);source.start();return;
+        }catch(error){console.warn('Notification sound file could not play; using Chime.',error);}
+      }
+      if(play!==notificationSoundPlay){limiter.disconnect();return;}
+      notificationSoundOutput=limiter;
+      const preset=notificationSoundPresets[choice]||notificationSoundPresets.chime,now=ctx.currentTime;
+      for(const [start,frequency,length,type,loudness,partials=[[1,1]]] of preset.notes){
+        for(const [ratio,share] of partials){
+          const oscillator=ctx.createOscillator(),gain=ctx.createGain(),at=now+start,peak=Math.max(0.0002,loudness*share);
+          oscillator.type=type;oscillator.frequency.setValueAtTime(frequency*ratio,at);
+          gain.gain.setValueAtTime(0.0001,at);gain.gain.exponentialRampToValueAtTime(peak,at+0.012);gain.gain.exponentialRampToValueAtTime(0.0001,at+length);
+          oscillator.connect(gain);gain.connect(master);oscillator.start(at);oscillator.stop(at+length+0.02);
+        }
+      }
     }catch(error){console.warn('Notification sound could not play.',error);}
+  };
+  const renderNotificationSoundOption=(files=[],renames={})=>{
+    const container=$('aiNotificationSound');if(!container)return;
+    let choice=notificationSoundChoice();
+    const volume=notificationVolume();
+    if(choice.startsWith('file:')&&Object.hasOwn(renames,choice.slice(5))){
+      const renamed=renames[choice.slice(5)];
+      if(files.includes(renamed)){
+        choice='file:'+renamed;
+        setNotificationPreference(notificationSoundKey,choice);
+      }
+    }
+    // "twin-rune-chime.mp3" reads as "Twin Rune Chime"; a subfolder becomes its own group.
+    const soundLabel=name=>name.split('/').pop().replace(/\.[^.]+$/,'').replace(/[-_]+/g,' ').trim().replace(/\b\w/g,letter=>letter.toUpperCase());
+    const groups=new Map();
+    for(const name of files){const folder=name.includes('/')?name.slice(0,name.lastIndexOf('/')):'Sound files';if(!groups.has(folder))groups.set(folder,[]);groups.get(folder).push(name);}
+    const options=`<optgroup label="Built in">${Object.entries(notificationSoundPresets).map(([id,preset])=>`<option value="${esc(id)}">${esc(preset.label)}</option>`).join('')}</optgroup>`+
+      [...groups].map(([folder,names])=>`<optgroup label="${esc(folder)}">${names.map(name=>`<option value="${esc('file:'+name)}">${esc(soundLabel(name))}</option>`).sort((a,b)=>a.replace(/<[^>]+>/g,'').localeCompare(b.replace(/<[^>]+>/g,''))).join('')}</optgroup>`).join('');
+    container.innerHTML=`<div class="voice-setting-row"><label for="aiNotificationSoundChoice">Notification sound</label><div class="voice-setting-controls"><select id="aiNotificationSoundChoice">${options}</select><input id="aiNotificationVolume" type="range" min="0" max="1" step="0.05" aria-label="Notification volume"><button class="btn" type="button" id="aiNotificationPreview">Preview</button></div></div>
+      <div class="muted notification-sound-hint">Add your own .wav, .mp3 or .ogg files to the web/sounds folder on the host (subfolders become groups), then reopen Options. With the list focused, the arrow keys step through and preview each sound.</div>`;
+    const select=$('aiNotificationSoundChoice'),slider=$('aiNotificationVolume');
+    select.value=[...select.options].some(option=>option.value===choice)?choice:'chime';slider.value=String(volume);
+    const preview=()=>{if(prepareNotificationAudio())notificationAudio.resume().then(()=>playAINotificationSound(select.value,Number(slider.value))).catch(error=>console.warn(error));};
+    select.onchange=()=>{setNotificationPreference(notificationSoundKey,select.value);preview();};
+    slider.onchange=()=>{setNotificationPreference(notificationVolumeKey,slider.value);preview();};
+    $('aiNotificationPreview').onclick=preview;
   };
   const unlockNotificationAudio=()=>{if(aiNotificationsEnabled())prepareNotificationAudio();};
   document.addEventListener('pointerdown',unlockNotificationAudio,{once:true});
@@ -2668,7 +2739,7 @@
         <h4>Preferences</h4>
         <div class="binding voice-setting hidden" id="tableReadAloudVoice"></div>
         <div class="binding"><label class="context-option" for="followCombat"><input id="followCombat" type="checkbox"><span><strong>Open map when combat starts</strong><span>When a fight starts, give the table map the center of this screen. The screen returns to chat after the aftermath arrives.</span></span></label></div>
-        <div class="binding notification-setting"><label class="context-option" for="aiMessageNotifications"><input id="aiMessageNotifications" data-ai-notification-toggle type="checkbox"><span><strong>AI-DM message notifications</strong><span>Play a sound and show a browser notification when a new AI-DM message arrives while TableForge is in a background tab.</span></span></label><div data-ai-notification-status class="muted" role="status" aria-live="polite">Notifications are off.</div></div>
+        <div class="binding notification-setting"><label class="context-option" for="aiMessageNotifications"><input id="aiMessageNotifications" data-ai-notification-toggle type="checkbox"><span><strong>AI-DM message notifications</strong><span>Play a sound and show a browser notification when a new AI-DM message arrives while TableForge is in a background tab.</span></span></label><div data-ai-notification-status class="muted" role="status" aria-live="polite">Notifications are off.</div><div class="voice-setting" id="aiNotificationSound"></div></div>
         ${state.save?`<h4>Session</h4>
           <p>${esc(state.save.save.name)} · Session ${state.save.sessions.at(-1)?.number||1}</p>
           <div class="actions"><a class="btn" href="/api/saves/${encodeURIComponent(state.save.save.id)}/chat.md" download title="Download the full public conversation across all saved sessions as Markdown">Download Chat</a>${state.pilot?`<button class="btn warn" id="endSession" ${state.generating||state.updating?'disabled':''}>End Session</button>`:''}</div>
@@ -2681,6 +2752,7 @@
       renderReadAloudVoice($('tableReadAloudVoice'),info.readAloudVoices);
       renderFollowOption();
       renderAINotificationOption();
+      renderNotificationSoundOption(info.notificationSounds,info.notificationSoundRenames);
     } catch(error) { notify(error); }
   };
   document.addEventListener('change',async event=>{
