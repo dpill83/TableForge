@@ -34,6 +34,7 @@ import narration_choices
 import narration_pacing
 from narration_stream import NarrationPreviews, contains_control, preview_text
 import opening_flow
+import pending_messages
 import runtime_prompts
 import table_map
 import turn_order
@@ -395,6 +396,7 @@ def initialize():
             conn.execute('ALTER TABLE messages ADD COLUMN choices_json TEXT')
         conn.execute('CREATE UNIQUE INDEX IF NOT EXISTS messages_request ON messages(save_id, request_id) '
                      'WHERE request_id IS NOT NULL')
+        pending_messages.initialize(conn)
         scene_images.initialize(conn)
         columns = {row['name'] for row in conn.execute('PRAGMA table_info(cartridges)')}
         if 'content_hash' not in columns:
@@ -766,7 +768,9 @@ def snapshot(conn, save_id, pilot_player_id=None):
     for player in players:
         player['portraitUrl'] = (f'/api/saves/{save_id}/players/{player["id"]}/portrait?v={quote(portraits[player["id"]], safe="")}'
                                  if player['id'] in portraits else None)
-    messages = [dict(row) for row in conn.execute('SELECT * FROM messages WHERE save_id=? ORDER BY id', (save_id,))]
+    # A deleted pending message stays in the save but is gone from play and from the AI-DM.
+    messages = [dict(row) for row in conn.execute('SELECT * FROM messages WHERE save_id=? AND deleted_at IS NULL '
+                                                  'ORDER BY id', (save_id,))]
     shared_maps = save_maps.shared_attachments(conn, save_id)
     questions = public_questions.visible(conn, save_id)
     for message in messages:
@@ -803,7 +807,8 @@ def snapshot(conn, save_id, pilot_player_id=None):
         'attachments': [{'id': row['id'], 'messageId': row['message_id'], 'mime': row['mime'], 'position': row['position'],
                          'inMaps': row['id'] in shared_maps}
                         for row in conn.execute(
-                            'SELECT id,message_id,mime,position FROM chat_images WHERE save_id=? ORDER BY message_id,position',
+                            'SELECT c.id,c.message_id,c.mime,c.position FROM chat_images c JOIN messages m ON m.id=c.message_id '
+                            'WHERE c.save_id=? AND m.deleted_at IS NULL ORDER BY c.message_id,c.position',
                             (save_id,))],
         'images': scene_images.list_images(conn, save_id, shared_only=True),
         'imageSettings': scene_images.settings(),
@@ -2465,6 +2470,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.handle_image(parts[2], payload)
             if len(parts) == 6 and parts[:2] == ['api', 'saves'] and parts[3] == 'images' and parts[5] in ('share', 'discard'):
                 return self.resolve_image(parts[2], parts[4], parts[5], payload)
+            if len(parts) == 6 and parts[:2] == ['api', 'saves'] and parts[3] == 'messages' and parts[5] in ('edit', 'delete'):
+                return self.handle_message_change(parts[2], parts[4], parts[5], payload)
             if len(parts) == 4 and parts[:2] == ['api', 'saves'] and parts[3] == 'advance':
                 return self.handle_advance(parts[2], payload)
             if len(parts) == 4 and parts[:2] == ['api', 'saves'] and parts[3] == 'start':
@@ -2819,7 +2826,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def get_attachment(self, save_id, attachment_id):
         with LOCK, db() as conn:
-            row = conn.execute('SELECT mime,image FROM chat_images WHERE save_id=? AND id=?',
+            row = conn.execute('SELECT c.mime,c.image FROM chat_images c JOIN messages m ON m.id=c.message_id '
+                               'WHERE c.save_id=? AND c.id=? AND m.deleted_at IS NULL',
                                (save_id, attachment_id)).fetchone()
             if not row:
                 return self.send_error(404)
@@ -3302,7 +3310,8 @@ class Handler(BaseHTTPRequestHandler):
                              'sessions', 'session_events', 'checkpoints', 'summaries', 'ai_usage',
                              'ai_requests', 'party_notes', 'revealed_assets', 'scene_images', 'combat_handoffs',
                              'map_tokens', 'map_objects', 'turn_orders', 'character_status', 'token_images', 'public_questions', 'facts', 'fact_changes', 'chapters',
-                             'added_maps', 'adventure_records', 'adventure_record_changes', 'adventure_record_jobs'}
+                             'added_maps', 'adventure_records', 'adventure_record_changes', 'adventure_record_jobs',
+                             'message_revisions'}
                     for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").fetchall():
                         table = row['name']
                         quoted = '"' + table.replace('"', '""') + '"'
@@ -3341,6 +3350,34 @@ class Handler(BaseHTTPRequestHandler):
                                  f'Your previous data is kept in {result["safetyBackup"]}.')
         resume_adventure_records()
         return self.respond({**result, 'live': live})
+
+    def handle_message_change(self, save_id, message_id, action, payload):
+        """Edit or delete one of your own messages before the AI-DM answers it."""
+        with LOCK, db() as conn:
+            state = snapshot(conn, save_id)
+            player = require_player(state, payload.get('playerId'))
+            # Advance takes its context snapshot under this same lock, so a change lands
+            # wholly before the AI-DM reads the beat or is refused.
+            if save_id in GENERATING:
+                raise ValueError('The AI-DM is already responding')
+            if not active_session(conn, save_id):
+                raise ValueError('Start the next session before playing')
+            if state['save']['mode'] != 'normal' or combat.pending(state.get('combat')):
+                raise ValueError('Messages cannot be changed during combat')
+            message = pending_messages.require_pending(conn, save_id, message_id, player['id'])
+            stamp = utc()
+            if action == 'delete':
+                pending_messages.delete(conn, save_id, message, player['id'], stamp)
+                changed = True
+            else:
+                has_images = conn.execute('SELECT 1 FROM chat_images WHERE message_id=?', (message['id'],)).fetchone()
+                changed = pending_messages.edit(conn, save_id, message, player['id'], payload.get('text'),
+                                                bool(has_images), stamp)
+            if changed:
+                # Ready means finished input; a changed contribution needs a fresh Ready.
+                conn.execute('UPDATE players SET ready=0 WHERE id=?', (player['id'],))
+                conn.execute('UPDATE saves SET updated_at=? WHERE id=?', (stamp, save_id))
+            return self.respond(snapshot(conn, save_id))
 
     def handle_advance(self, save_id, payload):
         ensure_memory(save_id, payload)

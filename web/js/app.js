@@ -1872,7 +1872,7 @@
     try{TableForgeSavedPortrait.remember(localStorage,s.players.find(p=>p.id===state.identity)?.portraitUrl);}catch{/* Not remembered. */}
     $('illustrateScene').disabled=!state.identity||!s.messages.some(m=>m.kind==='ai');
     // Rebuild the feed only when its content changes, so Ready/typing updates keep the reading position.
-    const feed=$('feed'),feedKey=JSON.stringify([s.save.id,state.identity,canRead,s.messages.map(m=>[m.id,m.body.length,m.ooc,m.choices,m.image_id,!!s.images?.some(i=>i.id===m.image_id),s.attachments?.filter(a=>a.messageId===m.id).map(a=>`${a.id}:${!!a.inMaps}`).join()]),state.pilot,s.players.map(p=>[p.id,p.character,p.portraitUrl]),s.events.filter(e=>['adventure_start','combat_outcome','combat_skipped','combat_override','combat_correction','character_rename','asset_shared','adventure_wrapup'].includes(e.kind)),pendingTravelOffer(s),pendingEnding(s)]);
+    const feed=$('feed'),feedKey=JSON.stringify([s.save.id,state.identity,canRead,s.messages.map(m=>[m.id,m.body.length,m.edited_at,m.ooc,m.choices,m.image_id,!!s.images?.some(i=>i.id===m.image_id),s.attachments?.filter(a=>a.messageId===m.id).map(a=>`${a.id}:${!!a.inMaps}`).join()]),state.pilot,s.players.map(p=>[p.id,p.character,p.portraitUrl]),s.events.filter(e=>['adventure_start','combat_outcome','combat_skipped','combat_override','combat_correction','character_rename','asset_shared','adventure_wrapup'].includes(e.kind)),pendingTravelOffer(s),pendingEnding(s),TableForgeMessageActions.revisable(s,state.identity)]);
     const feedChanged=feedKey!==state.feedKey,sameSave=state.feedSaveId===s.save.id,previousIds=new Set(state.feedKey?[...$('feedInner').children].map(el=>el.id):[]);
     const followLatest=state.followLatest!==false;
     if(feedChanged){
@@ -1887,6 +1887,7 @@
     const character=id=>s.players.find(p=>p.id===id)?.character||'A player';
     const combatEvents=(s.events||[]).filter(e=>['adventure_start','combat_outcome','combat_skipped','combat_override','combat_correction','character_rename','asset_shared','adventure_wrapup'].includes(e.kind));
     let combatEventIndex=0;
+    const revisable=new Set(TableForgeMessageActions.revisable(s,state.identity));
     const appendCombatEvent=e=>{
       const row=document.createElement('div');row.className='message combat-event';row.id='event-'+e.id;
       if(e.kind==='adventure_wrapup'){
@@ -1931,6 +1932,11 @@
       row.innerHTML=`${avatar(s.players.find(p=>p.id===m.player_id),'avatar',m.kind==='ai'?'AI':m.name[0])}<div><div class="message-head"><strong>${esc(m.name)}</strong>${chatTime(m.created_at)}</div><div class="message-body"></div><div class="message-actions"><button class="copy-message" type="button" title="Copy message" aria-label="Copy message">${TableForgeMessageActions.copyIcon}</button></div></div>`;
       row.querySelector('.message-body').innerHTML=TableForgeMarkdown.render(m.body);
       row.querySelector('.message-body').classList.add('markdown-body');
+      if(m.edited_at){
+        const edited=document.createElement('span');edited.className='edited-tag';edited.textContent='Edited';
+        edited.title='Edited '+new Date(m.edited_at).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
+        row.querySelector('.message-head').append(edited);
+      }
       if(m.ooc){
         row.classList.add('ooc-exchange');
         const label=document.createElement('span');label.className='ooc-label';label.textContent='OOC';
@@ -2028,6 +2034,14 @@
         if(!copied)notify(Error('Copy failed. Select the message text to copy it.'));
         setTimeout(()=>{button.innerHTML=TableForgeMessageActions.copyIcon;button.title='Copy message';button.setAttribute('aria-label','Copy message');button.classList.remove('copied','copy-failed');button.disabled=false;},1200);
       };
+      if(revisable.has(m.id)){
+        const holder=document.createElement('span');holder.className='revise-controls';
+        holder.innerHTML=`<button class="edit-message" type="button" title="Edit message" aria-label="Edit message">${TableForgeMessageActions.editIcon}</button>`+
+          `<button class="delete-message" type="button" title="Delete message" aria-label="Delete message">${TableForgeMessageActions.deleteIcon}</button>`;
+        holder.querySelector('.edit-message').onclick=()=>openMessageEditor(m.id);
+        holder.querySelector('.delete-message').onclick=()=>deleteOwnMessage(m.id);
+        row.querySelector('.copy-message').after(holder);
+      }
       if(canRead&&m.kind==='ai'){
         const controls=document.createElement('span');
         controls.className='read-aloud-controls';
@@ -2073,6 +2087,8 @@
     }
     const current=s.players.find(p=>p.id===state.identity);
     const locked=combatPending(),combatMode=s.save.mode==='combat',busy=state.generating||state.updating||!!s.activity?.aiDm;
+    // Edit and Delete hide while the AI-DM is reading the beat; the server refuses them then too.
+    $('feedInner').classList.toggle('revise-locked',state.generating||!!s.activity?.aiDm);
     const unstarted=s.started===false;
     $('readyBtn').disabled=!current||busy||locked||unstarted;
     $('readyBtn').classList.toggle('hidden',locked||unstarted);
@@ -2658,6 +2674,37 @@
     root.innerHTML=`<div class="overlay"><div class="modal ${size}">${html}</div></div>`;
     root.querySelectorAll('[data-close]').forEach(b=>b.onclick=close);
     root.querySelector('.overlay').onclick=e=>{if(e.target.classList.contains('overlay'))close();};
+  };
+  // Editing or deleting your contribution takes back your Ready, so the table waits for the change.
+  const unreadyForChange=async()=>{
+    const current=state.save?.players.find(p=>p.id===state.identity);
+    return !current?.ready||await update('ready',{playerId:state.identity,ready:false});
+  };
+  const ownPending=id=>TableForgeMessageActions.revisable(state.save,state.identity).includes(id)&&
+    state.save.messages.find(m=>m.id===id);
+  const openMessageEditor=async id=>{
+    if(!ownPending(id)||!await unreadyForChange())return;
+    const message=ownPending(id);
+    if(!message)return notify(Error('The AI-DM has already answered that message.'));
+    modal(`<h3>Edit message</h3><p class="muted">The table sees your change. You are no longer Ready; press Ready when you are done.</p><textarea id="editMessageText" rows="6" maxlength="20000"></textarea><p id="editMessageError" role="alert"></p><div class="actions"><button class="btn" data-close>Cancel</button><button class="btn primary" id="editMessageSave">Save</button></div>`);
+    const field=$('editMessageText'),save=$('editMessageSave');
+    field.value=message.body;field.focus();field.setSelectionRange(field.value.length,field.value.length);
+    field.addEventListener('keydown',event=>{if(event.key==='Enter'&&(event.ctrlKey||event.metaKey)){event.preventDefault();save.click();}});
+    save.onclick=async()=>{
+      if(save.disabled)return;
+      save.disabled=true;
+      const saved=await update(`messages/${id}/edit`,{playerId:state.identity,text:field.value},error=>{
+        // Keep the text so nothing typed is lost when the AI-DM answered first.
+        if($('editMessageError'))$('editMessageError').textContent=error.message;return true;});
+      if(saved)$('modalRoot').replaceChildren();
+      else if(save.isConnected)save.disabled=false;
+    };
+  };
+  const deleteOwnMessage=id=>{
+    if(!ownPending(id))return;
+    confirmBox('Delete message','Delete this message for everyone? The AI-DM will not see it, and you will no longer be Ready.',async()=>{
+      if(await unreadyForChange())await update(`messages/${id}/delete`,{playerId:state.identity});
+    });
   };
   const openSceneSource=messageId=>{
     const source=state.save?.messages.find(message=>message.id===messageId&&message.kind==='ai');

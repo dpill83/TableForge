@@ -821,6 +821,20 @@ The immediate product is a trusted local shared table.
 
 ---
 
+## D-055 — Revise Your Own Messages Until the AI-DM Answers
+
+**Decision:** A player may edit or delete their own player messages that were sent after the latest AI-DM narration. Once the AI-DM starts the next narration, those messages are history and never change.
+
+Editing or deleting takes back that player's Ready (opening the editor does too), so the table waits for the corrected contribution. Other players' Ready states are unchanged.
+
+Only the current text reaches the AI-DM. Replaced text and deleted messages stay in the save for the record but are never shown to players, exported, or sent to the AI-DM. Edited messages show a small "Edited" label.
+
+The server enforces ownership and timing. A change is refused while the AI-DM is responding, during combat, or after the beat is answered. Advance takes its context snapshot under the same lock (D-020), so a change lands wholly before the snapshot or not at all.
+
+**Reason:** A player once mistakenly wrote "before modifiers" after final roll totals. Their corrected follow-up message did not override the first, and the AI-DM awarded half damage on a failed save. Correcting the original avoids contradictory input and the clarification exchanges it causes.
+
+---
+
 # Superseding a Decision
 
 When a settled decision changes:
