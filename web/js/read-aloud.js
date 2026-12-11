@@ -28,6 +28,7 @@ const TableForgeReadAloud = (() => {
     };
 
     const status = url => current?.url === url ? current.status : 'idle';
+    const busy = () => ['loading', 'playing', 'paused'].includes(current?.status);
 
     const play = entry => {
       const audio = entry.audio;
@@ -40,7 +41,13 @@ const TableForgeReadAloud = (() => {
         update();
       };
       audio.onerror = fail;
-      audio.play().catch(fail);
+      audio.play().catch(error => {
+        // Browsers refuse sound a page starts before the player has clicked anything on it.
+        if (error?.name !== 'NotAllowedError' || current !== entry || entry.audio !== audio) return fail();
+        release(entry);
+        entry.status = 'blocked';
+        update();
+      });
     };
 
     const toggle = url => {
@@ -73,7 +80,7 @@ const TableForgeReadAloud = (() => {
       play(entry);
     };
 
-    return {toggle, stop, status};
+    return {toggle, stop, status, busy};
   };
 
   const voicePreference = storage => {
@@ -93,7 +100,24 @@ const TableForgeReadAloud = (() => {
     };
   };
 
-  return {icons, create, voicePreference};
+  // Whether new narration plays by itself in this browser.
+  const autoPreference = storage => {
+    const key = 'tableforge-read-aloud-auto';
+    let enabled = false;
+    try { enabled = storage.getItem(key) === 'true'; } catch { /* Off unless chosen. */ }
+    return {
+      get: () => enabled,
+      set(value) {
+        enabled = !!value;
+        try {
+          if (enabled) storage.setItem(key, 'true');
+          else storage.removeItem(key);
+        } catch { /* Keep the choice for this tab. */ }
+      }
+    };
+  };
+
+  return {icons, create, voicePreference, autoPreference};
 })();
 
 if (typeof module !== 'undefined') module.exports = TableForgeReadAloud;

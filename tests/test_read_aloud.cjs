@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const {create, voicePreference} = require('../web/js/read-aloud.js');
+const {create, voicePreference, autoPreference} = require('../web/js/read-aloud.js');
 
 const setup = () => {
   const devices = [];
@@ -67,4 +67,47 @@ test('voice choice persists for this browser and can return to the table default
   assert.equal(reopened.url(endpoint), endpoint + '&voice=george');
   reopened.set('');
   assert.equal(voicePreference(storage).url(endpoint), endpoint);
+});
+
+test('blocked autoplay is not an error and plays when pressed', async () => {
+  const devices = [];
+  let refuse = true;
+  const player = create(() => {
+    const audio = {
+      play() {
+        if (!refuse) return Promise.resolve();
+        return Promise.reject(Object.assign(new Error('needs a click'), {name: 'NotAllowedError'}));
+      },
+      pause() {}, removeAttribute(name) { delete this[name]; }, load() {}
+    };
+    devices.push(audio);
+    return audio;
+  }, () => {});
+  player.toggle('new');
+  assert.equal(player.busy(), true);
+  await Promise.resolve();
+  assert.equal(player.status('new'), 'blocked');
+  assert.equal(player.busy(), false);
+  assert.equal(devices[0].src, undefined);
+  refuse = false;
+  player.toggle('new');
+  assert.equal(devices.length, 2);
+  devices[1].onplaying();
+  assert.equal(player.status('new'), 'playing');
+  assert.equal(player.busy(), true);
+});
+
+test('auto narration is off until this browser turns it on', () => {
+  const saved = new Map();
+  const storage = {getItem: key => saved.get(key), setItem: (key, value) => saved.set(key, value),
+    removeItem: key => saved.delete(key)};
+  assert.equal(autoPreference(storage).get(), false);
+  autoPreference(storage).set(true);
+  assert.equal(autoPreference(storage).get(), true);
+  autoPreference(storage).set(false);
+  assert.equal(saved.size, 0);
+  const broken = {getItem() { throw new Error('blocked'); }, setItem() { throw new Error('blocked'); }};
+  const preference = autoPreference(broken);
+  preference.set(true);
+  assert.equal(preference.get(), true);
 });

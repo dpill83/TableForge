@@ -255,7 +255,7 @@
       $('confirmRestore').disabled=true;
       try{
         const result=await request('backups/'+encodeURIComponent(name)+'/restore',{});
-        state.save=null;state.feedKey=null;state.draft=null;
+        state.save=null;state.feedKey=null;state.draft=null;state.narrationSeen=null;
         $('modalRoot').replaceChildren();
         $('backupStatus').textContent=`Restored ${result.restored} and verified it (${backupCounts(result.live.counts)}). The previous data was saved as ${result.safetyBackup}.`;
         await showBackups();
@@ -1763,6 +1763,7 @@
     moveToken('party',settled(point,1));
   };
   const voicePreference=TableForgeReadAloud.voicePreference(localStorage);
+  const autoNarration=TableForgeReadAloud.autoPreference(localStorage);
   const readAloudUrl=controls=>voicePreference.url(controls.dataset.readAloud);
   const voicePreviewUrl=voice=>'/api/read-aloud/preview'+(voice?'?voice='+encodeURIComponent(voice):'');
   const updateVoicePreview=(container)=>{
@@ -1786,7 +1787,13 @@
       <div class="voice-setting-controls"><select id="${selectId}"><option value="">Table default</option>
       ${voices.map(voice=>`<option value="${esc(voice.id)}">${esc(voice.label)}</option>`).join('')}</select>
       <button class="btn" type="button">Preview voice</button></div></div>
-      <div class="voice-preview-status muted" role="status"></div>`;
+      <div class="voice-preview-status muted" role="status"></div>
+      <label class="context-option" for="${container.id}Auto"><input id="${container.id}Auto" type="checkbox"><span><strong>Read new narration aloud</strong><span>Play each new AI-DM narration in this browser as it arrives, in the voice above. Earlier messages play only when you press the speaker.</span></span></label>`;
+    const auto=container.querySelector('input[type="checkbox"]');
+    if(auto){
+      auto.checked=autoNarration.get();
+      auto.onchange=()=>autoNarration.set(auto.checked);
+    }
     const select=container.querySelector('select');
     select.value=voices.some(voice=>voice.id===voicePreference.get())?voicePreference.get():'';
     select.onchange=()=>{
@@ -1814,11 +1821,22 @@
       button.disabled=mode==='loading';
       controls.querySelector('.read-aloud-stop').classList.toggle('hidden',!['loading','playing','paused'].includes(mode));
       const status=controls.querySelector('[role="status"]');
-      const text=mode==='loading'?'Preparing audio…':mode==='error'?'Read Aloud couldn’t play. Try again.':'';
+      const text=mode==='loading'?'Preparing audio…':mode==='error'?'Read Aloud couldn’t play. Try again.':
+        mode==='blocked'?'Your browser blocked autoplay. Press the speaker to listen.':'';
       if(status.textContent!==text)status.textContent=text;
     }
   };
   const readAloud=TableForgeReadAloud.create(()=>new Audio(),updateReadAloud);
+  // New narration plays by itself where this browser chose it. Only narration that arrives
+  // while this browser has the save open counts, and it never cuts off audio already playing.
+  const autoNarrate=(saveId,messages)=>{
+    const newest=messages.filter(m=>m.kind==='ai').at(-1)?.id??0;
+    const seen=state.narrationSeen;
+    state.narrationSeen={saveId,id:newest};
+    if(seen?.saveId!==saveId||newest<=seen.id||!autoNarration.get()||readAloud.busy())return;
+    const controls=$('message-'+newest)?.querySelector('[data-read-aloud]');
+    if(controls)readAloud.toggle(readAloudUrl(controls));
+  };
   window.addEventListener('pagehide',readAloud.stop);
   let readAloudScope=null;
   const openChatImage=(src,alt)=>{
@@ -2077,6 +2095,7 @@
     applySearch();
     const added=s.messages.filter(m=>!previousIds.has('message-'+m.id));
     if(sameSave&&document.hidden&&aiNotificationsEnabled())added.filter(m=>m.kind==='ai').forEach(announceAIMessage);
+    autoNarrate(s.save.id,s.messages);
     state.feedSaveId=s.save.id;
     const reply=added.find(m=>m.kind==='ai'),own=added.some(m=>m.player_id&&m.player_id===state.identity&&m.kind!=='ai');
     if(!previousIds.size||own)scrollFeedToLatest();
