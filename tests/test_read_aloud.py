@@ -2,16 +2,54 @@
 from contextlib import contextmanager
 import json
 import os
+import shutil
 import threading
+import time
 import unittest
 import urllib.request
 from unittest.mock import patch
 
 import ai
-from kokoro_service import SpeechServer
+from kokoro_service import SEGMENT_LIMITS, Mp3Stream, SpeechServer, segments
 from narration_choices import prose_for_read_aloud, public_body
-from read_aloud import PREVIEW_TEXT, spoken_text
+from read_aloud import PREVIEW_TEXT, RecentVoices, spoken_text
 import test_flow
+
+
+class TextEngine:
+    """A stand-in for Kokoro whose audio for each segment is speak()'s bytes."""
+    speaker = 3
+
+    def __init__(self):
+        self.calls = []
+
+    def speak(self, speaker, text):
+        self.calls.append(text)
+        return text.encode()
+
+    def open(self, speaker, sink):
+        engine = self
+
+        class Writer:
+            def say(self, text):
+                sink(engine.speak(speaker, text))
+
+            def close(self):
+                pass
+
+            def abort(self):
+                pass
+
+        return Writer()
+
+
+def wait_until(condition, timeout=3):
+    deadline = time.monotonic() + timeout
+    while not condition():
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.01)
+    return True
 
 
 class ReadAloudTest(unittest.TestCase):
@@ -28,7 +66,7 @@ class ReadAloudTest(unittest.TestCase):
             worker.start()
             try:
                 with patch.dict(os.environ, {'TABLEFORGE_KOKORO_PORT': str(origin.server_port)}):
-                    yield
+                    yield origin
             finally:
                 origin.shutdown()
                 worker.join(timeout=3)
@@ -63,13 +101,8 @@ class ReadAloudTest(unittest.TestCase):
         started_second = threading.Event()
         release = threading.Event()
 
-        class Engine:
-            speaker = 3
-
-            def __init__(self):
-                self.calls = []
-
-            def encode(self, text, speaker):
+        class Engine(TextEngine):
+            def speak(self, speaker, text):
                 self.calls.append(text)
                 if len(self.calls) == 2:
                     started_second.set()
@@ -104,6 +137,29 @@ class ReadAloudTest(unittest.TestCase):
             self.assertGreaterEqual(len(engine.calls), 2)
             self.assertEqual(' '.join(engine.calls), ' '.join(spoken_text(prose).split()))
 
+    def test_speech_segments_end_at_sentences_or_clauses(self):
+        sentence = ('Caravaggio checks the eastern table for traps, then reads the folded sheet '
+                    'and examines the silver grit.')
+        text = (sentence + ' The dust smells faintly of iron. Somewhere below, water drips.\n\n'
+                'A door creaks open behind you, and the lantern gutters as cold air spills across '
+                'the flagstones toward the stair.')
+        parts = list(segments(text))
+        self.assertEqual(parts[0], sentence)
+        self.assertEqual(' '.join(parts), ' '.join(text.split()))
+        for part in parts:
+            self.assertRegex(part, r'[.!?]$')
+        self.assertEqual(list(segments('Yes.\n\nThe guard nods.')), ['Yes.', 'The guard nods.'])
+
+        long_sentence = ('The long hall stretches before you, its walls lined with tapestries of forgotten '
+                         'kings, each one faded to the color of old bone; at the far end a single brazier '
+                         'burns, and beside it stands a figure in grey—motionless, patient, waiting.')
+        parts = list(segments(long_sentence))
+        self.assertGreater(len(parts), 1)
+        self.assertLessEqual(len(parts[0]), SEGMENT_LIMITS[0])
+        for part in parts[:-1]:
+            self.assertRegex(part, r'[,;—]$')
+        self.assertEqual(''.join(parts).replace(' ', ''), long_sentence.replace(' ', ''))
+
     def test_only_exact_structured_footer_is_removed(self):
         prose = 'The sign has two lines.\n\n- Keep left.\n- Stay dry.\n\nWhat now?'
         choices = {'groups': [{'playerId': 'p1', 'options': [{'letter': 'A', 'text': 'Cross [carefully].'}]}]}
@@ -117,10 +173,10 @@ class ReadAloudTest(unittest.TestCase):
         url = '/api/read-aloud/preview'
         calls = []
 
-        class Engine:
+        class Engine(TextEngine):
             speaker = 25
 
-            def encode(self, text, speaker):
+            def speak(self, speaker, text):
                 calls.append((speaker, text))
                 return text.encode()
 
@@ -144,10 +200,10 @@ class ReadAloudTest(unittest.TestCase):
         audio_url = f'{url}/read-aloud/{message}?playerId={player}'
         calls = []
 
-        class Engine:
+        class Engine(TextEngine):
             speaker = 25
 
-            def encode(self, text, speaker):
+            def speak(self, speaker, text):
                 calls.append(speaker)
                 return f'{speaker}:{text}'.encode()
 
@@ -160,3 +216,102 @@ class ReadAloudTest(unittest.TestCase):
                 with urllib.request.urlopen(self.base+audio_url+suffix, timeout=5) as audio:
                     self.assertEqual(audio.read(), f'{speaker}:A fox stops.'.encode())
             self.assertEqual(calls, [25, 26, 24])
+
+    def advance(self, save_id, text):
+        url = f'/api/saves/{save_id}'
+        for player in self.api(url)['players']:
+            self.api(url+'/ready', {'playerId': player['id'], 'ready': True})
+        with patch.object(ai, 'current_provider', return_value=test_flow.FakeProvider(text)):
+            return self.api(url+'/advance', {})
+
+    def test_listeners_share_one_clip_and_new_narration_is_prepared(self):
+        first_text = 'The bell tolls once. Dust drifts from the rafters. Something shifts below.'
+        second_text = 'The trapdoor creaks open. A cold draft rises. What do you do?'
+        save_id = self.ready_save()
+        url = f'/api/saves/{save_id}'
+        player = self.api(url)['players'][0]['id']
+        release = threading.Event()
+
+        class Engine(TextEngine):
+            def speak(self, speaker, text):
+                self.calls.append(text)
+                if not release.wait(5):
+                    raise ValueError('speech was not released in test')
+                return text.encode()
+
+        engine = Engine()
+        with self.speech(engine) as origin:
+            # Nobody at this table has listened yet, so publishing prepares nothing.
+            saved = self.advance(save_id, first_text)
+            self.assertFalse(origin.active or engine.calls)
+            audio_url = f'{url}/read-aloud/{saved["messages"][-1]["id"]}?playerId={player}'
+            heard = []
+
+            def listen():
+                with urllib.request.urlopen(self.base+audio_url, timeout=10) as audio:
+                    heard.append(audio.read())
+
+            listeners = [threading.Thread(target=listen) for _ in range(2)]
+            for listener in listeners:
+                listener.start()
+            # Both listeners wait on the same clip instead of the second being turned away.
+            self.assertTrue(wait_until(lambda: [clip.listeners for clip in origin.active.values()] == [2]))
+            release.set()
+            for listener in listeners:
+                listener.join(timeout=10)
+            self.assertEqual(heard, [''.join(segments(first_text)).encode()] * 2)
+            self.assertEqual(engine.calls, list(segments(first_text)))
+
+            # Having listened, the table gets the next narration prepared before anyone clicks.
+            saved = self.advance(save_id, second_text)
+            message = saved['messages'][-1]['id']
+            prepared = list(segments(second_text))
+            self.assertTrue(wait_until(lambda: engine.calls[-len(prepared):] == prepared and not origin.active))
+            calls = len(engine.calls)
+            with urllib.request.urlopen(f'{self.base}{url}/read-aloud/{message}?playerId={player}',
+                                        timeout=5) as audio:
+                self.assertFalse(audio.chunked)
+                self.assertEqual(audio.read(), ''.join(prepared).encode())
+            self.assertEqual(len(engine.calls), calls)
+
+    def test_recent_voices_are_prepared_once_per_message(self):
+        now = [0.0]
+        voices = RecentVoices(clock=lambda: now[0])
+        self.assertEqual(voices.claim('save', 1), [])
+        voices.record('save', None)
+        now[0] += 5
+        voices.record('save', 'george')
+        self.assertEqual(voices.claim('save', 2), ['george', None])
+        self.assertEqual(voices.claim('save', 2), [])
+        self.assertEqual(voices.claim('other', 2), [])
+        now[0] += RecentVoices.WINDOW + 1
+        self.assertEqual(voices.claim('save', 3), [])
+
+    @unittest.skipUnless(shutil.which('ffmpeg'), 'FFmpeg is not installed')
+    def test_one_encoder_streams_each_segment_as_it_arrives(self):
+        received = bytearray()
+        lock = threading.Lock()
+
+        def sink(chunk):
+            with lock:
+                received.extend(chunk)
+
+        second = b'\0' * (24000 * 4)  # One second of 24 kHz float silence.
+        encoder = Mp3Stream(24000, sink)
+        encoder.write(second)
+        # FFmpeg must not wait for more input (or the end) before sending audio.
+        self.assertTrue(wait_until(lambda: len(received) > 8000, timeout=5))
+        encoder.write(second)
+        encoder.close()
+        # About two seconds at 128 kbps, with no extra headers between segments.
+        self.assertTrue(30000 < len(received) < 36000, len(received))
+        self.assertNotIn(b'ID3', bytes(received))
+
+    def test_relay_waits_longer_than_the_speech_service_allows_between_chunks(self):
+        import read_aloud
+        from kokoro_service import FIRST_AUDIO_WAIT
+        with patch('read_aloud.http.client.HTTPConnection') as connection:
+            read_aloud.connect(1, 'A fox stops.')
+        timeout = connection.call_args.kwargs['timeout']
+        self.assertGreater(timeout, read_aloud.STALL_TIMEOUT)
+        self.assertGreater(timeout, FIRST_AUDIO_WAIT)
