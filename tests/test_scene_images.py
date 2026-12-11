@@ -249,10 +249,12 @@ class SceneImageFlowTest(unittest.TestCase):
         self.prepare()
         source = self.payload['sourceMessageId']
         with server.db() as conn:
-            conn.execute('UPDATE messages SET body=? WHERE id=?', ('Celesta waves you closer.', source))
-        cast = {'cast': [{'name': 'Celesta Yalonda'}, {'name': 'Faith Sharpe'}]}
+            # A shared surname must not also unlock Mira Yalonda's artwork.
+            conn.execute('UPDATE messages SET body=? WHERE id=?', ('Celesta Yalonda waves you closer.', source))
+        cast = {'cast': [{'name': 'Celesta Yalonda'}, {'name': 'Faith Sharpe'}, {'name': 'Mira Yalonda'}]}
         files = {'npc/celesta-yalonda.jpg': JPEG, 'npc/celesta-yalonda-2.jpg': JPEG,
-                 'npc/faith-sharpe.jpg': JPEG[:-2]+b'later'+JPEG[-2:], 'cast.json': json.dumps(cast).encode()}
+                 'npc/faith-sharpe.jpg': JPEG[:-2]+b'later'+JPEG[-2:],
+                 'npc/mira-yalonda.jpg': JPEG[:-2]+b'sister'+JPEG[-2:], 'cast.json': json.dumps(cast).encode()}
         resources = dict(self.api(f'/api/saves/{self.save_id}')['cartridge']['resources'], **{'cast.json': 'cast.json'})
         with server.db() as conn:
             conn.execute('UPDATE saves SET resource_bindings=? WHERE id=?', (json.dumps(resources), self.save_id))
@@ -478,14 +480,23 @@ class RecentSettingTest(unittest.TestCase):
         self.assertIn('Over-the-shoulder framing', shoulder)
         self.assertNotIn('Over-the-shoulder', scene_images.prompt_for('A door.', '', party=['Ana'], camera='shoulder'))
 
-    def test_named_in_finds_full_names_and_distinctive_parts(self):
-        self.assertTrue(scene_images.named_in('celesta yalonda smiles.', 'Celesta Yalonda'))
-        self.assertTrue(scene_images.named_in('Celesta waves.', 'Celesta Yalonda'))
-        self.assertTrue(scene_images.named_in('Brann frowns.', 'Old Brann'))
-        self.assertFalse(scene_images.named_in('The old man frowns.', 'Old Brann'))
-        self.assertFalse(scene_images.named_in('The Captain salutes.', 'Captain Vex'))
-        self.assertFalse(scene_images.named_in('A celesta-blue sky.', 'Celesta Yalonda'))
-        self.assertFalse(scene_images.named_in('', 'Celesta'))
+    def test_named_cast_finds_full_names_and_distinctive_parts(self):
+        named = lambda text, *names: scene_images.named_cast(text, names)
+        self.assertEqual(named('celesta yalonda smiles.', 'Celesta Yalonda'), {'Celesta Yalonda'})
+        self.assertEqual(named('Celesta waves.', 'Celesta Yalonda'), {'Celesta Yalonda'})
+        self.assertEqual(named('Brann frowns.', 'Old Brann'), {'Old Brann'})
+        self.assertEqual(named('The old man frowns.', 'Old Brann'), set())
+        self.assertEqual(named('The Captain salutes.', 'Captain Vex'), set())
+        self.assertEqual(named('A celesta-blue sky.', 'Celesta Yalonda'), set())
+        self.assertEqual(named('', 'Celesta'), set())
+
+    def test_named_cast_never_unlocks_someone_by_a_shared_part(self):
+        cast = ['Celesta Yalonda', 'Faith Yalonda', 'Sybil', 'Sybil Peti']
+        self.assertEqual(scene_images.named_cast('Celesta Yalonda waves you closer.', cast), {'Celesta Yalonda'})
+        self.assertEqual(scene_images.named_cast('A Yalonda waves.', cast), set())
+        self.assertEqual(scene_images.named_cast('Faith nods to Celesta.', cast), {'Celesta Yalonda', 'Faith Yalonda'})
+        self.assertEqual(scene_images.named_cast('Sybil Peti counts coins.', cast), {'Sybil Peti'})
+        self.assertEqual(scene_images.named_cast('Sybil Peti greets Sybil.', cast), {'Sybil Peti', 'Sybil'})
 
     def test_without_party_collapses_name_lists_and_possessives(self):
         party = ['Ana', 'Bo', 'Cy']

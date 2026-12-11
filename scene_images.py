@@ -73,19 +73,35 @@ NAME_STOPWORDS = {'the', 'of', 'and', 'old', 'young', 'lord', 'lady', 'sir', 'da
                   'mrs', 'ms', 'miss', 'little', 'big', 'great'}
 
 
-def named_in(text, name):
-    """Whether a narration mentions a cast member: the full name, or a distinctive part of it.
+def _distinctive_parts(name):
+    """Name words that can stand for one person: capitalized, four letters or more, not a title."""
+    return {word for word in re.findall(r"[A-Za-z][A-Za-z'-]*", name)
+            if len(word) >= 4 and word[0].isupper() and word.lower() not in NAME_STOPWORDS}
 
-    "Celesta greets you" names "Celesta Yalonda". A partial match must be capitalized as in the
-    name, so "black" in a sentence does not name "Black Rose", and titles ("Captain") never count.
+
+def named_cast(text, names):
+    """The cast members a narration mentions, by full name or an unambiguous part of one.
+
+    Full names win, longest first, and are removed before shorter names and parts are
+    checked, so "Sybil Peti" does not also name "Sybil". A part must be capitalized as in
+    the name ("black" does not name "Black Rose"), must not be a title ("Captain"), and must
+    belong to only one cast member: "Yalonda" names nobody when two Yalondas are in the cast.
     """
-    if not text or not name or not _words(name):
-        return False
-    if re.search(r'\b' + r'\s+'.join(re.escape(word) for word in name.split()) + r'\b', text, re.IGNORECASE):
-        return True
-    parts = [word for word in re.findall(r"[A-Za-z][A-Za-z'-]*", name)
-             if len(word) >= 4 and word[0].isupper() and word.lower() not in NAME_STOPWORDS]
-    return any(re.search(r'\b' + re.escape(word) + r'\b', text) for word in parts)
+    names = [name for name in dict.fromkeys(names) if isinstance(name, str) and _words(name)]
+    rest, found = text or '', set()
+    for name in sorted(names, key=lambda name: len(_words(name)), reverse=True):
+        pattern = r'\b' + r'\s+'.join(re.escape(word) for word in name.split()) + r'\b'
+        if re.search(pattern, rest, re.IGNORECASE):
+            found.add(name)
+            rest = re.sub(pattern, ' ', rest, flags=re.IGNORECASE)
+    owners = {}
+    for name in names:
+        for word in _distinctive_parts(name):
+            owners.setdefault(word, set()).add(name)
+    for word, owner in owners.items():
+        if len(owner) == 1 and re.search(r'\b' + re.escape(word) + r'\b', rest):
+            found |= owner
+    return found
 
 
 def recent_setting(messages, source_id):

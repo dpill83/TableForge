@@ -1615,10 +1615,11 @@ def illustration_references(state, files, source, pilot):
     except ValueError:
         cast = None
     names = scene_images.cast_names(cast)
+    named = scene_images.named_cast(source['body'], names) if source else set()
     offered = []
     for asset in scene_reference_assets(files):
         name = scene_images.suggest_name(asset['path'], names)
-        in_scene = bool(source) and name in names and scene_images.named_in(source['body'], name)
+        in_scene = name in named
         if pilot or in_scene:
             offered.append({**asset, 'name': name, 'inScene': in_scene})
     return offered
