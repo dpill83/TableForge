@@ -2778,6 +2778,11 @@
     root.querySelectorAll('[data-preset]').forEach(button=>{button.setAttribute('aria-pressed',String(dialog.presets.has(button.dataset.preset)));button.disabled=locked;});
     $('sceneOtherList').querySelectorAll('input').forEach(input=>input.disabled=locked);
     $('sceneDirection').disabled=locked;
+    $('sceneBase').disabled=locked;
+    const base=dialog.pilot?$('sceneBase').value:(dialog.hasSceneBase?'default':'none');
+    $('sceneBaseHint').textContent=!base||base==='none'?'':dialog.pilot&&$('sceneBase').selectedOptions[0]?.closest('optgroup')?.label==='Other areas'
+      ?'Pilot Mode only. This view is not where the party is tracked and may show what they have not seen.'
+      :"Starts from this room's authored view in the cartridge, as Scene Viewer does, then applies the narration.";
     const selection=sceneSelection(dialog),refs=selection.characterIds.length+selection.npcReferences.length;
     $('sceneRefCount').textContent=`${refs} / ${SCENE_REFERENCE_LIMIT} references`;
     $('sceneRefCount').classList.toggle('over',refs>SCENE_REFERENCE_LIMIT);
@@ -2807,7 +2812,7 @@
     const selection=sceneSelection(dialog),direction=sceneDirection(dialog);
     dialog.submitting=true;$('sceneImageError').textContent='';syncSceneSettings(dialog);
     try{
-      await request('saves/'+dialog.saveId+'/images',{playerId:dialog.playerId,pilot:dialog.pilot,requestId:newRequestId(),sourceMessageId:dialog.sourceId,camera:dialog.camera,direction,...selection});
+      await request('saves/'+dialog.saveId+'/images',{playerId:dialog.playerId,pilot:dialog.pilot,requestId:newRequestId(),sourceMessageId:dialog.sourceId,camera:dialog.camera,direction,...(dialog.pilot?{sceneBase:$('sceneBase').value}:{}),...selection});
       dialog.selectedId=null;  // Show the newest draft.
     }catch(error){if(imageDialogActive(dialog))$('sceneImageError').textContent=error.message;}
     finally{
@@ -2884,6 +2889,16 @@
       const result=await request(`saves/${dialog.saveId}/image-references?playerId=${encodeURIComponent(dialog.playerId)}&sourceMessageId=${encodeURIComponent(dialog.sourceId)}${dialog.pilot?'&pilot=true':''}`);
       if(!imageDialogActive(dialog))return;
       if(result.location)$('sceneLocation').textContent=result.location;
+      // Authored scenes.json room views. Everyone starts from the current room's arrival view;
+      // Pilot Mode may pick later moments or other rooms, which can show what the party has not seen.
+      const bases=result.sceneBases||[],current=bases.filter(b=>b.current),elsewhere=bases.filter(b=>!b.current);
+      const options=list=>list.map(b=>`<option value="${esc(b.id)}">${esc(b.label)}</option>`).join('');
+      $('sceneBase').innerHTML=(current.length?`<optgroup label="Current area">${options(current)}</optgroup>`:'')
+        +(elsewhere.length?`<optgroup label="Other areas">${options(elsewhere)}</optgroup>`:'')+'<option value="none">None: narration only</option>';
+      $('sceneBase').value=result.sceneBase||'none';
+      $('sceneBase').onchange=()=>syncSceneSettings(dialog);
+      dialog.hasSceneBase=!!result.sceneBase;
+      $('sceneBaseRow').classList.toggle('hidden',!dialog.pilot||!bases.length);
       // Cast members the narration names, one tile per person however many pictures they have.
       const groups=new Map();
       for(const asset of result.assets.filter(asset=>asset.inScene)){if(!groups.has(asset.name))groups.set(asset.name,[]);groups.get(asset.name).push(asset);}
@@ -2914,6 +2929,8 @@
             <div class="illustrate-source"><div id="sceneSourceText" class="markdown-body"></div><button type="button" class="illustrate-link hidden" id="sceneSourceToggle" aria-expanded="false">Show full narration</button></div>
             <div role="radiogroup" aria-label="Camera" class="illustrate-camera">${SCENE_CAMERAS.map(([id,label])=>`<button type="button" role="radio" data-camera="${id}" aria-checked="false">${label}</button>`).join('')}</div>
             <p id="sceneCameraHint" class="illustrate-hint" aria-live="polite"></p>
+            <div id="sceneBaseRow" class="illustrate-base hidden"><label for="sceneBase" class="illustrate-sub">Room view</label><select id="sceneBase"></select></div>
+            <p id="sceneBaseHint" class="illustrate-hint"></p>
           </section>
           <section>
             <div class="illustrate-label"><h4 class="illustrate-heading">In the frame</h4><span id="sceneRefCount" class="illustrate-meta"></span></div>

@@ -1625,6 +1625,64 @@ def illustration_references(state, files, source, pilot):
     return offered
 
 
+def scene_base_choices(state, files, source, pilot):
+    """What the dialog shows about authored scenes: labels only, never the authored text."""
+    options, default = scene_bases(state, files, source, pilot) if source else ([], None)
+    return {'sceneBases': [{'id': o['id'], 'label': o['label'], 'current': o['current']} for o in options] if pilot else [],
+            'sceneBase': default['id'] if default else None}
+
+
+def tracked_room(state, source):
+    """The party's tracked room when illustrating the latest narration, else None (see scene_location)."""
+    location = state['save'].get('location')
+    latest = next((m for m in reversed(state['messages']) if m['kind'] == 'ai'), None)
+    return location if location is not None and source and latest and latest['id'] == source['id'] else None
+
+
+def authored_scene_document(state, files):
+    path = state['cartridge']['resources'].get('scenes.json')
+    try:
+        return json.loads(files[path]) if path and path in files else None
+    except ValueError:
+        return None
+
+
+def scene_bases(state, files, source, pilot):
+    """Authored scenes.json views an illustration may start from, and the default one.
+
+    Everyone gets the tracked room's arrival view by default: it shows the room the party is
+    standing in. Pilot Mode may also pick later moments and other rooms, which can show what
+    the party has not seen, for instance when tracking lags behind the narration.
+    Returns (options, default); each option is {'id', 'label', 'prompt', 'current'}.
+    """
+    document = authored_scene_document(state, files)
+    if document is None:
+        return [], None
+    current = tracked_room(state, source)
+    rooms = scene_images.authored_rooms(document)
+    if current in rooms:
+        rooms = [current] + [room for room in rooms if room != current]
+    if not pilot:
+        rooms = [current] if current in rooms else []
+    try:
+        adventure = adventure_for(state)
+        name = adventure.area_name
+    except Exception:  # A missing module only loses the friendlier area names.
+        name = lambda room: f'Area {room}'
+    options, default = [], None
+    for room in rooms:
+        for view in scene_images.authored_scenes(document, room):
+            if not pilot and not (room == current and view['safe']):
+                continue
+            label = name(room) + (': arrival view' if view['id'] == 'reveal1' else
+                                  ': later moment' + (f' ({view["trigger"]})' if view['trigger'] else ''))
+            option = {'id': f'{room}:{view["id"]}', 'label': label, 'prompt': view['prompt'], 'current': room == current}
+            options.append(option)
+            if default is None and room == current and view['safe']:
+                default = option
+    return options, default
+
+
 def scene_location(state, source):
     """The tracked area name for an illustration of the latest narration, else None.
 
@@ -2802,7 +2860,8 @@ class Handler(BaseHTTPRequestHandler):
                     'assets': [{**asset, 'url': f'/api/saves/{save_id}/image-references/{asset["id"]}'
                                 f'?playerId={quote(player_id)}{suffix}'} for asset in assets],
                     # The tracked area name comes from the cartridge, so only Pilot Mode sees it here.
-                    'location': scene_location(state, source) if pilot and source else None})
+                    'location': scene_location(state, source) if pilot and source else None,
+                    **scene_base_choices(state, files, source, pilot)})
             asset = next((asset for asset in assets if asset['id'] == parts[4]), None)
             if not asset:
                 return self.send_error(404)
@@ -2884,10 +2943,18 @@ class Handler(BaseHTTPRequestHandler):
                     references.append({'label': label, 'mime': asset['mediaType'], 'data': files[asset['path']]})
             if sum(len(ref['data']) for ref in references) > scene_images.MAX_REFERENCE_BYTES:
                 raise ValueError('Selected reference images exceed 20 MB. Choose fewer images.')
+            # Omitted: the tracked room's arrival view, if any. 'none': narration only. Else a Pilot's pick.
+            base_id, base = payload.get('sceneBase'), None
+            if base_id != 'none':
+                options, default = scene_bases(state, stored_cartridge_files(state['cartridge']['id']), source, pilot)
+                chosen = default if base_id is None else next((o for o in options if o['id'] == base_id), None)
+                if base_id is not None and not chosen:
+                    raise ValueError('That cartridge scene is not available. Reopen Illustrate Scene.')
+                base = chosen['prompt'] if chosen else None
             prompt = scene_images.prompt_for(source['body'], direction.strip(), references, characters,
                                             [member['character'] for member in state['players']],
                                             scene_images.recent_setting(state['messages'], source['id']),
-                                            scene_location(state, source), camera)
+                                            scene_location(state, source), camera, base)
             conn.execute('''INSERT INTO scene_images
                 (id,save_id,session_id,player_id,source_message_id,direction,prompt,model,quality,size,status,created_at)
                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?)''',

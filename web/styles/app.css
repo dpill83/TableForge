@@ -869,6 +869,8 @@ body.sidebar-dragging iframe{pointer-events:none}
 .illustrate-meta.over{color:var(--bad)}
 .modal .illustrate-hint{margin:0;font-size:12px;line-height:1.45}
 .modal .illustrate-hint:empty{display:none}
+.illustrate-base{display:flex;flex-direction:column;gap:4px;margin-top:10px}
+.illustrate-base select{width:100%}
 .illustrate-source{background:#171c23;border:1px solid #2a313b;border-radius:8px;padding:12px 14px;display:flex;flex-direction:column;gap:6px}
 .illustrate-source .markdown-body{font-size:13px;line-height:1.55;color:#d4d8dd;max-height:7.75em;overflow:hidden;-webkit-mask-image:linear-gradient(#000 60%,transparent);mask-image:linear-gradient(#000 60%,transparent)}
 .illustrate-source .markdown-body p{color:inherit;font-size:inherit;line-height:inherit}
