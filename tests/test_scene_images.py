@@ -372,6 +372,23 @@ class SceneImageFlowTest(unittest.TestCase):
             self.assertEqual(len(self.references(True)['sceneBases']), 3)
             self.assertIsNone(self.references(False)['sceneBase'])
 
+    def test_earlier_narration_can_be_illustrated_without_the_current_room(self):
+        state = self.prepare()
+        earlier = state['messages'][-1]['id']
+        with server.db() as conn:
+            session = server.active_session(conn, self.save_id)['id']
+            conn.execute("INSERT INTO messages (save_id,session_id,kind,name,body,created_at) VALUES (?,?,'ai','AI-DM',?,'later')",
+                         (self.save_id, session, 'Much later, in a flooded vault.'))
+        files = self.bind_scenes(1)
+        with patch.object(server, 'stored_cartridge_files', return_value=files):
+            self.payload['pilot'] = False
+            self.assertIsNone(self.references(False)['sceneBase'])  # The tracked room describes now, not then.
+            image, provider = self.generate()
+        prompt = provider.call_args.args[0]
+        self.assertEqual(image['source_message_id'], earlier)
+        self.assertNotIn('AUTHORED SCENE', prompt)
+        self.assertNotIn('flooded vault', prompt)
+
     def test_npc_artwork_names_come_from_the_bound_cast(self):
         self.prepare()
         path = f'/api/saves/{self.save_id}/image-references?playerId={self.player}&pilot=true'

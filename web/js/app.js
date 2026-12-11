@@ -1969,6 +1969,14 @@
         controls.querySelector('.read-aloud-stop').onclick=readAloud.stop;
         row.querySelector('.copy-message').after(controls);
       }
+      if(state.identity&&m.kind==='ai'){
+        const illustrate=document.createElement('button');
+        illustrate.type='button';illustrate.className='illustrate-message';
+        illustrate.title='Illustrate this narration';illustrate.setAttribute('aria-label','Illustrate this narration');
+        illustrate.innerHTML='<svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M21 16l-5-5-8 8"/></svg>';
+        illustrate.onclick=()=>openSceneDialog(m);
+        row.querySelector('.message-actions').append(illustrate);
+      }
       if(state.pilot&&state.identity&&m.kind==='ai'){
         const inspect=document.createElement('button');
         inspect.type='button';inspect.className='inspect-message';
@@ -2825,14 +2833,15 @@
   };
   const renderScenePreview=dialog=>{
     if(!imageDialogActive(dialog))return;
-    const mine=dialog.images.filter(i=>i.player_id===dialog.playerId);
+    // Drafts of other narrations stay with those messages; open Illustrate there to see them.
+    const mine=dialog.images.filter(i=>i.player_id===dialog.playerId&&i.source_message_id===dialog.sourceId);
     const drafts=mine.filter(i=>i.status==='draft'),failed=mine.filter(i=>i.status==='failed');
     const generating=dialog.images.find(i=>i.status==='generating');
     const ownBusy=dialog.submitting||generating?.player_id===dialog.playerId;
     if(!drafts.some(d=>d.id===dialog.selectedId))dialog.selectedId=drafts.at(-1)?.id||null;
     const selected=drafts.find(d=>d.id===dialog.selectedId);
     const latest=state.save.messages.findLast(m=>m.kind==='ai');
-    $('sceneSourceNotice').textContent=latest?.id!==dialog.sourceId?'The story has moved on. This window still illustrates the narration shown. Reopen it to use the latest narration.':'';
+    $('sceneSourceNotice').textContent=dialog.wasLatest&&latest?.id!==dialog.sourceId?'The story has moved on. This window still illustrates the narration shown. Reopen it to use the latest narration.':'';
     const problem=sceneProblem(dialog);
     const key=JSON.stringify([dialog.images,dialog.selectedId,dialog.submitting,dialog.acting,problem,!!state.save.sessions.at(-1)?.ended_at]);
     if(dialog.rendered===key)return;
@@ -2913,10 +2922,11 @@
       syncSceneSettings(dialog);
     }catch(error){if(imageDialogActive(dialog))$('sceneNpcs').innerHTML='<p class="illustrate-hint">Could not load NPC artwork. Reopen this window to retry.</p>';}
   };
-  $('illustrateScene').onclick=async()=>{
-    if(!state.identity||!state.save)return;
-    const source=state.save.messages.findLast(m=>m.kind==='ai');if(!source)return;
-    const dialog={saveId:state.save.save.id,playerId:state.identity,sourceId:source.id,pilot:state.pilot,images:[],submitting:false,acting:false,polling:false,rendered:null,
+  // Opens for the latest narration from Tools, or for any AI-DM message from its Illustrate button.
+  const openSceneDialog=async source=>{
+    if(!state.identity||!state.save||source?.kind!=='ai')return;
+    const wasLatest=state.save.messages.findLast(m=>m.kind==='ai')?.id===source.id;
+    const dialog={saveId:state.save.save.id,playerId:state.identity,sourceId:source.id,wasLatest,pilot:state.pilot,images:[],submitting:false,acting:false,polling:false,rendered:null,
       camera:'pov',characters:new Set(state.save.players.filter(p=>p.portraitUrl).map(p=>p.id)),npcs:new Set(),npcGroups:[],presets:new Set(),selectedId:null};
     sceneDialog=dialog;
     modal(`<div id="sceneImageDialog" role="dialog" aria-modal="true" aria-labelledby="sceneImageTitle">
@@ -2924,7 +2934,7 @@
       <div class="illustrate-body">
         <div class="illustrate-settings">
           <section>
-            <div class="illustrate-label"><h4 class="illustrate-heading">Scene</h4><span class="illustrate-meta">Latest AI-DM narration · ${esc(sceneTime(source.created_at))}</span></div>
+            <div class="illustrate-label"><h4 class="illustrate-heading">Scene</h4><span class="illustrate-meta">${wasLatest?'Latest':'Earlier'} AI-DM narration · ${esc(sceneTime(source.created_at))}</span></div>
             <p id="sceneSourceNotice" class="binding-issue illustrate-hint"></p>
             <div class="illustrate-source"><div id="sceneSourceText" class="markdown-body"></div><button type="button" class="illustrate-link hidden" id="sceneSourceToggle" aria-expanded="false">Show full narration</button></div>
             <div role="radiogroup" aria-label="Camera" class="illustrate-camera">${SCENE_CAMERAS.map(([id,label])=>`<button type="button" role="radio" data-camera="${id}" aria-checked="false">${label}</button>`).join('')}</div>
@@ -2990,6 +3000,7 @@
     loadSceneReferences(dialog);
     try{await refreshSceneImages(dialog);}catch(error){if(imageDialogActive(dialog))$('sceneImageError').textContent=error.message;}
   };
+  $('illustrateScene').onclick=()=>openSceneDialog(state.save?.messages.findLast(m=>m.kind==='ai'));
   document.addEventListener('keydown',event=>{if(event.key==='Escape'&&$('sceneImageDialog')){event.preventDefault();$('sceneImageDialog').querySelector('[data-close]').click();}});
   setInterval(async()=>{
     const dialog=sceneDialog;if(document.hidden||!dialog||!imageDialogActive(dialog)||dialog.polling)return;
