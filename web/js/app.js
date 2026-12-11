@@ -1969,6 +1969,14 @@
         controls.querySelector('.read-aloud-stop').onclick=readAloud.stop;
         row.querySelector('.copy-message').after(controls);
       }
+      if(state.identity&&m.kind==='ai'){
+        const illustrate=document.createElement('button');
+        illustrate.type='button';illustrate.className='illustrate-message';
+        illustrate.title='Illustrate this narration';illustrate.setAttribute('aria-label','Illustrate this narration');
+        illustrate.innerHTML='<svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M21 16l-5-5-8 8"/></svg>';
+        illustrate.onclick=()=>openSceneDialog(m);
+        row.querySelector('.message-actions').append(illustrate);
+      }
       if(state.pilot&&state.identity&&m.kind==='ai'){
         const inspect=document.createElement('button');
         inspect.type='button';inspect.className='inspect-message';
@@ -2722,7 +2730,7 @@
     $('startPromptDetails').classList.toggle('hidden',!state.pilot);
     refreshContextFlag();
     if(!state.pilot){
-      if($('pilotThread')||$('sceneImageDialog')||$('moduleViewerLoading')||$('moduleViewerMessage')||$('moduleValidatorDialog')||$('aiRequestLogDialog')||$('messageDiagnosticsDialog'))$('modalRoot').replaceChildren();
+      if($('pilotThread')||(sceneDialog?.pilot&&$('sceneImageDialog'))||$('moduleViewerLoading')||$('moduleViewerMessage')||$('moduleValidatorDialog')||$('aiRequestLogDialog')||$('messageDiagnosticsDialog'))$('modalRoot').replaceChildren();
       askDialog=null;
       const pilotTools=toolFrames.filter(tool=>!tool.public);
       if(pilotTools.some(tool=>!$(tool.id).classList.contains('hidden')))showTool(null);
@@ -2736,100 +2744,264 @@
     // Pilot-only message actions follow the toggle without waiting for new table activity.
     render();
   };
+  // Illustrate Scene: any player can draft a picture of the latest narration; drafts stay private until shared.
   let sceneDialog=null;
-  const imageDialogActive = dialog => sceneDialog===dialog&&!!$('sceneImageDialog')&&state.pilot&&state.identity===dialog.playerId&&state.save?.save.id===dialog.saveId;
-  const sceneReferenceSelection = () => ({
-    characterIds:$('sceneIncludeCharacters').checked?[...$('sceneCharacters').querySelectorAll('input:checked')].map(input=>input.value):[],
-    npcReferences:[...$('sceneNpcReferences').querySelectorAll('.scene-reference')].filter(row=>row.querySelector('input[type="checkbox"]').checked).map(row=>{const input=row.querySelector('input[type="text"]');return {assetId:row.dataset.assetId,name:input.value.trim()||input.placeholder.replace(/^NPC name$/,'')};}),
-  });
-  const renderSceneImages = dialog => {
+  const imageDialogActive = dialog => sceneDialog===dialog&&!!$('sceneImageDialog')&&(!dialog.pilot||state.pilot)&&state.identity===dialog.playerId&&state.save?.save.id===dialog.saveId;
+  const SCENE_CAMERAS=[['pov','Party view'],['shoulder','Over shoulder'],['wide','Wide shot']];
+  const SCENE_PRESETS=['Lantern light','Mist','Low angle','Torchlit','Ominous'];
+  const SCENE_REFERENCE_LIMIT=8;
+  const sceneTime=iso=>iso?new Date(iso).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}):'';
+  const sceneTile=(data,{img,name,sub})=>`<button type="button" class="scene-tile" ${data} aria-pressed="false">${img?`<img src="${esc(img)}" alt="" loading="lazy">`:'<span class="scene-tile-blank" aria-hidden="true"></span>'}<span class="scene-tile-text"><span class="scene-tile-name">${esc(name)}</span>${sub?`<span class="scene-tile-sub">${esc(sub)}</span>`:''}</span><span class="scene-tile-check" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5L19 7"/></svg></span></button>`;
+  const sceneSelection=dialog=>{
+    const characterIds=dialog.camera==='pov'?[]:state.save.players.filter(p=>p.portraitUrl&&dialog.characters.has(p.id)).map(p=>p.id);
+    const npcReferences=[];
+    for(const group of dialog.npcGroups)if(dialog.npcs.has(group.name))for(const asset of group.assets)npcReferences.push({assetId:asset.id,name:group.name});
+    for(const row of $('sceneOtherList').querySelectorAll('.scene-other'))
+      if(row.querySelector('input[type="checkbox"]').checked)npcReferences.push({assetId:row.dataset.assetId,name:row.querySelector('input[type="text"]').value.trim()});
+    return {characterIds,npcReferences};
+  };
+  // Chosen direction chips follow whatever the player typed.
+  const sceneDirection=dialog=>[$('sceneDirection').value.trim().replace(/[.\s]+$/,''),SCENE_PRESETS.filter(p=>dialog.presets.has(p)).join(', ').toLowerCase()].filter(Boolean).join('. ');
+  // Why Generate cannot run right now, or '' when it can.
+  const sceneProblem=dialog=>{
+    if(!state.save.imageSettings?.enabled)return 'Configure the OpenAI API key on the host, then restart the server.';
+    if(state.save.sessions.at(-1)?.ended_at)return 'Start the next session to illustrate a scene.';
+    const selection=sceneSelection(dialog);
+    if(dialog.camera!=='pov'&&!selection.characterIds.length)return 'Pick at least one party member with a portrait for this camera.';
+    if(selection.characterIds.length+selection.npcReferences.length>SCENE_REFERENCE_LIMIT)return `Choose at most ${SCENE_REFERENCE_LIMIT} references.`;
+    if(selection.npcReferences.some(ref=>!ref.name))return 'Name each selected NPC.';
+    if(sceneDirection(dialog).length>2000)return 'Shorten the visual direction to 2,000 characters.';
+    return '';
+  };
+  const syncSceneSettings=dialog=>{
     if(!imageDialogActive(dialog))return;
-    const busy=dialog.submitting||dialog.images.some(i=>i.status==='generating');
-    const enabled=state.save.imageSettings?.enabled;
-    $('generateScene').disabled=busy||!enabled||!!state.save.sessions.at(-1)?.ended_at;
-    $('sceneDirection').disabled=dialog.submitting;
-    $('sceneReferenceControls').querySelectorAll('input').forEach(input=>input.disabled=dialog.submitting||input.dataset.unavailable==='true');
-    $('sceneImageStatus').textContent=!enabled?'Configure the OpenAI API key on the host, then restart the server.':busy?'Generating a draft… You can close this window and keep playing. Reopen Illustrate Scene to review it.':'One low-quality landscape image per click. Each generation is a paid API request.';
+    const root=$('sceneImageDialog'),locked=dialog.submitting,pov=dialog.camera==='pov';
+    root.querySelectorAll('[data-camera]').forEach(button=>{button.setAttribute('aria-checked',String(button.dataset.camera===dialog.camera));button.tabIndex=button.dataset.camera===dialog.camera?0:-1;button.disabled=locked;});
+    root.querySelectorAll('[data-character]').forEach(button=>{
+      const player=state.save.players.find(p=>p.id===button.dataset.character);
+      button.setAttribute('aria-pressed',String(!pov&&!!player?.portraitUrl&&dialog.characters.has(button.dataset.character)));
+      button.disabled=locked||pov||!player?.portraitUrl;
+    });
+    root.querySelectorAll('[data-npc]').forEach(button=>{button.setAttribute('aria-pressed',String(dialog.npcs.has(button.dataset.npc)));button.disabled=locked;});
+    root.querySelectorAll('[data-preset]').forEach(button=>{button.setAttribute('aria-pressed',String(dialog.presets.has(button.dataset.preset)));button.disabled=locked;});
+    $('sceneOtherList').querySelectorAll('input').forEach(input=>input.disabled=locked);
+    $('sceneDirection').disabled=locked;
+    $('sceneBase').disabled=locked;
+    const base=dialog.pilot?$('sceneBase').value:(dialog.hasSceneBase?'default':'none');
+    $('sceneBaseHint').textContent=!base||base==='none'?'':dialog.pilot&&$('sceneBase').selectedOptions[0]?.closest('optgroup')?.label==='Other areas'
+      ?'Pilot Mode only. This view is not where the party is tracked and may show what they have not seen.'
+      :"Starts from this room's authored view in the cartridge, as Scene Viewer does, then applies the narration.";
+    const selection=sceneSelection(dialog),refs=selection.characterIds.length+selection.npcReferences.length;
+    $('sceneRefCount').textContent=`${refs} / ${SCENE_REFERENCE_LIMIT} references`;
+    $('sceneRefCount').classList.toggle('over',refs>SCENE_REFERENCE_LIMIT);
+    const portraits=state.save.players.some(p=>p.portraitUrl);
+    $('sceneCameraHint').textContent=pov?'Party view shows what the party sees, so the party stays off-camera.'
+      :!portraits?'Upload a portrait from the party list to put a character in the frame.'
+      :!selection.characterIds.length?'Pick who the camera includes.':'Portraits guide appearance; add clothing or gear in visual direction.';
+    renderScenePreview(dialog);
+  };
+  const resolveSceneImage=async(dialog,id,action)=>{
+    if(!imageDialogActive(dialog)||dialog.acting)return;
+    dialog.acting=true;dialog.rendered=null;renderScenePreview(dialog);
+    try{
+      await request(`saves/${dialog.saveId}/images/${id}/${action}`,{playerId:dialog.playerId});
+      if(action==='share'){
+        const updated=await request('saves/'+dialog.saveId);
+        if(state.save?.save.id===dialog.saveId){state.save=updated;render();}
+        // The shared picture is now in chat behind this window.
+        if(imageDialogActive(dialog)){$('sceneImageDialog').querySelector('[data-close]').click();return;}
+      }
+      await refreshSceneImages(dialog);
+    }catch(error){if(imageDialogActive(dialog))$('sceneImageError').textContent=error.message;}
+    finally{dialog.acting=false;dialog.rendered=null;renderScenePreview(dialog);}
+  };
+  const generateScene=async dialog=>{
+    if(!imageDialogActive(dialog)||dialog.submitting||sceneProblem(dialog))return;
+    const selection=sceneSelection(dialog),direction=sceneDirection(dialog);
+    dialog.submitting=true;$('sceneImageError').textContent='';syncSceneSettings(dialog);
+    try{
+      await request('saves/'+dialog.saveId+'/images',{playerId:dialog.playerId,pilot:dialog.pilot,requestId:newRequestId(),sourceMessageId:dialog.sourceId,camera:dialog.camera,direction,...(dialog.pilot?{sceneBase:$('sceneBase').value}:{}),...selection});
+      dialog.selectedId=null;  // Show the newest draft.
+    }catch(error){if(imageDialogActive(dialog))$('sceneImageError').textContent=error.message;}
+    finally{
+      dialog.submitting=false;
+      if(imageDialogActive(dialog)){try{await refreshSceneImages(dialog);}catch(error){$('sceneImageError').textContent=error.message;}syncSceneSettings(dialog);}
+    }
+  };
+  const sceneButton=(label,className,onclick,disabled=false)=>{
+    const button=document.createElement('button');button.type='button';button.className='btn '+className;button.innerHTML=label;button.disabled=disabled;button.onclick=onclick;return button;
+  };
+  const renderScenePreview=dialog=>{
+    if(!imageDialogActive(dialog))return;
+    // Drafts of other narrations stay with those messages; open Illustrate there to see them.
+    const mine=dialog.images.filter(i=>i.player_id===dialog.playerId&&i.source_message_id===dialog.sourceId);
+    const drafts=mine.filter(i=>i.status==='draft'),failed=mine.filter(i=>i.status==='failed');
+    const generating=dialog.images.find(i=>i.status==='generating');
+    const ownBusy=dialog.submitting||generating?.player_id===dialog.playerId;
+    if(!drafts.some(d=>d.id===dialog.selectedId))dialog.selectedId=drafts.at(-1)?.id||null;
+    const selected=drafts.find(d=>d.id===dialog.selectedId);
     const latest=state.save.messages.findLast(m=>m.kind==='ai');
-    $('sceneSourceNotice').textContent=latest?.id!==dialog.sourceId?'The story has moved on. This request still uses the narration shown below. Reopen this window to use the latest narration.':'';
-    const rows=dialog.images.filter(i=>['draft','generating','failed'].includes(i.status));
-    const key=JSON.stringify(rows)+String(latest?.id)+String(state.save.sessions.at(-1)?.ended_at);
+    $('sceneSourceNotice').textContent=dialog.wasLatest&&latest?.id!==dialog.sourceId?'The story has moved on. This window still illustrates the narration shown. Reopen it to use the latest narration.':'';
+    const problem=sceneProblem(dialog);
+    const key=JSON.stringify([dialog.images,dialog.selectedId,dialog.submitting,dialog.acting,problem,!!state.save.sessions.at(-1)?.ended_at]);
     if(dialog.rendered===key)return;
     dialog.rendered=key;
-    const previews=$('sceneImagePreviews');previews.replaceChildren();
-    for(const item of rows.slice().reverse()){
-      const source=state.save.messages.find(m=>m.id===item.source_message_id);
-      const player=state.save.players.find(p=>p.id===item.player_id);
-      const card=document.createElement('section');card.className='scene-preview';
-      const heading=document.createElement('strong');heading.textContent=`${item.status==='draft'?'Draft illustration':item.status==='failed'?'Image request failed':'Generating illustration'} · ${player?.character||'Player'}`;card.append(heading);
-      const note=document.createElement('p');note.textContent=`Source narration: ${source?new Date(source.created_at).toLocaleString():'earlier narration'}${latest?.id!==item.source_message_id?' · The story has moved on.':''}`;card.append(note);
-      if(item.status==='draft'){
-        const img=document.createElement('img');img.className='scene-image';img.alt='Draft scene illustration';
-        img.src=`/api/saves/${dialog.saveId}/images/${item.id}?playerId=${encodeURIComponent(state.identity)}`;card.append(img);
-      }
-      if(item.error){const error=document.createElement('p');error.className='binding-issue';error.textContent=item.error;card.append(error);}
-      if(item.status==='draft'||item.status==='failed'){
-        const actions=document.createElement('div');actions.className='actions';
-        for(const action of (item.status==='draft'?['share','discard']:['discard'])){
-          const button=document.createElement('button');button.className='btn'+(action==='share'?' primary':'');
-          button.textContent=action==='share'?'Share with Table':'Discard';
-          button.disabled=action==='share'&&!!state.save.sessions.at(-1)?.ended_at;
-          button.onclick=async()=>{
-            if(!imageDialogActive(dialog))return;
-            actions.querySelectorAll('button').forEach(b=>b.disabled=true);
-            try{
-              await request(`saves/${dialog.saveId}/images/${item.id}/${action}`,{playerId:state.identity,pilot:true});
-              await refreshSceneImages(dialog);
-              const updated=await request('saves/'+dialog.saveId);
-              if(state.save?.save.id===dialog.saveId){state.save=updated;render();}
-            }catch(error){if(imageDialogActive(dialog)){$('sceneImageError').textContent=error.message;dialog.rendered=null;renderSceneImages(dialog);}}
-          };actions.append(button);
-        }card.append(actions);
-      }
-      previews.append(card);
+    const imageUrl=item=>`/api/saves/${encodeURIComponent(dialog.saveId)}/images/${encodeURIComponent(item.id)}?playerId=${encodeURIComponent(dialog.playerId)}`;
+    $('scenePreviewMeta').textContent=ownBusy?'Generating…':selected?`Draft ${drafts.indexOf(selected)+1} of ${drafts.length} · ${sceneTime(selected.completed_at||selected.created_at)}`:'No draft yet';
+    const frame=$('sceneFrame');
+    if(ownBusy)frame.innerHTML='<div class="scene-frame-pulse"></div><div class="scene-frame-message"><strong>Painting the scene…</strong><span>This can take up to a minute. You can close this window and keep playing; reopen Illustrate Scene to see the draft.</span></div>';
+    else if(selected){
+      frame.innerHTML=`<img alt="Draft scene illustration" src="${esc(imageUrl(selected))}"><span class="scene-frame-badge">Draft · only you can see this</span>`;
+    }else frame.innerHTML='<div class="scene-frame-message"><svg aria-hidden="true" width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M21 16l-5-5-8 8"/></svg><strong>Your illustration will appear here</strong><span>Pick who is in the frame, then generate. Settings stay on the left so you can tweak and regenerate.</span></div>';
+    const strip=$('sceneDrafts');strip.replaceChildren();strip.classList.toggle('hidden',!drafts.length);
+    drafts.forEach((draft,index)=>{
+      const thumb=document.createElement('button');thumb.type='button';thumb.className='scene-draft-thumb';
+      thumb.setAttribute('aria-pressed',String(draft.id===dialog.selectedId));thumb.setAttribute('aria-label',`Show draft ${index+1}`);
+      thumb.innerHTML=`<img src="${esc(imageUrl(draft))}" alt="">`;
+      thumb.onclick=()=>{dialog.selectedId=draft.id;renderScenePreview(dialog);};
+      strip.append(thumb);
+    });
+    if(drafts.length){
+      const note=document.createElement('span');note.className='illustrate-meta';
+      note.textContent=drafts.length===1?'Draft 1. Regenerating keeps earlier drafts here so you can compare and pick one to share.':`${drafts.length} drafts. Pick one to share; the others stay private until you discard them.`;
+      strip.append(note);
+    }
+    const failures=$('sceneFailures');failures.replaceChildren();
+    for(const item of failed){
+      const row=document.createElement('div');row.className='scene-failure';
+      const text=document.createElement('span');text.textContent='Image request failed. '+(item.error||'');
+      row.append(text,sceneButton('Dismiss','small ghost',()=>resolveSceneImage(dialog,item.id,'discard'),dialog.acting));
+      failures.append(row);
+    }
+    const busy=dialog.submitting||!!generating;
+    const other=generating&&generating.player_id!==dialog.playerId?state.save.players.find(p=>p.id===generating.player_id):null;
+    $('sceneImageStatus').textContent=problem||(generating&&!ownBusy?`${other?.character||'Another player'} is generating an illustration. One image at a time per table.`:'Low quality, landscape · each draft is 1 paid request');
+    const actions=$('sceneActions');actions.replaceChildren();
+    if(selected&&!ownBusy){
+      actions.append(
+        sceneButton('Discard','ghost',()=>resolveSceneImage(dialog,selected.id,'discard'),dialog.acting),
+        sceneButton('<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 5v6h-6"/></svg>Regenerate','',()=>generateScene(dialog),busy||!!problem||dialog.acting),
+        sceneButton('Share with table','primary',()=>resolveSceneImage(dialog,selected.id,'share'),dialog.acting||!!state.save.sessions.at(-1)?.ended_at));
+    }else{
+      const close=sceneButton('Close','',()=>$('sceneImageDialog').querySelector('[data-close]').click());
+      actions.append(close,sceneButton(ownBusy?'Generating…':'Generate draft','primary',()=>generateScene(dialog),busy||!!problem));
     }
   };
   const refreshSceneImages = async dialog => {
     if(!imageDialogActive(dialog))return;
-    const result=await request(`saves/${dialog.saveId}/images?playerId=${encodeURIComponent(state.identity)}`);
+    const result=await request(`saves/${dialog.saveId}/images?playerId=${encodeURIComponent(dialog.playerId)}`);
     if(!imageDialogActive(dialog))return;
-    dialog.images=result.images;renderSceneImages(dialog);
+    dialog.images=result.images;renderScenePreview(dialog);
   };
-  $('illustrateScene').onclick=async()=>{
-    if(!state.pilot||!state.identity||!state.save)return;
-    const source=state.save.messages.findLast(m=>m.kind==='ai');if(!source)return;
-    const dialog={saveId:state.save.save.id,playerId:state.identity,sourceId:source.id,images:[],submitting:false,polling:false,rendered:null};sceneDialog=dialog;
-    modal(`<div id="sceneImageDialog"><h3>Illustrate Scene</h3><p id="sceneSourceNotice" class="binding-issue"></p><details><summary>Source: latest AI-DM narration</summary><div class="scene-source"></div></details><div id="sceneReferenceControls"><p>Default viewpoint: show what the party sees, with player characters off-camera.</p><label class="scene-reference-toggle"><input type="checkbox" id="sceneIncludeCharacters"> Include player characters using their portraits</label><div id="sceneCharacters" class="hidden"></div><details><summary>NPC artwork from cartridge</summary><p class="muted">Select only NPCs already visible in this scene. Names are filled in from the cast or filename; correct any that are wrong. Selected artwork may appear in the shared illustration. Other cartridge content stays private.</p><div id="sceneNpcReferences">Loading artwork…</div></details><p class="muted">Up to 8 references, 20 MB total. Portraits guide appearance; cropped portraits may leave clothing and equipment unspecified. Reference images add to API usage.</p></div><label>Visual direction (optional)<textarea id="sceneDirection" rows="3" maxlength="2000" placeholder="Mood, lighting, or framing, e.g. lantern light, mist, low angle."></textarea></label><p id="sceneImageStatus" role="status" aria-live="polite"></p><p id="sceneImageError" class="binding-issue" role="alert"></p><div class="actions"><button class="btn" data-close>Close</button><button class="btn primary" id="generateScene" disabled>Generate Draft</button></div><div id="sceneImagePreviews"></div></div>`,'wide');
-    $('sceneImageDialog').querySelector('.scene-source').textContent=source.body;
-    $('sceneCharacters').innerHTML=state.save.players.map(player=>`<label class="scene-reference"><input type="checkbox" value="${esc(player.id)}" ${player.portraitUrl?'checked':'disabled data-unavailable="true"'}>${player.portraitUrl?`<img src="${esc(player.portraitUrl)}" alt="">`:''}<span>${esc(player.character)}${player.portraitUrl?'':' — upload a portrait first'}</span></label>`).join('');
-    $('sceneIncludeCharacters').onchange=()=>{$('sceneCharacters').classList.toggle('hidden',!$('sceneIncludeCharacters').checked);};
-    const loadReferences=async()=>{
-      try{
-        const result=await request(`saves/${dialog.saveId}/image-references?playerId=${encodeURIComponent(dialog.playerId)}&pilot=true`);
-        if(!imageDialogActive(dialog))return;
-        $('sceneNpcReferences').innerHTML=result.assets.map(asset=>`<div class="scene-reference" data-asset-id="${esc(asset.id)}"><label class="scene-reference-toggle"><input type="checkbox" aria-label="Use ${esc(asset.path)}"><img src="${esc(asset.url)}" alt="" loading="lazy"><span>${esc(asset.path)}</span></label><input type="text" maxlength="100" value="${esc(asset.name||'')}" placeholder="${esc(asset.name||'NPC name')}" aria-label="NPC name for ${esc(asset.path)}"></div>`).join('')||'<p>No supported artwork found. PNG, JPEG, and WebP images up to 5 MB are supported.</p>';
-        renderSceneImages(dialog);
-      }catch(error){if(imageDialogActive(dialog))$('sceneNpcReferences').textContent='Could not load NPC artwork. Reopen this dialog to retry. Player portraits and party viewpoint are still available.';}
+  const loadSceneReferences=async dialog=>{
+    try{
+      const result=await request(`saves/${dialog.saveId}/image-references?playerId=${encodeURIComponent(dialog.playerId)}&sourceMessageId=${encodeURIComponent(dialog.sourceId)}${dialog.pilot?'&pilot=true':''}`);
+      if(!imageDialogActive(dialog))return;
+      if(result.location)$('sceneLocation').textContent=result.location;
+      // Authored scenes.json room views. Everyone starts from the current room's arrival view;
+      // Pilot Mode may pick later moments or other rooms, which can show what the party has not seen.
+      const bases=result.sceneBases||[],current=bases.filter(b=>b.current),elsewhere=bases.filter(b=>!b.current);
+      const options=list=>list.map(b=>`<option value="${esc(b.id)}">${esc(b.label)}</option>`).join('');
+      $('sceneBase').innerHTML=(current.length?`<optgroup label="Current area">${options(current)}</optgroup>`:'')
+        +(elsewhere.length?`<optgroup label="Other areas">${options(elsewhere)}</optgroup>`:'')+'<option value="none">None: narration only</option>';
+      $('sceneBase').value=result.sceneBase||'none';
+      $('sceneBase').onchange=()=>syncSceneSettings(dialog);
+      dialog.hasSceneBase=!!result.sceneBase;
+      $('sceneBaseRow').classList.toggle('hidden',!dialog.pilot||!bases.length);
+      // Cast members the narration names, one tile per person however many pictures they have.
+      const groups=new Map();
+      for(const asset of result.assets.filter(asset=>asset.inScene)){if(!groups.has(asset.name))groups.set(asset.name,[]);groups.get(asset.name).push(asset);}
+      dialog.npcGroups=[...groups].map(([name,assets])=>({name,assets}));
+      $('sceneNpcs').innerHTML=dialog.npcGroups.map(group=>sceneTile(`data-npc="${esc(group.name)}"`,{img:group.assets[0].url,name:group.name,sub:plural(group.assets.length,'image')})).join('')
+        ||'<p class="illustrate-hint">No cast artwork for anyone this narration names.</p>';
+      // Pilot Mode also offers the rest of the cartridge's artwork, which may show what the party has not met.
+      const others=result.assets.filter(asset=>!asset.inScene);
+      $('sceneOther').classList.toggle('hidden',!dialog.pilot||!others.length);
+      $('sceneOther').querySelector('summary').textContent=`Other cartridge NPCs and maps (${others.length})`;
+      $('sceneOtherList').innerHTML=others.map(asset=>`<div class="scene-other" data-asset-id="${esc(asset.id)}"><label><input type="checkbox" aria-label="Use ${esc(asset.path)}"><img src="${esc(asset.url)}" alt="" loading="lazy"></label><input type="text" maxlength="100" value="${esc(asset.name||'')}" placeholder="NPC name" aria-label="Name for ${esc(asset.path)}" title="${esc(asset.path)}"></div>`).join('');
+      syncSceneSettings(dialog);
+    }catch(error){if(imageDialogActive(dialog))$('sceneNpcs').innerHTML='<p class="illustrate-hint">Could not load NPC artwork. Reopen this window to retry.</p>';}
+  };
+  // Opens for the latest narration from Tools, or for any AI-DM message from its Illustrate button.
+  const openSceneDialog=async source=>{
+    if(!state.identity||!state.save||source?.kind!=='ai')return;
+    const wasLatest=state.save.messages.findLast(m=>m.kind==='ai')?.id===source.id;
+    const dialog={saveId:state.save.save.id,playerId:state.identity,sourceId:source.id,wasLatest,pilot:state.pilot,images:[],submitting:false,acting:false,polling:false,rendered:null,
+      camera:'pov',characters:new Set(state.save.players.filter(p=>p.portraitUrl).map(p=>p.id)),npcs:new Set(),npcGroups:[],presets:new Set(),selectedId:null};
+    sceneDialog=dialog;
+    modal(`<div id="sceneImageDialog" role="dialog" aria-modal="true" aria-labelledby="sceneImageTitle">
+      <header class="illustrate-head"><h3 id="sceneImageTitle">Illustrate Scene</h3><span id="sceneLocation" class="illustrate-location"></span><button type="button" class="illustrate-close" data-close aria-label="Close"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
+      <div class="illustrate-body">
+        <div class="illustrate-settings">
+          <section>
+            <div class="illustrate-label"><h4 class="illustrate-heading">Scene</h4><span class="illustrate-meta">${wasLatest?'Latest':'Earlier'} AI-DM narration · ${esc(sceneTime(source.created_at))}</span></div>
+            <p id="sceneSourceNotice" class="binding-issue illustrate-hint"></p>
+            <div class="illustrate-source"><div id="sceneSourceText" class="markdown-body"></div><button type="button" class="illustrate-link hidden" id="sceneSourceToggle" aria-expanded="false">Show full narration</button></div>
+            <div role="radiogroup" aria-label="Camera" class="illustrate-camera">${SCENE_CAMERAS.map(([id,label])=>`<button type="button" role="radio" data-camera="${id}" aria-checked="false">${label}</button>`).join('')}</div>
+            <p id="sceneCameraHint" class="illustrate-hint" aria-live="polite"></p>
+            <div id="sceneBaseRow" class="illustrate-base hidden"><label for="sceneBase" class="illustrate-sub">Room view</label><select id="sceneBase"></select></div>
+            <p id="sceneBaseHint" class="illustrate-hint"></p>
+          </section>
+          <section>
+            <div class="illustrate-label"><h4 class="illustrate-heading">In the frame</h4><span id="sceneRefCount" class="illustrate-meta"></span></div>
+            <span class="illustrate-sub">Party</span>
+            <div class="illustrate-tiles">${state.save.players.map(p=>sceneTile(`data-character="${esc(p.id)}"`,{img:p.portraitUrl,name:p.character,sub:p.portraitUrl?'':'No portrait yet'})).join('')}</div>
+            <span class="illustrate-sub">NPCs in this scene</span>
+            <div class="illustrate-tiles" id="sceneNpcs"><p class="illustrate-hint">Loading artwork…</p></div>
+            <details id="sceneOther" class="illustrate-more hidden"><summary></summary><p class="illustrate-hint">Pilot Mode only. Pick artwork of NPCs already in view and correct any guessed name. Chosen artwork may appear in the shared picture.</p><div id="sceneOtherList"></div></details>
+          </section>
+          <section>
+            <label for="sceneDirection" class="illustrate-heading">Visual direction <span>(optional)</span></label>
+            <textarea id="sceneDirection" rows="3" maxlength="2000" placeholder="Mood, lighting or framing"></textarea>
+            <div class="illustrate-chips">${SCENE_PRESETS.map(label=>`<button type="button" data-preset="${esc(label)}" aria-pressed="false">${esc(label)}</button>`).join('')}</div>
+          </section>
+        </div>
+        <div class="illustrate-preview">
+          <div class="illustrate-label"><h4 class="illustrate-heading">Preview</h4><span id="scenePreviewMeta" class="illustrate-meta"></span></div>
+          <div id="sceneFrame" class="scene-frame"></div>
+          <div id="sceneDrafts" class="illustrate-drafts hidden"></div>
+          <div id="sceneFailures"></div>
+          <p id="sceneImageError" class="binding-issue illustrate-hint" role="alert"></p>
+          <footer class="illustrate-foot"><p id="sceneImageStatus" role="status" aria-live="polite"></p><div id="sceneActions" class="illustrate-actions"></div></footer>
+        </div>
+      </div></div>`,'illustrate');
+    const sourceBox=$('sceneSourceText');
+    sourceBox.innerHTML=TableForgeMarkdown.render(source.body);
+    requestAnimationFrame(()=>$('sceneSourceToggle')?.classList.toggle('hidden',sourceBox.scrollHeight<=sourceBox.clientHeight+2));
+    $('sceneSourceToggle').onclick=()=>{
+      const open=sourceBox.parentElement.classList.toggle('expanded');
+      $('sceneSourceToggle').textContent=open?'Show less':'Show full narration';
+      $('sceneSourceToggle').setAttribute('aria-expanded',String(open));
     };
-    loadReferences();
-    $('generateScene').onclick=async()=>{
-      if(!imageDialogActive(dialog)||dialog.submitting)return;
-      const selection=sceneReferenceSelection();
-      if($('sceneIncludeCharacters').checked&&!selection.characterIds.length){$('sceneImageError').textContent='Select a player character with an uploaded portrait, or turn off Include player characters.';return;}
-      if(selection.characterIds.length+selection.npcReferences.length>8||selection.npcReferences.some(ref=>!ref.name)){$('sceneImageError').textContent='Choose at most 8 references and name each selected NPC.';return;}
-      dialog.submitting=true;const direction=$('sceneDirection').value;
-      $('sceneImageError').textContent='';renderSceneImages(dialog);
-      try{
-        const requestId=newRequestId();
-        await request('saves/'+dialog.saveId+'/images',{playerId:dialog.playerId,pilot:true,requestId,sourceMessageId:dialog.sourceId,direction,...selection});
-      }catch(error){if(imageDialogActive(dialog))$('sceneImageError').textContent=error.message;}
-      finally{
-        dialog.submitting=false;
-        if(imageDialogActive(dialog)){try{await refreshSceneImages(dialog);}catch(error){$('sceneImageError').textContent=error.message;}renderSceneImages(dialog);}
-      }
-    };
+    const root=$('sceneImageDialog');
+    root.addEventListener('click',event=>{
+      const target=event.target.closest('[data-camera],[data-character],[data-npc],[data-preset]');
+      if(!target||target.disabled||!imageDialogActive(dialog))return;
+      const toggle=(set,value)=>set.has(value)?set.delete(value):set.add(value);
+      if(target.dataset.camera)dialog.camera=target.dataset.camera;
+      else if(target.dataset.character)toggle(dialog.characters,target.dataset.character);
+      else if(target.dataset.npc)toggle(dialog.npcs,target.dataset.npc);
+      else toggle(dialog.presets,target.dataset.preset);
+      syncSceneSettings(dialog);
+    });
+    // Arrow keys move between camera choices, as in any radio group.
+    root.querySelector('.illustrate-camera').addEventListener('keydown',event=>{
+      const step={ArrowRight:1,ArrowDown:1,ArrowLeft:-1,ArrowUp:-1}[event.key];
+      if(!step||dialog.submitting)return;
+      event.preventDefault();
+      const ids=SCENE_CAMERAS.map(([id])=>id);
+      dialog.camera=ids[(ids.indexOf(dialog.camera)+step+ids.length)%ids.length];
+      syncSceneSettings(dialog);
+      root.querySelector(`[data-camera="${dialog.camera}"]`).focus();
+    });
+    $('sceneDirection').oninput=()=>syncSceneSettings(dialog);
+    $('sceneOtherList').addEventListener('input',()=>syncSceneSettings(dialog));
+    syncSceneSettings(dialog);
+    loadSceneReferences(dialog);
     try{await refreshSceneImages(dialog);}catch(error){if(imageDialogActive(dialog))$('sceneImageError').textContent=error.message;}
   };
+  $('illustrateScene').onclick=()=>openSceneDialog(state.save?.messages.findLast(m=>m.kind==='ai'));
+  document.addEventListener('keydown',event=>{if(event.key==='Escape'&&$('sceneImageDialog')){event.preventDefault();$('sceneImageDialog').querySelector('[data-close]').click();}});
   setInterval(async()=>{
     const dialog=sceneDialog;if(document.hidden||!dialog||!imageDialogActive(dialog)||dialog.polling)return;
     dialog.polling=true;

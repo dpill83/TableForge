@@ -32,6 +32,7 @@ class SceneImageFlowTest(unittest.TestCase):
         state = self.api(f'/api/saves/{save_id}/advance', {})
         self.save_id = save_id
         self.player = state['players'][0]['id']
+        self.other = state['players'][1]['id']
         self.image_path = f'/api/saves/{save_id}/images'
         self.payload = {'requestId': str(uuid.uuid4()), 'playerId': self.player, 'pilot': True,
                         'sourceMessageId': state['messages'][-1]['id'], 'direction': 'Warm torchlight.'}
@@ -159,11 +160,12 @@ class SceneImageFlowTest(unittest.TestCase):
         self.assertEqual(state['save']['beat'], moved['save']['beat'])
         self.assertEqual(state['players'], moved['players'])
 
-    def test_validates_pilot_source_player_and_key_before_provider(self):
+    def test_validates_source_player_camera_and_key_before_provider(self):
         self.prepare()
         with patch.object(scene_images, 'generate') as provider:
-            for changes in ({'pilot': False}, {'sourceMessageId': -1}, {'playerId': 'missing'},
-                            {'requestId': '../bad'}, {'direction': 'x'*2001}):
+            for changes in ({'sourceMessageId': -1}, {'playerId': 'missing'},
+                            {'requestId': '../bad'}, {'direction': 'x'*2001}, {'camera': 'fisheye'},
+                            {'camera': 'pov', 'characterIds': [self.player]}, {'camera': 'wide'}):
                 self.api_error(self.image_path, dict(self.payload, **changes))
             with patch.dict(os.environ, {'TABLEFORGE_OPENAI_API_KEY': ''}):
                 self.assertIn('API_KEY', self.api_error(self.image_path, self.payload)['error'])
@@ -195,21 +197,106 @@ class SceneImageFlowTest(unittest.TestCase):
         self.assertEqual(restored['messages'], before['messages'])
         self.assertEqual(restored['save']['beat'], before['save']['beat'])
 
-    def test_npc_artwork_is_pilot_only_and_explicitly_selected(self):
+    def test_any_player_illustrates_and_drafts_stay_with_their_author(self):
+        before = self.prepare()
+        self.payload['pilot'] = False
+        image, provider = self.generate()
+        self.assertEqual(image['status'], 'draft')
+        self.assertEqual(image['player_id'], self.player)
+        # Another player sees neither the draft nor its picture, and cannot share or discard it.
+        self.assertEqual(self.api(self.image_path+'?playerId='+self.other)['images'], [])
+        with self.assertRaises(urllib.error.HTTPError):
+            urllib.request.urlopen(self.base+self.image_path+'/'+image['id']+'?playerId='+self.other)
+        for action in ('share', 'discard'):
+            error = self.api_error(self.image_path+'/'+image['id']+'/'+action, dict(self.payload, playerId=self.other))
+            self.assertIn('Only the player', error['error'])
+        self.api(self.image_path+'/'+image['id']+'/share', self.payload)
+        state = self.api(f'/api/saves/{self.save_id}')
+        self.assertEqual(len(state['messages']), len(before['messages'])+1)
+        self.assertEqual(state['messages'][-1]['player_id'], self.player)
+        # Once shared, everyone sees it.
+        self.assertEqual([i['status'] for i in self.api(self.image_path+'?playerId='+self.other)['images']], ['shared'])
+        with urllib.request.urlopen(self.base+self.image_path+'/'+image['id']) as response:
+            self.assertEqual(response.read(), JPEG)
+
+    def test_other_players_see_that_an_image_is_generating(self):
+        self.prepare()
+        with server.db() as conn:
+            conn.execute("""INSERT INTO scene_images (id,save_id,session_id,player_id,source_message_id,direction,prompt,
+                            model,quality,size,status,created_at) SELECT 'busy',save_id,session_id,?,id,'','p','m','low',
+                            'small','generating','today' FROM messages WHERE id=?""", (self.player, self.payload['sourceMessageId']))
+        rows = self.api(self.image_path+'?playerId='+self.other)['images']
+        self.assertEqual([(row['id'], row['status']) for row in rows], [('busy', 'generating')])
+        busy = dict(self.payload, playerId=self.other, pilot=False)
+        self.assertIn('already generating', self.api_error(self.image_path, busy)['error'])
+
+    def test_camera_frames_the_selected_characters(self):
+        self.prepare()
+        with server.db() as conn:
+            conn.execute("INSERT INTO player_portraits VALUES (?,?,'image/jpeg',?,'today')",
+                         (self.player, self.save_id, JPEG))
+        self.payload.update(camera='shoulder', characterIds=[self.player])
+        _, provider = self.generate()
+        self.assertIn('Over-the-shoulder framing', provider.call_args.args[0])
+        self.payload.update(camera='wide', requestId=str(uuid.uuid4()))
+        _, provider = self.generate()
+        self.assertIn('Wide shot', provider.call_args.args[0])
+        self.payload.update(camera='pov', characterIds=[], requestId=str(uuid.uuid4()))
+        _, provider = self.generate()
+        self.assertIn('First-person point of view', provider.call_args.args[0])
+
+    def test_players_see_artwork_of_npcs_the_narration_names(self):
+        self.prepare()
+        source = self.payload['sourceMessageId']
+        with server.db() as conn:
+            # A shared surname must not also unlock Mira Yalonda's artwork.
+            conn.execute('UPDATE messages SET body=? WHERE id=?', ('Celesta Yalonda waves you closer.', source))
+        cast = {'cast': [{'name': 'Celesta Yalonda'}, {'name': 'Faith Sharpe'}, {'name': 'Mira Yalonda'}]}
+        files = {'npc/celesta-yalonda.jpg': JPEG, 'npc/celesta-yalonda-2.jpg': JPEG,
+                 'npc/faith-sharpe.jpg': JPEG[:-2]+b'later'+JPEG[-2:],
+                 'npc/mira-yalonda.jpg': JPEG[:-2]+b'sister'+JPEG[-2:], 'cast.json': json.dumps(cast).encode()}
+        resources = dict(self.api(f'/api/saves/{self.save_id}')['cartridge']['resources'], **{'cast.json': 'cast.json'})
+        with server.db() as conn:
+            conn.execute('UPDATE saves SET resource_bindings=? WHERE id=?', (json.dumps(resources), self.save_id))
+        path = f'/api/saves/{self.save_id}/image-references?playerId={self.other}'
+        with patch.object(server, 'stored_cartridge_files', return_value=files):
+            self.assertIn('narration', self.api_error(path)['error'])
+            listing = self.api(path+f'&sourceMessageId={source}')
+            self.assertIsNone(listing['location'])
+            self.assertEqual(sorted(a['path'] for a in listing['assets']), ['npc/celesta-yalonda-2.jpg', 'npc/celesta-yalonda.jpg'])
+            self.assertTrue(all(a['inScene'] and a['name'] == 'Celesta Yalonda' for a in listing['assets']))
+            with urllib.request.urlopen(self.base+listing['assets'][0]['url']) as response:
+                self.assertEqual(response.read(), JPEG)
+            pilot = self.api(path+f'&sourceMessageId={source}&pilot=true')['assets']
+            faith = next(a for a in pilot if a['name'] == 'Faith Sharpe')
+            self.assertFalse(faith['inScene'])
+            with self.assertRaises(urllib.error.HTTPError):  # Not without Pilot Mode.
+                urllib.request.urlopen(self.base+faith['url'].replace('&pilot=true', ''))
+            celesta = listing['assets'][0]
+            refs = [{'assetId': celesta['id'], 'name': 'Somebody else'}]
+            self.payload.update(playerId=self.other, pilot=False, npcReferences=refs)
+            _, provider = self.generate()
+            self.assertEqual([r['label'] for r in provider.call_args.args[2]], ['Celesta Yalonda'])
+            self.payload.update(requestId=str(uuid.uuid4()), npcReferences=[{'assetId': faith['id'], 'name': 'Faith'}])
+            with patch.object(scene_images, 'generate') as unused:
+                self.api_error(self.image_path, self.payload)
+                unused.assert_not_called()
+
+    def test_npc_artwork_beyond_the_narration_is_pilot_only_and_explicitly_selected(self):
         self.prepare()
         path = f'/api/saves/{self.save_id}/image-references'
         query = '?playerId=' + self.player
         files = {'npc/guide.jpg': JPEG, 'npc/secret-villain.jpg': JPEG[:-2]+b'secret'+JPEG[-2:],
                  'module.md': b'Secret story', 'invalid.png': b'not an image'}
         with patch.object(server, 'stored_cartridge_files', return_value=files):
-            self.assertIn('Pilot', self.api_error(path+query)['error'])
+            self.assertEqual(self.api(path+query+f'&sourceMessageId={self.payload["sourceMessageId"]}')['assets'], [])
             assets = self.api(path+query+'&pilot=true')['assets']
             self.assertEqual(len(assets), 2)
             asset = next(asset for asset in assets if asset['path'] == 'npc/guide.jpg')
             self.assertEqual(asset['name'], 'Guide')
             with urllib.request.urlopen(self.base+asset['url']) as response:
                 self.assertEqual(response.read(), JPEG)
-            self.assertIn('Pilot', self.api_error(asset['url'].replace('&pilot=true', ''))['error'])
+            self.assertIn('narration', self.api_error(asset['url'].replace('&pilot=true', ''))['error'])
             self.payload['npcReferences'] = [{'assetId': asset['id'], 'name': 'Our guide'}]
             image, provider = self.generate()
             prompt, model, references = provider.call_args.args
@@ -220,6 +307,87 @@ class SceneImageFlowTest(unittest.TestCase):
             # Choosing an illustration reference does not reveal cartridge assets/maps.
             with server.db() as conn:
                 self.assertEqual(conn.execute('SELECT count(*) FROM revealed_assets').fetchone()[0], 0)
+
+    def bind_scenes(self, location):
+        scenes = {'scenes': [{'roomNumber': 1,
+                              'reveal1': {'prompt': 'Brick vault, locked oak grate north, two silvered figures.', 'safe': True},
+                              'reveal2': {'prompt': 'The figures draw swords.', 'trigger': 'Someone tries the grate.'}},
+                             {'roomNumber': 2, 'reveal1': {'prompt': 'Another room entirely.', 'safe': True}}]}
+        with server.db() as conn:
+            bindings = json.loads(conn.execute('SELECT c.resources FROM saves s JOIN cartridges c ON c.id=s.cartridge_id '
+                                               'WHERE s.id=?', (self.save_id,)).fetchone()[0])
+            conn.execute('UPDATE saves SET location=?, resource_bindings=? WHERE id=?',
+                         (location, json.dumps({**bindings, 'scenes.json': 'scenes.json'}), self.save_id))
+        return {'scenes.json': json.dumps(scenes).encode()}
+
+    def references(self, pilot):
+        return self.api(f'/api/saves/{self.save_id}/image-references?playerId={self.player}'
+                        f'&sourceMessageId={self.payload["sourceMessageId"]}' + ('&pilot=true' if pilot else ''))
+
+    def test_authored_room_view_is_the_default_base_for_everyone(self):
+        self.prepare()
+        files = self.bind_scenes(1)
+        with patch.object(server, 'stored_cartridge_files', return_value=files):
+            player = self.references(False)
+            self.assertEqual(player['sceneBases'], [])  # Labels name cartridge areas, so Pilot Mode only.
+            self.assertEqual(player['sceneBase'], '1:reveal1')
+            self.payload['pilot'] = False
+            image, provider = self.generate()
+            prompt = provider.call_args.args[0]
+            self.assertIn('AUTHORED SCENE FOR THE CURRENT ROOM', prompt)
+            self.assertIn('Brick vault, locked oak grate north', prompt)
+            self.assertNotIn('draw swords', prompt)
+            self.assertNotIn('Another room entirely', prompt)
+            self.assertNotIn('Earlier public table conversation', prompt)
+            # Without Pilot Mode, later moments and other rooms are refused before the paid request.
+            for choice in ('1:reveal2', '2:reveal1'):
+                self.payload.update(requestId=str(uuid.uuid4()), sceneBase=choice)
+                with patch.object(scene_images, 'generate') as unused:
+                    self.assertIn('not available', self.api_error(self.image_path, self.payload)['error'])
+                    unused.assert_not_called()
+            self.payload.update(requestId=str(uuid.uuid4()), sceneBase='none')
+            image, provider = self.generate()
+            self.assertNotIn('AUTHORED SCENE', provider.call_args.args[0])
+
+    def test_pilot_may_pick_later_moments_and_other_rooms(self):
+        self.prepare()
+        files = self.bind_scenes(1)
+        with patch.object(server, 'stored_cartridge_files', return_value=files):
+            bases = self.references(True)['sceneBases']
+            self.assertEqual([(b['id'], b['current']) for b in bases],
+                             [('1:reveal1', True), ('1:reveal2', True), ('2:reveal1', False)])
+            self.assertIn('Someone tries the grate.', bases[1]['label'])
+            self.assertNotIn('prompt', bases[0])  # Authored text stays on the server.
+            self.payload['sceneBase'] = '2:reveal1'
+            image, provider = self.generate()
+            self.assertIn('Another room entirely', provider.call_args.args[0])
+            self.payload.update(requestId=str(uuid.uuid4()), sceneBase='9:reveal1')
+            with patch.object(scene_images, 'generate') as unused:
+                self.assertIn('not available', self.api_error(self.image_path, self.payload)['error'])
+                unused.assert_not_called()
+        # Before the party reaches a tracked room there is no default, but Pilot Mode can still pick one.
+        files = self.bind_scenes(None)
+        with patch.object(server, 'stored_cartridge_files', return_value=files):
+            self.assertIsNone(self.references(True)['sceneBase'])
+            self.assertEqual(len(self.references(True)['sceneBases']), 3)
+            self.assertIsNone(self.references(False)['sceneBase'])
+
+    def test_earlier_narration_can_be_illustrated_without_the_current_room(self):
+        state = self.prepare()
+        earlier = state['messages'][-1]['id']
+        with server.db() as conn:
+            session = server.active_session(conn, self.save_id)['id']
+            conn.execute("INSERT INTO messages (save_id,session_id,kind,name,body,created_at) VALUES (?,?,'ai','AI-DM',?,'later')",
+                         (self.save_id, session, 'Much later, in a flooded vault.'))
+        files = self.bind_scenes(1)
+        with patch.object(server, 'stored_cartridge_files', return_value=files):
+            self.payload['pilot'] = False
+            self.assertIsNone(self.references(False)['sceneBase'])  # The tracked room describes now, not then.
+            image, provider = self.generate()
+        prompt = provider.call_args.args[0]
+        self.assertEqual(image['source_message_id'], earlier)
+        self.assertNotIn('AUTHORED SCENE', prompt)
+        self.assertNotIn('flooded vault', prompt)
 
     def test_npc_artwork_names_come_from_the_bound_cast(self):
         self.prepare()
@@ -388,9 +556,55 @@ class RecentSettingTest(unittest.TestCase):
         self.assertIn('Caravaggio steps forward.', shown)
         self.assertIn('roster', shown)
 
+    def test_camera_framing_only_applies_when_characters_are_shown(self):
+        shoulder = scene_images.prompt_for('A door.', '', characters=['Ana'], party=['Ana'], camera='shoulder')
+        self.assertIn('Over-the-shoulder framing', shoulder)
+        self.assertNotIn('Over-the-shoulder', scene_images.prompt_for('A door.', '', party=['Ana'], camera='shoulder'))
+
+    def test_named_cast_finds_full_names_and_distinctive_parts(self):
+        named = lambda text, *names: scene_images.named_cast(text, names)
+        self.assertEqual(named('celesta yalonda smiles.', 'Celesta Yalonda'), {'Celesta Yalonda'})
+        self.assertEqual(named('Celesta waves.', 'Celesta Yalonda'), {'Celesta Yalonda'})
+        self.assertEqual(named('Brann frowns.', 'Old Brann'), {'Old Brann'})
+        self.assertEqual(named('The old man frowns.', 'Old Brann'), set())
+        self.assertEqual(named('The Captain salutes.', 'Captain Vex'), set())
+        self.assertEqual(named('A celesta-blue sky.', 'Celesta Yalonda'), set())
+        self.assertEqual(named('', 'Celesta'), set())
+
+    def test_named_cast_never_unlocks_someone_by_a_shared_part(self):
+        cast = ['Celesta Yalonda', 'Faith Yalonda', 'Sybil', 'Sybil Peti']
+        self.assertEqual(scene_images.named_cast('Celesta Yalonda waves you closer.', cast), {'Celesta Yalonda'})
+        self.assertEqual(scene_images.named_cast('A Yalonda waves.', cast), set())
+        self.assertEqual(scene_images.named_cast('Faith nods to Celesta.', cast), {'Celesta Yalonda', 'Faith Yalonda'})
+        self.assertEqual(scene_images.named_cast('Sybil Peti counts coins.', cast), {'Sybil Peti'})
+        self.assertEqual(scene_images.named_cast('Sybil Peti greets Sybil.', cast), {'Sybil Peti', 'Sybil'})
+
     def test_without_party_collapses_name_lists_and_possessives(self):
         party = ['Ana', 'Bo', 'Cy']
         self.assertEqual(scene_images.without_party("Ana, Bo, and Cy wait. Celesta eyes Bo's pack.", party),
                          "You wait. Celesta eyes your pack.")
         self.assertEqual(scene_images.without_party('Banana bread for Anabel.', party), 'Banana bread for Anabel.')
         self.assertEqual(scene_images.without_party('Text', []), 'Text')
+
+    def test_authored_scenes_lists_reveals_in_order_and_skips_junk(self):
+        document = {'scenes': [{'roomNumber': 3, 'reveal10': {'prompt': 'ten'}, 'reveal2': {'prompt': 'two', 'trigger': 'x'},
+                                'reveal1': {'prompt': 'one'}, 'reveal3': None, 'reveal4': {'prompt': ' '}, 'notes': {'prompt': 'n'}},
+                               {'roomNumber': True}, 'junk', {'roomNumber': 3}]}
+        views = scene_images.authored_scenes(document, 3)
+        self.assertEqual([v['id'] for v in views], ['reveal1', 'reveal2', 'reveal10'])
+        self.assertEqual([v['safe'] for v in views], [True, False, False])
+        self.assertFalse(scene_images.authored_scenes({'scenes': [{'roomNumber': 1, 'reveal1': {'prompt': 'p', 'safe': False}}]}, 1)[0]['safe'])
+        self.assertEqual(scene_images.authored_scenes(document, 4), [])
+        self.assertEqual(scene_images.authored_scenes(None, 3), [])
+        self.assertEqual(scene_images.authored_rooms(document), [3])
+        self.assertEqual(scene_images.authored_rooms({'scenes': 'bad'}), [])
+
+    def test_cameras_with_party_members_keep_the_authored_room(self):
+        prompt = scene_images.prompt_for('Caravaggio steps in.', '', characters=['Caravaggio'], party=['Caravaggio'],
+                                         camera='shoulder', base='Brick vault.')
+        self.assertIn('Over-the-shoulder framing', prompt)
+        self.assertIn('overrides the authored first-person viewpoint', prompt)
+        self.assertIn('Brick vault.', prompt)
+        pov = scene_images.prompt_for('Caravaggio steps in.', '', party=['Caravaggio'], camera='pov', base='Brick vault.')
+        self.assertNotIn('Caravaggio', pov)
+        self.assertIn('First-person point of view', pov)
