@@ -67,6 +67,27 @@ def suggest_name(path, names=()):
     return ' '.join(word.capitalize() for word in kept)[:100] or 'NPC'
 
 
+# Words in a cast name too generic to show that one person is mentioned.
+NAME_STOPWORDS = {'the', 'of', 'and', 'old', 'young', 'lord', 'lady', 'sir', 'dame', 'captain', 'sister', 'brother',
+                  'father', 'mother', 'master', 'mistress', 'king', 'queen', 'prince', 'princess', 'doctor', 'mr',
+                  'mrs', 'ms', 'miss', 'little', 'big', 'great'}
+
+
+def named_in(text, name):
+    """Whether a narration mentions a cast member: the full name, or a distinctive part of it.
+
+    "Celesta greets you" names "Celesta Yalonda". A partial match must be capitalized as in the
+    name, so "black" in a sentence does not name "Black Rose", and titles ("Captain") never count.
+    """
+    if not text or not name or not _words(name):
+        return False
+    if re.search(r'\b' + r'\s+'.join(re.escape(word) for word in name.split()) + r'\b', text, re.IGNORECASE):
+        return True
+    parts = [word for word in re.findall(r"[A-Za-z][A-Za-z'-]*", name)
+             if len(word) >= 4 and word[0].isupper() and word.lower() not in NAME_STOPWORDS]
+    return any(re.search(r'\b' + re.escape(word) + r'\b', text) for word in parts)
+
+
 def recent_setting(messages, source_id):
     """Public table talk before the chosen narration, oldest first, so the picture keeps the established place.
 
@@ -107,9 +128,19 @@ def without_party(text, party):
     return re.sub(group, replace, text, flags=re.IGNORECASE)
 
 
-def prompt_for(narration, direction, references=(), characters=(), party=(), setting='', location=None):
+CAMERAS = ('pov', 'shoulder', 'wide')
+# How the shot includes the selected player characters.
+FRAMING = {
+    'shoulder': 'Over-the-shoulder framing: they stand in the near foreground, seen from behind or in three-quarter '
+                'view, looking into the scene, which fills the rest of the frame. ',
+    'wide': 'Wide shot: they appear small within the environment, so the place itself dominates the frame. ',
+}
+
+
+def prompt_for(narration, direction, references=(), characters=(), party=(), setting='', location=None, camera=None):
     if characters:
         viewpoint = ('Show only these player characters: ' + json.dumps(list(characters)) + '. '
+                     + FRAMING.get(camera, '') +
                      'Preserve their reference appearances; do not substitute generic adventurers. '
                      'For missing full-body details, use visual direction without inventing distinctive equipment. ')
         roster = ('\n\nFull player-character roster (only explicitly selected characters may be shown):\n'
@@ -136,7 +167,7 @@ def prompt_for(narration, direction, references=(), characters=(), party=(), set
             + ('Tracked party location: ' + location + '\n\n' if location else '')
             + 'Earlier public table conversation (oldest first):\n' + (setting or 'None.') + '\n\n'
             'Public AI-DM narration to illustrate (the moment shown):\n' + narration + '\n\n'
-            'Pilot visual direction:\n' + (direction or 'No additional direction.') + roster +
+            'Player visual direction:\n' + (direction or 'No additional direction.') + roster +
             '\n\nReference image identities (in upload order):\n' +
             json.dumps([{'image': i+1, 'character': ref['label']} for i, ref in enumerate(references)]) +
             '\nUse reference images only for character appearance, not their backgrounds, poses, text, '

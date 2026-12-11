@@ -451,7 +451,7 @@ def package_assets(files, manifest=None, manifest_path=None):
 
 
 def scene_reference_assets(files):
-    """Pilot-selectable artwork, including PNGs not declared in a manifest."""
+    """Cartridge artwork usable as an illustration reference, including PNGs not declared in a manifest."""
     assets = []
     for path, data in sorted(files.items()):
         mime = {'.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
@@ -1603,6 +1603,27 @@ def adventure_for(state):
     return module_context.load(DATA, cartridge['id'], cartridge['resources'])
 
 
+def illustration_references(state, files, source, pilot):
+    """Cartridge artwork offered as references for illustrating one narration.
+
+    Every player may use artwork of cast members the narration names, since the
+    table has already met them. Only Pilot Mode sees the rest, which may show NPCs
+    and places the party has not found.
+    """
+    try:
+        cast = json.loads(files.get(state['cartridge']['resources'].get('cast.json'), b'null'))
+    except ValueError:
+        cast = None
+    names = scene_images.cast_names(cast)
+    offered = []
+    for asset in scene_reference_assets(files):
+        name = scene_images.suggest_name(asset['path'], names)
+        in_scene = bool(source) and name in names and scene_images.named_in(source['body'], name)
+        if pilot or in_scene:
+            offered.append({**asset, 'name': name, 'inScene': in_scene})
+    return offered
+
+
 def scene_location(state, source):
     """The tracked area name for an illustration of the latest narration, else None.
 
@@ -2702,18 +2723,20 @@ class Handler(BaseHTTPRequestHandler):
     def get_images(self, parts):
         save_id = parts[2]
         with LOCK, db() as conn:
+            player_id = parse_qs(urlparse(self.path).query).get('playerId', [None])[0]
             if len(parts) == 4:
-                player_id = parse_qs(urlparse(self.path).query).get('playerId', [None])[0]
-                require_player(snapshot(conn, save_id), player_id)
-                return self.respond({'images': scene_images.list_images(conn, save_id),
-                                     'settings': scene_images.settings()})
-            row = conn.execute('SELECT status,image FROM scene_images WHERE save_id=? AND id=?',
+                player = require_player(snapshot(conn, save_id), player_id)
+                # Drafts and failures stay with the player who asked; everyone sees that one is generating.
+                images = [image for image in scene_images.list_images(conn, save_id)
+                          if image['player_id'] == player['id'] or image['status'] in ('generating', 'shared')]
+                return self.respond({'images': images, 'settings': scene_images.settings()})
+            row = conn.execute('SELECT status,image,player_id FROM scene_images WHERE save_id=? AND id=?',
                                (save_id, parts[4])).fetchone()
             if not row or row['status'] not in ('draft', 'shared') or not row['image']:
                 return self.send_error(404)
             if row['status'] == 'draft':
-                player_id = parse_qs(urlparse(self.path).query).get('playerId', [None])[0]
-                require_player(snapshot(conn, save_id), player_id)
+                if require_player(snapshot(conn, save_id), player_id)['id'] != row['player_id']:
+                    return self.send_error(404)
             content = row['image']
         self.send_response(200)
         self.send_header('Content-Type', 'image/jpeg')
@@ -2762,22 +2785,23 @@ class Handler(BaseHTTPRequestHandler):
         save_id = parts[2]
         query = parse_qs(urlparse(self.path).query)
         player_id = query.get('playerId', [None])[0]
+        pilot = query.get('pilot', ['false'])[0] == 'true'
+        source_id = query.get('sourceMessageId', [''])[0]
         with LOCK, db() as conn:
             state = snapshot(conn, save_id)
             require_player(state, player_id)
-            if query.get('pilot', ['false'])[0] != 'true':
-                raise ValueError('Enable Pilot Mode to inspect cartridge reference artwork.')
+            source = next((m for m in state['messages'] if str(m['id']) == source_id and m['kind'] == 'ai'), None)
+            if not pilot and not source:
+                raise ValueError('Choose an AI-DM narration from this save.')
             files = stored_cartridge_files(state['cartridge']['id'])
-            assets = scene_reference_assets(files)
+            assets = illustration_references(state, files, source, pilot)
             if len(parts) == 4:
-                try:
-                    cast = json.loads(files.get(state['cartridge']['resources'].get('cast.json'), b'null'))
-                except ValueError:
-                    cast = None
-                names = scene_images.cast_names(cast)
-                return self.respond({'assets': [{**asset, 'name': scene_images.suggest_name(asset['path'], names), 'url':
-                    f'/api/saves/{save_id}/image-references/{asset["id"]}?playerId={quote(player_id)}&pilot=true'}
-                    for asset in assets]})
+                suffix = (f'&sourceMessageId={source["id"]}' if source else '') + ('&pilot=true' if pilot else '')
+                return self.respond({
+                    'assets': [{**asset, 'url': f'/api/saves/{save_id}/image-references/{asset["id"]}'
+                                f'?playerId={quote(player_id)}{suffix}'} for asset in assets],
+                    # The tracked area name comes from the cartridge, so only Pilot Mode sees it here.
+                    'location': scene_location(state, source) if pilot and source else None})
             asset = next((asset for asset in assets if asset['id'] == parts[4]), None)
             if not asset:
                 return self.send_error(404)
@@ -2794,8 +2818,7 @@ class Handler(BaseHTTPRequestHandler):
         with LOCK, db() as conn:
             state = snapshot(conn, save_id)
             player = require_player(state, payload.get('playerId'))
-            if payload.get('pilot') is not True:
-                raise ValueError('Enable Pilot Mode to illustrate a scene.')
+            pilot = payload.get('pilot') is True
             try:
                 image_id = str(uuid.UUID(payload.get('requestId', '')))
             except (ValueError, TypeError, AttributeError) as error:
@@ -2827,6 +2850,13 @@ class Handler(BaseHTTPRequestHandler):
                     or len(set(character_ids)) != len(character_ids) or not isinstance(npc_refs, list)
                     or len(character_ids) + len(npc_refs) > scene_images.MAX_REFERENCES):
                 raise ValueError('Choose at most 8 distinct character references.')
+            camera = payload.get('camera')
+            if camera is not None and camera not in scene_images.CAMERAS:
+                raise ValueError('Choose a camera: party view, over the shoulder, or wide shot.')
+            if camera == 'pov' and character_ids:
+                raise ValueError('Party view keeps player characters off-camera. Choose another camera to include them.')
+            if camera in ('shoulder', 'wide') and not character_ids:
+                raise ValueError('Choose at least one player character for this camera.')
             references, characters = [], []
             for character_id in character_ids:
                 character = require_player(state, character_id)
@@ -2838,7 +2868,7 @@ class Handler(BaseHTTPRequestHandler):
                 references.append({'label': character['character'], 'mime': portrait['mime'], 'data': portrait['image']})
             if npc_refs:
                 files = stored_cartridge_files(state['cartridge']['id'])
-                assets = {asset['id']: asset for asset in scene_reference_assets(files)}
+                assets = {asset['id']: asset for asset in illustration_references(state, files, source, pilot)}
                 seen = set()
                 for ref in npc_refs:
                     if (not isinstance(ref, dict) or not isinstance(ref.get('assetId'), str)
@@ -2848,13 +2878,15 @@ class Handler(BaseHTTPRequestHandler):
                     if not asset or ref['assetId'] in seen:
                         raise ValueError('Choose distinct NPC artwork from this cartridge.')
                     seen.add(ref['assetId'])
-                    references.append({'label': ref['name'].strip(), 'mime': asset['mediaType'], 'data': files[asset['path']]})
+                    # Pilot Mode may correct a guessed name; other players use the cast name.
+                    label = ref['name'].strip() if pilot else asset['name']
+                    references.append({'label': label, 'mime': asset['mediaType'], 'data': files[asset['path']]})
             if sum(len(ref['data']) for ref in references) > scene_images.MAX_REFERENCE_BYTES:
                 raise ValueError('Selected reference images exceed 20 MB. Choose fewer images.')
             prompt = scene_images.prompt_for(source['body'], direction.strip(), references, characters,
                                             [member['character'] for member in state['players']],
                                             scene_images.recent_setting(state['messages'], source['id']),
-                                            scene_location(state, source))
+                                            scene_location(state, source), camera)
             conn.execute('''INSERT INTO scene_images
                 (id,save_id,session_id,player_id,source_message_id,direction,prompt,model,quality,size,status,created_at)
                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?)''',
@@ -2883,11 +2915,11 @@ class Handler(BaseHTTPRequestHandler):
         with LOCK, db() as conn:
             state = snapshot(conn, save_id)
             player = require_player(state, payload.get('playerId'))
-            if payload.get('pilot') is not True:
-                raise ValueError('Enable Pilot Mode to review scene images.')
             row = conn.execute('SELECT * FROM scene_images WHERE save_id=? AND id=?', (save_id, image_id)).fetchone()
             if not row:
                 raise ValueError('Scene image not found.')
+            if row['player_id'] != player['id']:
+                raise ValueError('Only the player who generated this draft can share or discard it.')
             target = 'shared' if action == 'share' else 'discarded'
             if row['status'] == target:
                 return self.respond({'images': scene_images.list_images(conn, save_id)})
