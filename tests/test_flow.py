@@ -214,6 +214,29 @@ class FlowTest(unittest.TestCase):
             'path': 'content/people.json', 'text': cast, 'statBlocks': [stat_block],
         })
 
+    def test_pilot_lists_cartridge_monster_files(self):
+        wort = json.dumps({'name': 'Wort', 'cr': '1/4', 'actions': []})
+        cartridge = self.cartridge_zip({
+            'manifest.json': json.dumps({'format': 'tableforge-adventure', 'formatVersion': 1,
+                                         'title': 'Monster adventure',
+                                         'resources': {'module': 'module.md', 'runData': 'run-data.json'}}),
+            'module.md': '# Monster module',
+            'run-data.json': json.dumps({'statBlocks': []}),
+            'statblocks/wort.monster': wort,
+            'statblocks/unnamed ogre.monster': json.dumps({'name': '  '}),
+            'statblocks/broken.monster': 'not json',
+        })
+        save = self.api('/api/saves', {'cartridgeId': cartridge['id'], 'name': 'Our game',
+                                      'players': [{'name': 'Dan', 'character': 'George'}]})
+        save_id, player_id = save['save']['id'], save['players'][0]['id']
+        path = f'/api/saves/{save_id}/monsters?playerId={player_id}'
+        self.assertIn('Enable Pilot Mode', self.api_error(path)['error'])
+        self.assertIn('Select a player', self.api_error(f'/api/saves/{save_id}/monsters?pilot=true')['error'])
+        self.assertEqual(self.api(path + '&pilot=true'), {'monsters': [
+            {'name': 'unnamed ogre', 'path': 'statblocks/unnamed ogre.monster', 'text': json.dumps({'name': '  '})},
+            {'name': 'Wort', 'path': 'statblocks/wort.monster', 'text': wort},
+        ]})
+
     def test_playthrough_and_reload(self):
         with io.BytesIO() as file:
             with zipfile.ZipFile(file, 'w') as archive:

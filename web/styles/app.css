@@ -150,6 +150,8 @@ textarea{padding:10px;resize:none}
 .binding.warn .row span{color:var(--warn)}
 .binding.bad .row span{color:var(--bad)}
 .binding select{margin-top:8px;min-width:0}
+.monster-list{display:flex;flex-direction:column;gap:6px;max-height:60vh;overflow:auto;margin-top:10px}
+.monster-open{display:flex;align-items:center;text-decoration:none}
 .binding-issue{display:block;margin-top:6px;color:var(--bad);font-size:12px}
 .cartridge-files{margin-top:14px;padding:11px;border:1px solid var(--border);border-radius:10px;background:#101318}
 .cartridge-files strong{font-size:13px}

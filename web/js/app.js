@@ -2799,10 +2799,11 @@
     $('pilotToggle').textContent='Pilot Mode: '+(state.pilot?'On':'Off');
     $('pilotPanel').classList.toggle('hidden',!state.pilot);
     for(const tool of toolFrames) $(tool.button).classList.toggle('hidden',!state.pilot&&!tool.public);
+    $('showMonsters').classList.toggle('hidden',!state.pilot);
     $('startPromptDetails').classList.toggle('hidden',!state.pilot);
     refreshContextFlag();
     if(!state.pilot){
-      if($('pilotThread')||(sceneDialog?.pilot&&$('sceneImageDialog'))||$('moduleViewerLoading')||$('moduleViewerMessage')||$('moduleValidatorDialog')||$('aiRequestLogDialog')||$('messageDiagnosticsDialog'))$('modalRoot').replaceChildren();
+      if($('pilotThread')||$('monstersDialog')||(sceneDialog?.pilot&&$('sceneImageDialog'))||$('moduleViewerLoading')||$('moduleViewerMessage')||$('moduleValidatorDialog')||$('aiRequestLogDialog')||$('messageDiagnosticsDialog'))$('modalRoot').replaceChildren();
       askDialog=null;
       const pilotTools=toolFrames.filter(tool=>!tool.public);
       if(pilotTools.some(tool=>!$(tool.id).classList.contains('hidden')))showTool(null);
@@ -3710,6 +3711,43 @@
     showTool('showModuleViewer');
     if(frame.dataset.ready==='true')send();
   };
+  // Pilot hands a cartridge .monster file to StatblockForge. The monster travels in the URL fragment,
+  // which the browser never sends to a server, so this works from a LAN host without CORS.
+  const STATBLOCK_FORGE_URL='https://dnd-tools-hub.pages.dev/tools/tetra-dnd/dnd-statblock';
+  const openMonsters=async()=>{
+    if(!state.pilot){
+      modal('<h3>Monsters</h3><p>Enable Pilot Mode to open cartridge monsters, which may contain spoilers.</p><div class="actions"><button class="btn" data-close>Close</button></div>');
+      return;
+    }
+    if(!state.save||!state.identity)return notify(Error('Choose a player first.'));
+    const saveId=state.save.save.id;
+    modal('<div id="monstersDialog"><h3>Monsters</h3><p id="monstersStatus" class="muted">Loading this adventure’s monsters…</p><div class="actions"><button class="btn" data-close>Close</button></div></div>');
+    let monsters;
+    try{({monsters}=await request(`saves/${saveId}/monsters?playerId=${encodeURIComponent(state.identity)}&pilot=true`));}
+    catch(error){
+      if($('monstersStatus'))$('monstersStatus').textContent=error.message;
+      return;
+    }
+    if(state.save?.save.id!==saveId||!state.pilot||!$('monstersDialog'))return;
+    if(!monsters.length){
+      $('monstersStatus').textContent='This cartridge has no .monster files.';
+      return;
+    }
+    $('monstersStatus').textContent='Each opens in StatblockForge in a new tab. It replaces the monster StatblockForge last had open in that browser.';
+    const list=document.createElement('div');
+    list.className='monster-list';
+    for(const monster of monsters){
+      const link=document.createElement('a');
+      link.className='btn monster-open';
+      link.target='_blank';
+      link.rel='noopener noreferrer';
+      link.href=`${STATBLOCK_FORGE_URL}#monster=${encodeURIComponent(JSON.stringify(JSON.parse(monster.text)))}`;
+      link.textContent=monster.name;
+      link.title=monster.path;
+      list.append(link);
+    }
+    $('monstersStatus').after(list);
+  };
   // Tools → Map always shows the map view; Chat returns to it.
   function openMapView(){
     if($('mainChat').classList.contains('showing-tool'))showTool(null);
@@ -3787,6 +3825,7 @@
   };
   for(const tool of toolFrames.filter(tool=>tool.button!=='showModuleViewer')) $(tool.button).onclick=()=>showTool(tool.button);
   $('showModuleViewer').onclick=openModuleViewer;
+  $('showMonsters').onclick=openMonsters;
   const applySearch=()=>{const q=$('messageSearch').value.trim().toLowerCase();let hits=0;document.querySelectorAll('#feedInner .message').forEach(el=>{const found=!!q&&el.dataset.searchText.includes(q);hits+=Number(found);el.classList.toggle('search-dim',!!q&&!found);el.classList.toggle('search-match',found);});$('searchCount').textContent=q?hits:'';};
   $('messageSearch').oninput=applySearch;
   $('messageSearch').onkeydown=e=>{if(e.key==='Escape'){$('messageSearch').value='';applySearch();}if(e.key==='Enter')document.querySelector('.search-match')?.scrollIntoView({block:'center'});};
