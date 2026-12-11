@@ -12,13 +12,12 @@ import textwrap
 import threading
 import time
 
-from read_aloud import MAX_AUDIO, MAX_TEXT, VOICES, send_audio
+from read_aloud import MAX_AUDIO, MAX_TEXT, STALL_TIMEOUT, VOICES, send_audio
 
 MAX_CACHED_CLIPS = 8
 MAX_CACHED_AUDIO = 3 * 1024 * 1024
 MAX_ACTIVE_CLIPS = 6
-FIRST_AUDIO_WAIT = 12  # TableForge waits 15 seconds for the audio response to begin.
-STALL_TIMEOUT = 30
+FIRST_AUDIO_WAIT = 12  # Answer well within TableForge's connection timeout.
 CLIP_DEADLINE = 180
 # Segment size limits: a short first segment starts playback sooner, and later
 # segments grow while the browser plays what it already has.

@@ -306,3 +306,12 @@ class ReadAloudTest(unittest.TestCase):
         # About two seconds at 128 kbps, with no extra headers between segments.
         self.assertTrue(30000 < len(received) < 36000, len(received))
         self.assertNotIn(b'ID3', bytes(received))
+
+    def test_relay_waits_longer_than_the_speech_service_allows_between_chunks(self):
+        import read_aloud
+        from kokoro_service import FIRST_AUDIO_WAIT
+        with patch('read_aloud.http.client.HTTPConnection') as connection:
+            read_aloud.connect(1, 'A fox stops.')
+        timeout = connection.call_args.kwargs['timeout']
+        self.assertGreater(timeout, read_aloud.STALL_TIMEOUT)
+        self.assertGreater(timeout, FIRST_AUDIO_WAIT)

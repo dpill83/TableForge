@@ -10,6 +10,8 @@ from narration_stream import contains_control, preview_text
 
 MAX_TEXT = 24_000
 MAX_AUDIO = 12 * 1024 * 1024
+# Longest wait the speech service allows between audio chunks, as clips take turns.
+STALL_TIMEOUT = 30
 CHUNK_SIZE = 8192
 VOICES = {'heart': (3, 'Heart'), 'daniel': (24, 'Daniel'),
           'george': (26, 'George'), 'fable': (25, 'Fable')}
@@ -106,7 +108,9 @@ def prepare(service_port, text, voice=None):
 
 
 def connect(service_port, text, voice=None):
-    conn = http.client.HTTPConnection('127.0.0.1', service_port, timeout=15)
+    # The socket timeout covers waits between chunks too, so it must outlast the service's
+    # own stall limit. The service sends a response within 12 seconds either way.
+    conn = http.client.HTTPConnection('127.0.0.1', service_port, timeout=STALL_TIMEOUT + 5)
     try:
         path = '/speech' if voice is None else '/speech/' + voice
         conn.request('POST', path, json.dumps({'text': text}).encode(),
