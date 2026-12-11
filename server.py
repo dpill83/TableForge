@@ -1625,6 +1625,15 @@ def illustration_references(state, files, source, pilot):
     return offered
 
 
+def share_scene_image(conn, save_id, session, player, image_id, stamp):
+    conn.execute('''INSERT INTO messages (save_id,session_id,player_id,kind,name,body,created_at,image_id)
+                    VALUES (?,?,?,?,?,?,?,?)''',
+                 (save_id, session['id'], player['id'], 'image', player['character'],
+                  'Scene illustration · Inspired by an AI-DM narration. Illustrative, not authoritative.', stamp, image_id))
+    conn.execute("UPDATE scene_images SET status='shared',shared_at=?,shared_by=?,resolved_by=? WHERE id=?",
+                 (stamp, player['id'], player['id'], image_id))
+
+
 def scene_base_choices(state, files, source, pilot):
     """What the dialog shows about authored scenes: labels only, never the authored text."""
     options, default = scene_bases(state, files, source, pilot) if source else ([], None)
@@ -2886,6 +2895,7 @@ class Handler(BaseHTTPRequestHandler):
             state = snapshot(conn, save_id)
             player = require_player(state, payload.get('playerId'))
             pilot = payload.get('pilot') is True
+            auto_share = payload.get('autoShare') is True
             try:
                 image_id = str(uuid.UUID(payload.get('requestId', '')))
             except (ValueError, TypeError, AttributeError) as error:
@@ -2975,6 +2985,11 @@ class Handler(BaseHTTPRequestHandler):
                 conn.execute("""UPDATE scene_images SET status='draft',image=?,model=?,usage=?,estimated_cost_usd=?,completed_at=?
                                 WHERE id=?""", (generated.data, generated.model, json.dumps(generated.usage),
                                 metering.image_cost(generated.model, generated.usage), utc(), image_id))
+                # Auto share posts the picture as soon as it is ready. If the session
+                # ended meanwhile, it stays a private draft instead.
+                session = active_session(conn, save_id) if auto_share else None
+                if session:
+                    share_scene_image(conn, save_id, session, player, image_id, utc())
                 conn.execute('UPDATE saves SET updated_at=? WHERE id=?', (utc(), save_id))
         except Exception as error:
             message = str(error) if isinstance(error, ValueError) else 'The image could not be saved or generated. Check provider usage before retrying.'
@@ -3005,12 +3020,7 @@ class Handler(BaseHTTPRequestHandler):
                 session = active_session(conn, save_id)
                 if not session:
                     raise ValueError('Start the next session before sharing an image.')
-                conn.execute('''INSERT INTO messages (save_id,session_id,player_id,kind,name,body,created_at,image_id)
-                                VALUES (?,?,?,?,?,?,?,?)''',
-                             (save_id, session['id'], player['id'], 'image', player['character'],
-                              'Scene illustration · Inspired by an AI-DM narration. Illustrative, not authoritative.', stamp, image_id))
-                conn.execute("UPDATE scene_images SET status='shared',shared_at=?,shared_by=?,resolved_by=? WHERE id=?",
-                             (stamp, player['id'], player['id'], image_id))
+                share_scene_image(conn, save_id, session, player, image_id, stamp)
             else:
                 conn.execute("UPDATE scene_images SET status='discarded',image=NULL,resolved_by=? WHERE id=?", (player['id'], image_id))
             conn.execute('UPDATE saves SET updated_at=? WHERE id=?', (stamp, save_id))

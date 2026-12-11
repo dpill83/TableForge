@@ -455,6 +455,28 @@ class SceneImageFlowTest(unittest.TestCase):
         image, provider = self.generate()
         self.assertEqual((provider.call_args.args[1], provider.call_args.kwargs['quality']), (scene_images.DEFAULT_MODEL, 'low'))
 
+    def test_auto_share_posts_when_ready_unless_the_session_ended(self):
+        before = self.prepare()
+        self.payload['autoShare'] = True
+        image, _ = self.generate()
+        self.assertEqual(image['status'], 'shared')
+        shared = self.api(f'/api/saves/{self.save_id}')
+        self.assertEqual(len(shared['messages']), len(before['messages'])+1)
+        self.assertEqual((shared['messages'][-1]['kind'], shared['messages'][-1]['image_id']), ('image', image['id']))
+        self.assertEqual(shared['save']['beat'], before['save']['beat'])
+        self.api(self.image_path+'/'+image['id']+'/share', self.payload)  # A late manual share changes nothing.
+        self.assertEqual(len(self.api(f'/api/saves/{self.save_id}')['messages']), len(shared['messages']))
+
+        def end_session_then_paint(*args, **kwargs):
+            with server.db() as conn:
+                conn.execute('UPDATE sessions SET ended_at=? WHERE save_id=? AND ended_at IS NULL', (server.utc(), self.save_id))
+            return scene_images.GeneratedImage(JPEG, scene_images.DEFAULT_MODEL, {})
+        self.payload['requestId'] = str(uuid.uuid4())
+        with patch.object(scene_images, 'generate', side_effect=end_session_then_paint):
+            image = self.api(self.image_path, self.payload)['images'][-1]
+        self.assertEqual(image['status'], 'draft')
+        self.assertEqual(len(self.api(f'/api/saves/{self.save_id}')['messages']), len(shared['messages']))
+
 
 del _FlowTest
 
