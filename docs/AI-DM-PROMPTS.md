@@ -170,6 +170,9 @@ When concrete alternatives arise naturally, the AI-DM returns one fenced
 `tableforge-choices` JSON block containing `groups`, each with an explicit
 `playerId` (a supplied saved player ID, or null for party-wide) and ordered
 `options` strings. Options are complete first-person actions, not Markdown.
+Party-wide options are what the party does ("We head west."), not proposals,
+and a selected option is a declared action: the AI-DM resolves it and moves to
+the next meaningful point instead of narrating the declaration back.
 The server strips the footer, validates groups, assigns letter labels, and appends
 the public option lists to the stored narration. Each client turns the appropriate
 groups into composer shortcuts. All option lists are public; targeting controls
