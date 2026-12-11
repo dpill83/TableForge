@@ -2230,6 +2230,11 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_header('X-Content-Type-Options', 'nosniff')
                 self.end_headers()
                 return self.wfile.write(content)
+            if path == '/api/image-models':
+                # Outside the database lock: the first call after a while asks the provider.
+                models, listed = scene_images.available_models()
+                return self.respond({'models': models, 'default': models[0], 'listed': listed,
+                                     'qualities': list(scene_images.QUALITIES), 'quality': scene_images.QUALITY})
             if len(parts) in (4, 5) and parts[:2] == ['api', 'saves'] and parts[3] == 'image-references':
                 return self.get_image_references(parts)
             if len(parts) in (4, 5) and parts[:2] == ['api', 'saves'] and parts[3] == 'images':
@@ -2875,6 +2880,8 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(image)
 
     def handle_image(self, save_id, payload):
+        # Checked before the lock: an uncached model list asks the provider.
+        model, quality = scene_images.choose(payload.get('model'), payload.get('quality'))
         with LOCK, db() as conn:
             state = snapshot(conn, save_id)
             player = require_player(state, payload.get('playerId'))
@@ -2959,11 +2966,11 @@ class Handler(BaseHTTPRequestHandler):
                 (id,save_id,session_id,player_id,source_message_id,direction,prompt,model,quality,size,status,created_at)
                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?)''',
                 (image_id, save_id, session['id'], player['id'], source['id'], direction.strip(), prompt,
-                 settings['model'], settings['quality'], settings['size'], 'generating', utc()))
+                 model, quality, settings['size'], 'generating', utc()))
         # Keep the request outside the database lock and the AI-DM generation lock.
         try:
-            generated = (scene_images.generate(prompt, settings['model'], references) if references
-                         else scene_images.generate(prompt, settings['model']))
+            generated = (scene_images.generate(prompt, model, references, quality=quality) if references
+                         else scene_images.generate(prompt, model, quality=quality))
             with LOCK, db() as conn:
                 conn.execute("""UPDATE scene_images SET status='draft',image=?,model=?,usage=?,estimated_cost_usd=?,completed_at=?
                                 WHERE id=?""", (generated.data, generated.model, json.dumps(generated.usage),

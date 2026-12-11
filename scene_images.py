@@ -4,6 +4,7 @@ import binascii
 import json
 import os
 import re
+import time
 import urllib.error
 import urllib.request
 import uuid
@@ -13,6 +14,10 @@ from pathlib import PurePosixPath
 DEFAULT_MODEL = 'gpt-image-2.5-flare'
 SIZE = '1536x1024'
 QUALITY = 'low'
+# The image API's quality levels: more detail, more output tokens, higher cost.
+QUALITIES = ('low', 'medium', 'high')
+MODEL_LIST_SECONDS = 600
+_model_list = {'at': None, 'models': None}
 TIMEOUT = 180
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
 MAX_RESPONSE_BYTES = 16 * 1024 * 1024
@@ -27,6 +32,54 @@ def settings():
     return {'enabled': bool(os.environ.get('TABLEFORGE_OPENAI_API_KEY', '').strip()),
             'model': os.environ.get('TABLEFORGE_IMAGE_MODEL', '').strip() or DEFAULT_MODEL,
             'quality': QUALITY, 'size': SIZE, 'format': 'jpeg'}
+
+
+def _is_image_model(model_id):
+    # GPT image models such as gpt-image-2.5-flare; DALL-E takes different sizes and qualities.
+    return isinstance(model_id, str) and bool(re.search(r'(?:^|[-_])image(?:[-_]|$)', model_id)) \
+        and not model_id.startswith('dall-e')
+
+
+def available_models():
+    """Image models this API key can use, the configured default first.
+
+    Asked of the provider rather than hard-coded, so new models appear without a release.
+    A failed lookup is retried after a minute; meanwhile only the default is offered.
+    Returns (models, listed): listed is False when the provider could not be asked.
+    """
+    default = settings()['model']
+    key = os.environ.get('TABLEFORGE_OPENAI_API_KEY', '').strip()
+    now = time.monotonic()
+    fresh = _model_list['at'] is not None and now - _model_list['at'] < (
+        MODEL_LIST_SECONDS if _model_list['models'] is not None else 60)
+    if key and not fresh:
+        request = urllib.request.Request('https://api.openai.com/v1/models', headers={'Authorization': 'Bearer ' + key})
+        try:
+            with urllib.request.urlopen(request, timeout=20) as response:
+                data = json.loads(response.read(MAX_RESPONSE_BYTES))['data']
+            ids = {item.get('id') for item in data if isinstance(item, dict)}
+            # Undated aliases before dated snapshots: gpt-image-2.5-flare, then gpt-image-2.5-flare-2026-09-08.
+            _model_list['models'] = sorted((i for i in ids if _is_image_model(i)),
+                                           key=lambda i: (bool(re.search(r'-\d{4}-\d{2}-\d{2}$', i)), i))
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError, KeyError, TypeError):
+            _model_list['models'] = None
+        _model_list['at'] = now
+    listed = _model_list['models']
+    return [default] + [m for m in listed or [] if m != default], listed is not None
+
+
+def choose(model, quality):
+    """Validate a requested model and quality; None means the default."""
+    if quality is None:
+        quality = QUALITY
+    if quality not in QUALITIES:
+        raise ValueError('Choose image quality: low, medium, or high.')
+    default = settings()['model']
+    if model is None or model == default:
+        return default, quality
+    if not isinstance(model, str) or model not in available_models()[0]:
+        raise ValueError('That image model is not available to this API key. Reopen Illustrate Scene.')
+    return model, quality
 
 
 # Filename words that describe the picture rather than who is in it.
@@ -246,11 +299,11 @@ class GeneratedImage:
     usage: dict
 
 
-def generate(prompt, model, references=()):
+def generate(prompt, model, references=(), quality=QUALITY):
     key = os.environ.get('TABLEFORGE_OPENAI_API_KEY', '').strip()
     if not key:
         raise ValueError('Configure TABLEFORGE_OPENAI_API_KEY on the server to illustrate scenes.')
-    fields = {'model': model, 'prompt': prompt, 'n': 1, 'quality': QUALITY,
+    fields = {'model': model, 'prompt': prompt, 'n': 1, 'quality': quality,
               'size': SIZE, 'output_format': 'jpeg'}
     endpoint, content_type = 'generations', 'application/json'
     data = json.dumps(fields).encode()
