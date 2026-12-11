@@ -2843,6 +2843,8 @@
     try{
       sceneModelList=sceneModelList||request('image-models').catch(error=>{sceneModelList=null;throw error;});
       const result=await sceneModelList;
+      // Keep only a real list; after a fallback, the next opening asks again.
+      if(!result.listed)sceneModelList=null;
       if(!imageDialogActive(dialog))return;
       const select=$('sceneModel'),saved=scenePreference('model');
       select.innerHTML=result.models.map(model=>`<option value="${esc(model)}">${esc(model)}${model===result.default?' (default)':''}</option>`).join('');
@@ -2983,7 +2985,7 @@
           <div id="sceneDrafts" class="illustrate-drafts hidden"></div>
           <div id="sceneFailures"></div>
           <p id="sceneImageError" class="binding-issue illustrate-hint" role="alert"></p>
-          <footer class="illustrate-foot"><div class="illustrate-output"><label>Model<select id="sceneModel"><option>Loading…</option></select></label><label>Quality<select id="sceneQuality">${SCENE_QUALITIES.map(([id,label])=>`<option value="${id}">${label}</option>`).join('')}</select></label></div><p id="sceneImageStatus" role="status" aria-live="polite"></p><div id="sceneActions" class="illustrate-actions"></div></footer>
+          <footer class="illustrate-foot"><div class="illustrate-output"><label>Model<select id="sceneModel"><option value="">Loading…</option></select></label><label>Quality<select id="sceneQuality">${SCENE_QUALITIES.map(([id,label])=>`<option value="${id}">${label}</option>`).join('')}</select></label></div><p id="sceneImageStatus" role="status" aria-live="polite"></p><div id="sceneActions" class="illustrate-actions"></div></footer>
         </div>
       </div></div>`,'illustrate');
     const sourceBox=$('sceneSourceText');
