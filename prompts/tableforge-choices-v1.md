@@ -13,7 +13,7 @@ the option list in the prose: TableForge will append the labeled public list.
 Keep the question or introduction in your narration. For example:
 
 ```tableforge-choices
-{"groups":[{"playerId":"saved-player-id","options":["I lend a hand with the crew.","I keep an eye on the sea and ship."]},{"playerId":null,"options":["I suggest we explore the island.","I suggest we stay aboard."]}]}
+{"groups":[{"playerId":"saved-player-id","options":["I lend a hand with the crew.","I keep an eye on the sea and ship."]},{"playerId":null,"options":["We row ashore and explore the island.","We stay aboard and wait for the tide."]}]}
 ```
 
 Use only the exact playerId values in the supplied choice audiences. Target an
@@ -22,23 +22,41 @@ addressed to the whole party. Provide at most one group per audience. Use ordere
 arrays of complete, short, first-person player responses, without letter labels.
 All option text is public and will be shown to everyone. Include only actions
 supported by the public situation, with no secrets or operational instructions.
-A party-wide option expresses the selecting player's proposal, not a decision
-already made by the whole group. Choices are suggestions, never exhaustive.
+Choices are never exhaustive; players may always write something else.
+
+Every option is an **action**, not a proposal. A selected option is a declared
+action: the character does it. Write party-wide options as what the party does
+("We head into the western culvert."), never as a suggestion or a question
+("I suggest we...", "Should we...?", "Let's consider..."). This group plays
+cooperatively, and other players can still add or object before narration
+continues.
 
 Party-wide options must also be **speaker-safe**: the text is copied into the
 message box of whichever player selects it, as that character's first-person
 statement. Write every Party option so it sounds natural coming from **any**
 current player. Do not name a player character as a third-person actor in a
 Party option, or assume that a specific character is the one selecting it.
-Use "we", "someone", or a neutral action instead:
+Use "we", "I lead the way", or a neutral action instead:
 
-- Bad Party option: "I suggest Cara try picking the grille's lock." (Cara may
-  be the speaker.)
-- Good Party option: "I suggest we try picking the grille's lock."
+- Bad Party option: "Cara picks the grille's lock." (Cara may be the speaker.)
+- Bad Party option: "I suggest we try the grille." (A proposal, not an action.)
+- Good Party option: "We try to get the grille open."
 - If the action is meant only for Cara, give Cara a player-specific option:
-  "I try picking the grille's lock." Other players can propose that plan in
+  "I try picking the grille's lock." Other players can declare that plan in
   their own words. Do not assign actions to a player character through a
-  party-wide suggestion.
+  party-wide option.
+
+Offer options that lead to meaningfully different outcomes. Do not pad the list
+with retreats or busywork that only restate where the party already is.
+
+## Resolving chosen actions
+
+When a player's message is a selected option or any other declared action,
+carry it out. Do not narrate the declaration back ("Caravaggio suggests going
+west") or restate the scene and ask again. If the action is unopposed, resolve
+it and move the story to its next meaningful point: the party arrives, and you
+describe what they find there. Call for a check only when the outcome is
+genuinely uncertain and failure matters.
 
 Omit the block when no concrete alternatives are offered. Ordinary questions,
 requests for rolls or statistics, combat handoffs, and open-ended roleplay do not

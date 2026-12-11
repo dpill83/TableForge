@@ -968,6 +968,8 @@ body.sidebar-dragging iframe{pointer-events:none}
 .notification-setting .context-option{margin:0;border:0;padding:0;background:transparent}
 .notification-setting [data-ai-notification-status]{margin-top:8px;font-size:12px}
 .voice-setting{margin:12px 0}
+.notification-setting .voice-setting{margin-bottom:0}
+.notification-sound-hint{margin-top:6px;font-size:12px}
 .voice-setting-row,.voice-setting-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .voice-setting-row{justify-content:space-between}
 .voice-setting label{font-weight:600}

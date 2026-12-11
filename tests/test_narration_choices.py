@@ -21,14 +21,21 @@ class ChoiceParserTest(unittest.TestCase):
     def test_party_prompt_requires_options_safe_for_any_speaker(self):
         instructions = narration_choices.instructions()
         self.assertIn('Party-wide options must also be **speaker-safe**', instructions)
-        self.assertIn('Cara may\n  be the speaker', instructions)
-        self.assertIn('I suggest we try picking the grille\'s lock', instructions)
+        self.assertIn('Cara may be the speaker', instructions)
+        self.assertIn('We try to get the grille open.', instructions)
         self.assertIn('If the action is meant only for Cara', instructions)
+
+    def test_prompt_makes_selected_options_actions_that_resolve(self):
+        instructions = narration_choices.instructions()
+        self.assertIn('Every option is an **action**, not a proposal.', instructions)
+        self.assertIn('A selected option is a declared\naction: the character does it.', instructions)
+        self.assertIn('Do not narrate the declaration back', instructions)
+        self.assertNotIn('"options":["I suggest', instructions)
 
     def test_public_labels_and_actions_share_one_mapping(self):
         text = 'How do you spend the time?' + footer([
             {'playerId': 'first', 'options': ['I help the crew.', '  I keep\nwatch.  ']},
-            {'playerId': None, 'options': ['I suggest we stay aboard.']},
+            {'playerId': None, 'options': ['We stay aboard.']},
         ])
         prose, choices = narration_choices.extract(text, self.players, 3)
         self.assertEqual(prose, 'How do you spend the time?')
@@ -95,7 +102,7 @@ class ChoiceFlowTest(unittest.TestCase):
         first = before['players'][0]['id']
         fake = test_flow.FakeProvider('How does George spend the time?' + footer([
             {'playerId': first, 'options': ['I help the crew.', 'I keep watch.']},
-            {'playerId': None, 'options': ['I suggest we explore the island.']},
+            {'playerId': None, 'options': ['We explore the island.']},
         ]))
         with patch.object(ai, 'current_provider', return_value=fake):
             after = self.api(f'/api/saves/{save_id}/advance', {'beat': before['save']['beat'], **self.override(save_id)})

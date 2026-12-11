@@ -21,7 +21,7 @@ function client(pilot=false){
     usageLine:usage=>`${usage.totalTokens} tokens`,tokenLabel:String,imageUsageLine:usage=>usage.label,
     modal:html=>{clear();markup=html;for(const [,id] of html.matchAll(/id="([^"]+)"/g))nodes[id]={value:'',disabled:new RegExp(`id="${id}" disabled`).test(html)};},
     renderReadAloudVoice(node,voices){node.voices=voices;},
-    renderAINotificationOption(){},renderFollowOption(){},notify(error){throw error;},
+    renderAINotificationOption(){},renderNotificationSoundOption(){},renderFollowOption(){},notify(error){throw error;},
     openAIRequestLog(){logOpened++;},update:async(action,payload)=>{calls.push({action,payload});return true;},
     show:async(screen)=>calls.push({screen}),
   });

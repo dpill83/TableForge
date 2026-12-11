@@ -18,7 +18,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, quote, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlparse
 
 import ai
 import adventure_records
@@ -51,6 +51,36 @@ from local_config import load_env
 ROOT = Path(__file__).resolve().parent
 load_env(ROOT / '.env')
 WEB = ROOT / "web"
+NOTIFICATION_SOUND_TYPES = {'.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.m4a': 'audio/mp4'}
+
+
+def notification_sounds():
+    """Sound files the host placed in web/sounds for AI-DM notifications."""
+    folder = WEB / 'sounds'
+    if not folder.is_dir():
+        return []
+    # Files in a subfolder are listed as "Folder/name.mp3" so the picker can group them.
+    found = (f.relative_to(folder).as_posix() for f in folder.rglob('*')
+             if f.is_file() and f.suffix.lower() in NOTIFICATION_SOUND_TYPES
+             and not any(part.startswith('.') for part in f.relative_to(folder).parts))
+    return sorted(found, key=lambda name: (name.count('/'), name.lower()))
+
+
+def notification_sound_renames(sounds):
+    """Resolve saved browser choices through the host's local rename map."""
+    try:
+        renames = json.loads((WEB / 'sounds' / 'renames.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(renames, dict):
+        return {}
+    available = set(sounds)
+    return {
+        old: new for old, new in renames.items()
+        if old not in available and isinstance(new, str) and new in available
+    }
+
+
 DATA = Path(os.environ.get("TABLEFORGE_DATA", ROOT / "data"))
 LOCK = threading.RLock()
 # A GM Map image a Pilot sent to the shared chat. Shown to the table; never AI context.
@@ -2303,6 +2333,9 @@ class Handler(BaseHTTPRequestHandler):
                 voices = read_aloud.available_voices()
                 if voices:
                     info['readAloudVoices'] = voices
+                sounds = notification_sounds()
+                info['notificationSounds'] = sounds
+                info['notificationSoundRenames'] = notification_sound_renames(sounds)
                 return self.respond(info)
             if path == '/api/version':
                 return self.respond(build_info.status())
@@ -2398,15 +2431,22 @@ class Handler(BaseHTTPRequestHandler):
                         return self.respond({'error': 'This playthrough is no longer available.', 'code': 'save_unavailable'}, 404)
                     return self.respond(snapshot(conn, path.rsplit('/', 1)[-1]))
             asset = '/index.html' if path == '/' else path
-            file = (WEB / asset.lstrip('/')).resolve()
+            file = (WEB / unquote(asset).lstrip('/')).resolve()
+            # A browser may still ask for a sound by its old name; rename paths are relative to web/sounds.
+            sounds = (WEB / 'sounds').resolve()
+            if file.is_relative_to(sounds) and file.suffix.lower() in NOTIFICATION_SOUND_TYPES and not file.exists():
+                renamed = notification_sound_renames(notification_sounds()).get(file.relative_to(sounds).as_posix())
+                if renamed and (sounds / renamed).resolve().is_relative_to(sounds):
+                    file = (sounds / renamed).resolve()
             if not file.is_relative_to(WEB) or not file.is_file():
                 return self.send_error(404)
             content = file.read_bytes()
             if file == WEB / 'index.html':
                 content = content.replace(b'__TABLEFORGE_UI_BUILD__', build_info.ui_build().encode('ascii'))
             mime = {'.html':'text/html', '.css':'text/css', '.js':'text/javascript', '.svg':'image/svg+xml'}.get(file.suffix, 'application/octet-stream')
+            audio = NOTIFICATION_SOUND_TYPES.get(file.suffix.lower())
             self.send_response(200)
-            self.send_header('Content-Type', mime + '; charset=utf-8')
+            self.send_header('Content-Type', audio or mime + '; charset=utf-8')
             self.send_header('Content-Length', str(len(content)))
             self.send_header('Cache-Control', 'no-store')
             self.end_headers()
