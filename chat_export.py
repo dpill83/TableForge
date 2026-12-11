@@ -22,7 +22,7 @@ def export_chat(conn, save_id):
         'SELECT message_id, COUNT(*) FROM chat_images WHERE save_id=? GROUP BY message_id', (save_id,)).fetchall())
     entries = []
     for row in conn.execute(
-            "SELECT * FROM messages WHERE save_id=? AND kind IN ('ai','player') ORDER BY id", (save_id,)):
+            "SELECT * FROM messages WHERE save_id=? AND kind IN ('ai','player') AND deleted_at IS NULL ORDER BY id", (save_id,)):
         label = 'AI-DM' if row['kind'] == 'ai' else row['name']
         body = row['body']
         if row['kind'] == 'ai' and row['choices_json']:

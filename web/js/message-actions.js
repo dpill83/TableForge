@@ -14,6 +14,17 @@ const TableForgeMessageActions = (() => {
       table.messages.findLast(item=>item.kind==='ai')?.id===message.id&&
       message.choices.beat===table.save.beat);
   };
+  const editIcon='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"></path><path d="m13.5 6.5 4 4"></path></svg>';
+  const deleteIcon='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"></path></svg>';
+  // Your own messages after the latest narration stay editable until the AI-DM answers them.
+  // The server enforces the same rule; this only decides which buttons to show.
+  const revisable=(table,playerId)=>{
+    const session=table?.sessions?.at(-1);
+    if(!playerId||!table||table.save.mode!=='normal'||(table.combat&&table.combat.phase!=='complete')||
+       !session||session.ended_at)return [];
+    const narrated=table.messages.findLast(item=>item.kind==='ai')?.id??0;
+    return table.messages.filter(item=>item.kind==='player'&&item.player_id===playerId&&item.id>narrated).map(item=>item.id);
+  };
   const appendText=(draft,text)=>draft?draft+(draft.endsWith('\n')?'':'\n')+text:text;
   // Copied messages start with who said it, so a pasted excerpt still reads as a conversation.
   const copyText=message=>{
@@ -22,6 +33,6 @@ const TableForgeMessageActions = (() => {
     if(message.ooc?.status==='complete')text+='\n\n'+said('AI-DM (OOC)',message.ooc.answer);
     return text;
   };
-  return {copyIcon,checkIcon,errorIcon,groupsFor,canChoose,appendText,copyText};
+  return {copyIcon,checkIcon,errorIcon,editIcon,deleteIcon,groupsFor,canChoose,revisable,appendText,copyText};
 })();
 if(typeof module!=='undefined')module.exports=TableForgeMessageActions;

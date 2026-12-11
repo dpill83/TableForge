@@ -1,6 +1,6 @@
 const assert=require('node:assert/strict');
 const {test}=require('node:test');
-const {groupsFor,canChoose,appendText,copyText}=require('../web/js/message-actions.js');
+const {groupsFor,canChoose,revisable,appendText,copyText}=require('../web/js/message-actions.js');
 
 const choices={beat:2,groups:[
   {playerId:'first',options:[{letter:'A',text:'I help the crew.'}]},
@@ -64,4 +64,20 @@ test('copied messages start with who said them',()=>{
     'Viktor: Can I see the ledge?\n\nAI-DM (OOC): Yes, from the doorway.');
   assert.equal(copyText({name:'Viktor',body:'Can I see it?',ooc:{status:'pending'}}),'Viktor: Can I see it?');
   assert.equal(copyText({name:'George',body:''}),'George');
+});
+
+test('only your own messages after the latest narration are revisable',()=>{
+  const table=()=>({save:{mode:'normal'},combat:null,sessions:[{id:'session',ended_at:null}],messages:[
+    {id:1,kind:'player',player_id:'first'},{id:2,kind:'ai'},{id:3,kind:'player',player_id:'first'},
+    {id:4,kind:'player',player_id:'second'},{id:5,kind:'ooc',player_id:'first'},{id:6,kind:'image',player_id:'first'},
+  ]});
+  assert.deepEqual(revisable(table(),'first'),[3]);
+  assert.deepEqual(revisable(table(),'second'),[4]);
+  assert.deepEqual(revisable(table(),null),[]);
+  for(const change of [t=>t.save.mode='combat',t=>t.combat={phase:'reporting'},t=>t.sessions[0].ended_at='ended',
+    t=>t.messages.push({id:7,kind:'ai'})]){
+    const t=table();change(t);assert.deepEqual(revisable(t,'first'),[]);
+  }
+  const done=table();done.combat={phase:'complete'};
+  assert.deepEqual(revisable(done,'first'),[3]);
 });

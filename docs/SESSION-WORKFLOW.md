@@ -327,7 +327,9 @@ A Ready player may become Not Ready again as long as the next AI-DM generation h
 
 ### 9.4 Editing While Ready
 
-A player may continue editing or adding pending contributions while Ready.
+A player may continue editing their draft or adding contributions while Ready.
+
+A player may also edit or delete their own messages already sent in this beat, until the AI-DM starts narrating. Doing so takes back their Ready, so the table waits for the corrected contribution (D-055).
 
 If they need additional time, they may Unready.
 

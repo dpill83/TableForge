@@ -201,7 +201,7 @@ def context_for_source(conn, save_id, ref, handoff_id):
         start = conn.execute("SELECT MAX(id) FROM messages WHERE save_id=? AND kind='ai' AND id<?",
                              (save_id, ref['id'])).fetchone()[0] or 0
         context = conn.execute('''SELECT name, body FROM messages WHERE save_id=? AND id>? AND id<?
-                                  AND kind='player' AND body<>'' ORDER BY id DESC LIMIT 12''',
+                                  AND kind='player' AND body<>'' AND deleted_at IS NULL ORDER BY id DESC LIMIT 12''',
                                (save_id, start, ref['id'])).fetchall()
         remaining = 3000
         excerpts = []

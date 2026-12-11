@@ -480,6 +480,14 @@ body.sidebar-dragging iframe{pointer-events:none}
   outline:none;
 }
 .copy-message.copied{color:var(--good)}
+.revise-controls{display:inline-flex;align-items:center;gap:3px}
+:is(.edit-message,.delete-message){display:inline-flex;align-items:center;justify-content:center;min-width:32px;min-height:28px;padding:0 8px;border:1px solid transparent;border-radius:7px;background:transparent;color:#828b97;cursor:pointer}
+:is(.edit-message,.delete-message):is(:hover,:focus-visible){color:#d8dde3;background:#171b21;border-color:var(--border);outline:none}
+.delete-message:is(:hover,:focus-visible){color:var(--bad)}
+:is(.edit-message,.delete-message) svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.revise-locked .revise-controls{display:none}
+.edited-tag{font-size:11px;color:#737b87;font-style:italic}
+#editMessageText{width:100%;box-sizing:border-box;resize:vertical}
 .copy-message.copy-failed{color:var(--bad)}
 :is(.copy-message,.read-aloud-button,.inspect-message,.illustrate-message){display:inline-flex;align-items:center;justify-content:center;min-width:32px}
 :is(.copy-message,.read-aloud-button,.inspect-message,.illustrate-message) svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}

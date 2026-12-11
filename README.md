@@ -395,6 +395,7 @@ A player may:
 - Ready without sending anything
 - Unready before generation begins
 - continue editing or adding pending contributions while Ready
+- edit or delete their own messages sent this beat, until the AI-DM starts narrating; this takes back their Ready, and only the corrected text reaches the AI-DM
 
 During normal exploration, investigation, and roleplay:
 

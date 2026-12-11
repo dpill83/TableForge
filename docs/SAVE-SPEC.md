@@ -870,21 +870,16 @@ If a generated image becomes important to the adventure, it should remain access
 
 ## 26. Message Editing
 
-The initial design should remain conservative.
+Messages the AI-DM has answered are historical records and never change.
 
-Recommended rule:
+A player's own messages after the latest AI-DM narration are still pending and may be edited or deleted (D-055). The SQLite runtime keeps:
 
-> Sent messages are historical records.
+- `messages.body`: the current text, which players and the AI-DM see
+- `messages.edited_at`: when the text last changed, shown as "Edited"
+- `messages.deleted_at`: set when the author deletes a pending message; the row and its images stay in the save but are left out of play, attachments, export and AI context
+- `message_revisions`: one row per edit or delete, holding the text it replaced (or the deleted text), who changed it and when
 
-If edits are supported later, preserve:
-
-- original content
-- edited content
-- edit timestamp
-
-Do not silently rewrite history.
-
-For the first implementation, append-only corrections are acceptable and simpler.
+Older saves gain the new columns and table through the additive migration.
 
 ---
 
@@ -1264,7 +1259,7 @@ These remain intentionally unresolved:
 5. How much state should be AI-generated versus deterministically derived.
 6. Whether Ready history beyond the current beat is useful.
 7. Whether draft/regenerated AI-DM outputs should be retained.
-8. Exact message edit/delete policy.
+8. Whether deleted pending messages should ever be shown to a Pilot (see D-055).
 9. Exact backup policy.
 10. Whether profile data belongs inside each save or partly in application-level settings.
 11. How party knowledge is automatically updated.

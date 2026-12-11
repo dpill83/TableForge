@@ -308,6 +308,7 @@ A player may:
 - Ready without sending anything
 - Unready before generation begins
 - continue editing/adding pending contributions while Ready
+- edit or delete their own sent messages until the AI-DM starts narrating; this takes back their Ready (D-055)
 
 When a new AI-DM beat begins, active players become Not Ready.
 
