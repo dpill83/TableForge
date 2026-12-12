@@ -121,7 +121,24 @@ const TableForgeReadAloud = (() => {
     };
   };
 
-  return {icons, create, voicePreference, autoPreference};
+  // A random id for this browser, so the table can tell which device narrates for it.
+  const deviceId = (storage, make) => {
+    const key = 'tableforge-device-id';
+    let id = '';
+    try { id = storage.getItem(key) || ''; } catch { /* Make one for this tab. */ }
+    if (!/^[A-Za-z0-9-]{8,64}$/.test(id)) {
+      id = make();
+      try { storage.setItem(key, id); } catch { /* Keep it for this tab. */ }
+    }
+    return id;
+  };
+
+  // While a table speaker is set, only that device plays new narration by itself;
+  // otherwise each browser follows its own Read new narration aloud choice.
+  const autoPlays = (speaker, device, identity, auto) =>
+    speaker ? speaker.device === device && speaker.playerId === identity : !!auto;
+
+  return {icons, create, voicePreference, autoPreference, deviceId, autoPlays};
 })();
 
 if (typeof module !== 'undefined') module.exports = TableForgeReadAloud;

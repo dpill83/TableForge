@@ -557,6 +557,9 @@ body.sidebar-dragging iframe{pointer-events:none}
 .party-name strong{display:block;font-size:13px}.party-name span{display:block;font-size:11px;color:var(--muted)}
 .party-name strong,.party-name span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ready-badge{flex:none}
+.table-speaker-badge{flex:none;display:inline-flex;color:var(--accent2)}
+.table-speaker-badge svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.table-speaker-setting p{margin:8px 0 0;font-size:12px}
 .ready-badge{font-size:11px;padding:3px 7px;border-radius:999px;border:1px solid var(--border);color:var(--muted)}
 .ready-badge.ready{border-color:rgba(105,197,138,.5);color:var(--good);background:rgba(105,197,138,.07)}
 .pilot-panel{margin-top:12px;border-top:1px solid var(--border);padding-top:2px}

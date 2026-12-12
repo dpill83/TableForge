@@ -273,7 +273,11 @@
   };
   const show = async id => {
     // Narration that arrived while another screen was open stays quiet, as on first opening.
-    if(id !== 'play') {state.narrationSeen=null;state.narrationPending=null;readAloud.stop();}
+    if(id !== 'play'){
+      state.narrationSeen=null;state.narrationPending=null;
+      readAloud.stop();
+      if(speakingHere())changeTableSpeaker('release');
+    }
     screens.forEach(el => el.classList.toggle('active', el.id === id));
     syncNarrationView();
     if(id === 'load') await refreshSaves();
@@ -1765,6 +1769,11 @@
   };
   const voicePreference=TableForgeReadAloud.voicePreference(localStorage);
   const autoNarration=TableForgeReadAloud.autoPreference(localStorage);
+  const device=TableForgeReadAloud.deviceId(localStorage,newRequestId);
+  const speakingHere=()=>{
+    const speaker=state.save?.activity?.tableSpeaker;
+    return !!speaker&&speaker.device===device&&speaker.playerId===state.identity;
+  };
   const readAloudUrl=controls=>voicePreference.url(controls.dataset.readAloud);
   const voicePreviewUrl=voice=>'/api/read-aloud/preview'+(voice?'?voice='+encodeURIComponent(voice):'');
   const updateVoicePreview=(container)=>{
@@ -1789,7 +1798,7 @@
       ${voices.map(voice=>`<option value="${esc(voice.id)}">${esc(voice.label)}</option>`).join('')}</select>
       <button class="btn" type="button">Preview voice</button></div></div>
       <div class="voice-preview-status muted" role="status"></div>
-      <label class="context-option" for="${container.id}Auto"><input id="${container.id}Auto" type="checkbox"><span><strong>Read new narration aloud</strong><span>Play each new AI-DM narration in this browser as it arrives, in the voice above. Earlier messages play only when you press the speaker.</span></span></label>`;
+      <label class="context-option" for="${container.id}Auto"><input id="${container.id}Auto" type="checkbox"><span><strong>Read new narration aloud</strong><span>Play each new AI-DM narration in this browser as it arrives, in the voice above. Earlier messages play only when you press the speaker. While someone is the table speaker, only their device does this.</span></span></label>`;
     const auto=container.querySelector('input[type="checkbox"]');
     if(auto){
       auto.checked=autoNarration.get();
@@ -1836,21 +1845,51 @@
   // New narration plays by itself where this browser chose it. Only narration that arrives
   // while this browser has the save open counts. It never cuts off audio already playing:
   // it waits, and plays when that audio finishes unless the player stops or picks other audio.
-  const autoNarrate=(saveId,messages)=>{
+  const autoPlaysHere=speaker=>TableForgeReadAloud.autoPlays(speaker,device,state.identity,autoNarration.get());
+  const autoNarrate=(saveId,messages,speaker)=>{
     const newest=messages.filter(m=>m.kind==='ai').at(-1)?.id??0;
     const seen=state.narrationSeen;
     state.narrationSeen={saveId,id:newest};
-    if(seen?.saveId!==saveId||newest<=seen.id||!autoNarration.get())return;
+    if(seen?.saveId!==saveId||newest<=seen.id||!autoPlaysHere(speaker))return;
     if(readAloud.busy())state.narrationPending={saveId,id:newest};
     else narrate(newest);
   };
   const playPendingNarration=()=>{
     const pending=state.narrationPending;
     state.narrationPending=null;
-    if(pending&&pending.saveId===state.narrationSeen?.saveId&&autoNarration.get()&&!readAloud.busy())narrate(pending.id);
+    if(pending&&pending.saveId===state.narrationSeen?.saveId&&autoPlaysHere(state.save?.activity?.tableSpeaker)&&!readAloud.busy())narrate(pending.id);
   };
   window.addEventListener('pagehide',readAloud.stop);
   let readAloudScope=null;
+  // One device in a shared room can narrate for everyone; anyone may take it over.
+  const changeTableSpeaker=async action=>{
+    if(!state.save||!state.identity)return;
+    const saveId=state.save.save.id;
+    try{
+      const activity=await request(`saves/${saveId}/table-speaker`,{playerId:state.identity,device,action});
+      if(state.save?.save.id===saveId){state.save.activity=activity;render();}
+    }catch(error){if(action!=='renew')notify(error);}
+  };
+  // The claim lapses a minute after this device stops renewing it, such as a closed laptop.
+  setInterval(()=>{if(speakingHere()&&!document.hidden)changeTableSpeaker('renew');},20000);
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&speakingHere())changeTableSpeaker('renew');});
+  const renderTableSpeaker=()=>{
+    const container=$('tableSpeakerSetting');if(!container)return;
+    const s=state.save,available=!!s?.activity?.readAloud&&s.players.some(p=>p.id===state.identity);
+    const speaker=available?s.activity.tableSpeaker:null,holder=speaker&&s.players.find(p=>p.id===speaker.playerId);
+    const mode=!available?'off':!speaker?'none':speakingHere()?'mine':'other';
+    const key=mode+':'+(holder?.id||'');
+    if(container.dataset.mode===key)return;
+    container.dataset.mode=key;
+    container.classList.toggle('hidden',!available);
+    if(!available){container.replaceChildren();return;}
+    const who=holder?`${esc(holder.character)} (${esc(holder.name)})`:'Another player';
+    const text={none:'Nobody is the table speaker.',mine:'This device is the table speaker.',other:`${who} is the table speaker.`}[mode];
+    const label={none:'Be the table speaker',mine:'Stop being the table speaker',other:'Take over'}[mode];
+    container.innerHTML=`<div class="voice-setting-row"><span><strong>Table speaker</strong><br><span class="muted">${text}</span></span><button class="btn" type="button">${label}</button></div>
+      <p class="muted">For a table in one room. The table speaker plays each new narration for everyone, and other devices stop reading new narration by themselves. Anyone can take over. It ends when the speaker leaves the table or closes TableForge.</p>`;
+    container.querySelector('button').onclick=()=>changeTableSpeaker(mode==='mine'?'release':'claim');
+  };
   const openChatImage=(src,alt)=>{
     const dialog=document.createElement('dialog');
     dialog.className='chat-image-viewer';
@@ -1896,7 +1935,8 @@
     renderNarration();
     restoreTableMap();syncCombatLayout();syncTableMap();renderTurns();
     $('play').querySelector('.top-title strong').textContent=s.cartridge.title;
-    $('partyList').innerHTML=s.players.map(p=>`<div class="party-card" style="${p.id===state.identity?'border-color:var(--accent2)':''}"><div class="party-top">${p.id===state.identity?`<button class="portrait-button" type="button" title="Edit ${esc(p.character)} name and portrait" aria-label="Edit ${esc(p.character)} name and portrait">${avatar(p,'party-avatar')}</button>`:avatar(p,'party-avatar')}<div class="party-name"><strong>${esc(p.character)}</strong><span>${esc(p.name)}</span></div><span class="ready-badge ${p.ready?'ready':''}">${combatPending()?'Combat':(p.ready?'Ready':'Not Ready')}</span></div></div>`).join('');
+    $('partyList').innerHTML=s.players.map(p=>`<div class="party-card" style="${p.id===state.identity?'border-color:var(--accent2)':''}"><div class="party-top">${p.id===state.identity?`<button class="portrait-button" type="button" title="Edit ${esc(p.character)} name and portrait" aria-label="Edit ${esc(p.character)} name and portrait">${avatar(p,'party-avatar')}</button>`:avatar(p,'party-avatar')}<div class="party-name"><strong>${esc(p.character)}</strong><span>${esc(p.name)}</span></div>${s.activity?.tableSpeaker?.playerId===p.id?`<span class="table-speaker-badge" title="Table speaker: plays new narration for the room" role="img" aria-label="Table speaker">${TableForgeReadAloud.icons.speaker}</span>`:''}<span class="ready-badge ${p.ready?'ready':''}">${combatPending()?'Combat':(p.ready?'Ready':'Not Ready')}</span></div></div>`).join('');
+    renderTableSpeaker();
     $('partyList').querySelector('.portrait-button')?.addEventListener('click',openPortraitEditor);
     // Keep a copy of your own portrait in this browser for your next adventure.
     try{TableForgeSavedPortrait.remember(localStorage,s.players.find(p=>p.id===state.identity)?.portraitUrl);}catch{/* Not remembered. */}
@@ -2107,7 +2147,7 @@
     applySearch();
     const added=s.messages.filter(m=>!previousIds.has('message-'+m.id));
     if(sameSave&&document.hidden&&aiNotificationsEnabled())added.filter(m=>m.kind==='ai').forEach(announceAIMessage);
-    autoNarrate(s.save.id,s.messages);
+    autoNarrate(s.save.id,s.messages,s.activity?.tableSpeaker);
     state.feedSaveId=s.save.id;
     const reply=added.find(m=>m.kind==='ai'),own=added.some(m=>m.player_id&&m.player_id===state.identity&&m.kind!=='ai');
     if(!previousIds.size||own)scrollFeedToLatest();
@@ -2816,6 +2856,7 @@
       modal(`<div id="optionsDialog"><h3>Options</h3><p>${esc(runtimeLabel(info))} · Local saves · TableForge</p>
         <h4>Preferences</h4>
         <div class="binding voice-setting hidden" id="tableReadAloudVoice"></div>
+        <div class="binding voice-setting table-speaker-setting hidden" id="tableSpeakerSetting"></div>
         <div class="binding"><label class="context-option" for="followCombat"><input id="followCombat" type="checkbox"><span><strong>Open map when combat starts</strong><span>When a fight starts, give the table map the center of this screen. The screen returns to chat after the aftermath arrives.</span></span></label></div>
         <div class="binding notification-setting"><label class="context-option" for="aiMessageNotifications"><input id="aiMessageNotifications" data-ai-notification-toggle type="checkbox"><span><strong>AI-DM message notifications</strong><span>Play a sound and show a browser notification when a new AI-DM message arrives while TableForge is in a background tab.</span></span></label><div data-ai-notification-status class="muted" role="status" aria-live="polite">Notifications are off.</div><div class="voice-setting" id="aiNotificationSound"></div></div>
         ${state.save?`<h4>Session</h4>
@@ -2828,6 +2869,7 @@
       if($('endSession'))$('endSession').onclick=openEndSession;
       if($('aiRequestLog'))$('aiRequestLog').onclick=openAIRequestLog;
       renderReadAloudVoice($('tableReadAloudVoice'),info.readAloudVoices);
+      renderTableSpeaker();
       renderFollowOption();
       renderAINotificationOption();
       renderNotificationSoundOption(info.notificationSounds,info.notificationSoundRenames);

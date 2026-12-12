@@ -315,3 +315,50 @@ class ReadAloudTest(unittest.TestCase):
         timeout = connection.call_args.kwargs['timeout']
         self.assertGreater(timeout, read_aloud.STALL_TIMEOUT)
         self.assertGreater(timeout, FIRST_AUDIO_WAIT)
+
+    def test_table_speaker_claims_take_over_and_lapse_without_renewal(self):
+        from table_speaker import HOLD_SECONDS, TableSpeakers
+        now = [0.0]
+        speakers = TableSpeakers(clock=lambda: now[0])
+        self.assertIsNone(speakers.current('save'))
+        speakers.change('save', 'dan', 'device-dan-1', 'claim')
+        self.assertEqual(speakers.current('save'), {'playerId': 'dan', 'device': 'device-dan-1'})
+        speakers.change('save', 'mia', 'device-mia-1', 'claim')  # Anyone may take over.
+        speakers.change('save', 'dan', 'device-dan-1', 'renew')  # The old holder cannot win it back by renewing.
+        speakers.change('save', 'dan', 'device-dan-1', 'release')
+        self.assertEqual(speakers.current('save')['playerId'], 'mia')
+        self.assertIsNone(speakers.current('other'))
+        now[0] += HOLD_SECONDS - 1
+        speakers.change('save', 'mia', 'device-mia-1', 'renew')
+        now[0] += HOLD_SECONDS - 1
+        self.assertEqual(speakers.current('save')['device'], 'device-mia-1')
+        now[0] += 2
+        self.assertIsNone(speakers.current('save'))  # A closed laptop stops renewing.
+        speakers.change('save', 'mia', 'device-mia-1', 'renew')
+        self.assertIsNone(speakers.current('save'))
+        speakers.change('save', 'mia', 'device-mia-1', 'claim')
+        speakers.change('save', 'mia', 'device-mia-1', 'release')
+        self.assertIsNone(speakers.current('save'))
+        for device, action in [('short', 'claim'), ('bad device!', 'claim'), (None, 'claim'), ('device-mia-1', 'steal')]:
+            with self.assertRaises(ValueError):
+                speakers.change('save', 'mia', device, action)
+
+    def test_table_speaker_is_shared_with_the_table(self):
+        save_id = self.ready_save()
+        url = f'/api/saves/{save_id}'
+        dan, mia = [player['id'] for player in self.api(url)['players']]
+        claim = lambda player, device, action: self.api(url+'/table-speaker',
+                                                        {'playerId': player, 'device': device, 'action': action})
+        with patch.dict(os.environ, {'TABLEFORGE_KOKORO_PORT': ''}):
+            self.assertIn('disabled', self.api_error(url+'/table-speaker',
+                                                     {'playerId': dan, 'device': 'device-dan-1', 'action': 'claim'})['error'])
+        with self.speech(TextEngine()):
+            self.assertNotIn('tableSpeaker', self.api(url)['activity'])
+            self.assertIn('player in this save', self.api_error(url+'/table-speaker',
+                {'playerId': 'stranger', 'device': 'device-x-0001', 'action': 'claim'})['error'])
+            self.assertEqual(claim(dan, 'device-dan-1', 'claim')['tableSpeaker'],
+                             {'playerId': dan, 'device': 'device-dan-1'})
+            self.assertEqual(self.api(url)['activity']['tableSpeaker']['playerId'], dan)
+            self.assertEqual(claim(mia, 'device-mia-1', 'claim')['tableSpeaker']['playerId'], mia)
+            self.assertEqual(claim(dan, 'device-dan-1', 'release')['tableSpeaker']['playerId'], mia)
+            self.assertNotIn('tableSpeaker', claim(mia, 'device-mia-1', 'release'))
