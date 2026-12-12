@@ -3708,7 +3708,7 @@
   // Journal: player-safe record of play. Facts come only from shared table chat; any player reads them,
   // Pilots add, edit, resolve, or remove them, and a Pilot change locks the fact from automatic summaries.
   const rewardStatuses={offered:'Offered',earned:'Earned, not yet paid',paid:'Paid',declined:'Declined',not_earned:'Not earned'};
-  const factCategories={location:'Where everyone is',promise:'Open promises and bargains',item:'Important items',condition:'Conditions',hook:'Unresolved hooks'};
+  const factCategories={location:'Where everyone is',promise:'Open promises and bargains',item:'Important items',condition:'Conditions',hook:'Unresolved hooks',clue:'Clues and where they were found'};
   let journalDialog=null;
   const openJournal=()=>{
     const s=state.save;if(!s)return;

@@ -14,6 +14,7 @@ CATEGORIES = {
     'item': 'Important items',
     'condition': 'Conditions',
     'hook': 'Unresolved hooks',
+    'clue': 'Clues and where they were found',
 }
 BODY_LIMIT = 500
 REASON_LIMIT = 300
@@ -26,7 +27,9 @@ INSTRUCTIONS = (
     'Categories: location (where each character currently is), promise (offers, bargains and '
     'promises still open, and who has not answered), item (where important items are, or their '
     'condition), condition (lasting effects on a character, in plain words, never hit points), '
-    'hook (unresolved leads and threats). Record only what happened in shared play. OOC questions '
+    'hook (unresolved leads and threats), clue (evidence the party found and exactly where, such as marks, '
+    'notes, tracks or residue, so it is not forgotten when the chat that showed it is condensed). Record only '
+    'what happened in shared play. OOC questions '
     'are hypothetical and are never facts. Keep each fact to one sentence.\n'
     'After the summary, end with exactly one fenced block:\n'
     '```tableforge-facts\n'
@@ -212,6 +215,27 @@ def apply_summary(conn, save_id, operations, summary_id, stamp):
         applied['add'] += 1
         budget -= 1
     return applied
+
+
+# Narration only: the AI-DM holds the whole record, so it speaks up when a player's memory slips.
+REMINDER_INSTRUCTIONS = (
+    '\n\nTable memory: you are the table\'s memory of what happened in play. When a player\'s message states or '
+    'relies on something that contradicts what the party established (for example, that they never found '
+    'something they did find, or that a door they opened is still locked), add one short reminder in '
+    'parentheses, such as "(Reminder: you saw fresh black streaks in the east recess, beside the work slip.)", '
+    'before resolving what they did. Take it from the established facts, summary, chapter recaps and '
+    'transcript. Do not correct an in-character lie told to an NPC, a hypothetical, or a guess about something '
+    'the party has not learned, and never reveal undiscovered information to make a correction.'
+)
+
+
+def public_text(facts):
+    """Open facts for public OOC answers: the same player-safe list the Journal shows every player."""
+    grouped = {}
+    for fact in open_facts(facts):
+        if fact['category'] in CATEGORIES:
+            grouped.setdefault(CATEGORIES[fact['category']], []).append(fact['body'])
+    return grouped
 
 
 def narration_text(facts):

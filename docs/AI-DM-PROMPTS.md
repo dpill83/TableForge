@@ -237,9 +237,15 @@ code never loads it. No provider call is needed to inspect or select instruction
 ## Combat runtime contract
 
 Public OOC questions use a separate `ooc` provider request. Its context contains
-published narration, completed public rulings, shared notes and combat reports,
-plus any image attached to that question. It excludes cartridge content, private
-Pilot exchanges, summaries and pending IC declarations. When an observable
+published narration, completed public rulings, shared notes, combat reports and
+the open facts ledger (the same player-safe list every player reads in the
+Journal), plus any image attached to that question. It excludes cartridge content,
+private Pilot exchanges, summaries and pending IC declarations. When a question
+rests on a mistaken memory of what the party established, the answer corrects it.
+Narration is likewise told it is the table's memory: when a player says or acts on
+something that contradicts what the party established, it adds one short
+"(Reminder: ...)" before resolving the action, without correcting in-character lies
+to NPCs or revealing anything undiscovered. When an observable
 condition such as local lighting is unspecified, the AI-DM can rule on it directly
 using the public scene and state its effect on a pending check. Explicit rulings
 carry into later narration with their scope. Questions remain separate from
