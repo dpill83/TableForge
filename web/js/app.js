@@ -255,7 +255,7 @@
       $('confirmRestore').disabled=true;
       try{
         const result=await request('backups/'+encodeURIComponent(name)+'/restore',{});
-        state.save=null;state.feedKey=null;state.draft=null;
+        state.save=null;state.feedKey=null;state.draft=null;state.narrationSeen=null;state.narrationPending=null;
         $('modalRoot').replaceChildren();
         $('backupStatus').textContent=`Restored ${result.restored} and verified it (${backupCounts(result.live.counts)}). The previous data was saved as ${result.safetyBackup}.`;
         await showBackups();
@@ -272,7 +272,8 @@
     finally{button.disabled=false;}
   };
   const show = async id => {
-    if(id !== 'play') readAloud.stop();
+    // Narration that arrived while another screen was open stays quiet, as on first opening.
+    if(id !== 'play') {state.narrationSeen=null;state.narrationPending=null;readAloud.stop();}
     screens.forEach(el => el.classList.toggle('active', el.id === id));
     syncNarrationView();
     if(id === 'load') await refreshSaves();
@@ -1763,6 +1764,7 @@
     moveToken('party',settled(point,1));
   };
   const voicePreference=TableForgeReadAloud.voicePreference(localStorage);
+  const autoNarration=TableForgeReadAloud.autoPreference(localStorage);
   const readAloudUrl=controls=>voicePreference.url(controls.dataset.readAloud);
   const voicePreviewUrl=voice=>'/api/read-aloud/preview'+(voice?'?voice='+encodeURIComponent(voice):'');
   const updateVoicePreview=(container)=>{
@@ -1786,7 +1788,13 @@
       <div class="voice-setting-controls"><select id="${selectId}"><option value="">Table default</option>
       ${voices.map(voice=>`<option value="${esc(voice.id)}">${esc(voice.label)}</option>`).join('')}</select>
       <button class="btn" type="button">Preview voice</button></div></div>
-      <div class="voice-preview-status muted" role="status"></div>`;
+      <div class="voice-preview-status muted" role="status"></div>
+      <label class="context-option" for="${container.id}Auto"><input id="${container.id}Auto" type="checkbox"><span><strong>Read new narration aloud</strong><span>Play each new AI-DM narration in this browser as it arrives, in the voice above. Earlier messages play only when you press the speaker.</span></span></label>`;
+    const auto=container.querySelector('input[type="checkbox"]');
+    if(auto){
+      auto.checked=autoNarration.get();
+      auto.onchange=()=>autoNarration.set(auto.checked);
+    }
     const select=container.querySelector('select');
     select.value=voices.some(voice=>voice.id===voicePreference.get())?voicePreference.get():'';
     select.onchange=()=>{
@@ -1794,6 +1802,7 @@
       voicePreference.set(select.value);
     };
     container.querySelector('button').onclick=()=>{
+      state.narrationPending=null;
       const url=voicePreviewUrl(select.value);
       const mode=readAloud.status(url);
       if(mode==='loading'||mode==='playing')readAloud.stop();
@@ -1814,11 +1823,32 @@
       button.disabled=mode==='loading';
       controls.querySelector('.read-aloud-stop').classList.toggle('hidden',!['loading','playing','paused'].includes(mode));
       const status=controls.querySelector('[role="status"]');
-      const text=mode==='loading'?'Preparing audio…':mode==='error'?'Read Aloud couldn’t play. Try again.':'';
+      const text=mode==='loading'?'Preparing audio…':mode==='error'?'Read Aloud couldn’t play. Try again.':
+        mode==='blocked'?'Your browser blocked autoplay. Press the speaker to listen.':'';
       if(status.textContent!==text)status.textContent=text;
     }
   };
-  const readAloud=TableForgeReadAloud.create(()=>new Audio(),updateReadAloud);
+  const readAloud=TableForgeReadAloud.create(()=>new Audio(),updateReadAloud,()=>playPendingNarration());
+  const narrate=id=>{
+    const controls=$('message-'+id)?.querySelector('[data-read-aloud]');
+    if(controls)readAloud.toggle(readAloudUrl(controls));
+  };
+  // New narration plays by itself where this browser chose it. Only narration that arrives
+  // while this browser has the save open counts. It never cuts off audio already playing:
+  // it waits, and plays when that audio finishes unless the player stops or picks other audio.
+  const autoNarrate=(saveId,messages)=>{
+    const newest=messages.filter(m=>m.kind==='ai').at(-1)?.id??0;
+    const seen=state.narrationSeen;
+    state.narrationSeen={saveId,id:newest};
+    if(seen?.saveId!==saveId||newest<=seen.id||!autoNarration.get())return;
+    if(readAloud.busy())state.narrationPending={saveId,id:newest};
+    else narrate(newest);
+  };
+  const playPendingNarration=()=>{
+    const pending=state.narrationPending;
+    state.narrationPending=null;
+    if(pending&&pending.saveId===state.narrationSeen?.saveId&&autoNarration.get()&&!readAloud.busy())narrate(pending.id);
+  };
   window.addEventListener('pagehide',readAloud.stop);
   let readAloudScope=null;
   const openChatImage=(src,alt)=>{
@@ -2050,8 +2080,8 @@
         controls.innerHTML='<button class="read-aloud-button" type="button"></button>'+
           '<button class="read-aloud-button read-aloud-stop hidden" type="button" title="Stop Read Aloud" aria-label="Stop Read Aloud">'+
           TableForgeReadAloud.icons.stop+'</button><span class="muted" role="status"></span>';
-        controls.querySelector('button').onclick=()=>readAloud.toggle(readAloudUrl(controls));
-        controls.querySelector('.read-aloud-stop').onclick=readAloud.stop;
+        controls.querySelector('button').onclick=()=>{state.narrationPending=null;readAloud.toggle(readAloudUrl(controls));};
+        controls.querySelector('.read-aloud-stop').onclick=()=>{state.narrationPending=null;readAloud.stop();};
         row.querySelector('.copy-message').after(controls);
       }
       if(state.identity&&m.kind==='ai'){
@@ -2077,6 +2107,7 @@
     applySearch();
     const added=s.messages.filter(m=>!previousIds.has('message-'+m.id));
     if(sameSave&&document.hidden&&aiNotificationsEnabled())added.filter(m=>m.kind==='ai').forEach(announceAIMessage);
+    autoNarrate(s.save.id,s.messages);
     state.feedSaveId=s.save.id;
     const reply=added.find(m=>m.kind==='ai'),own=added.some(m=>m.player_id&&m.player_id===state.identity&&m.kind!=='ai');
     if(!previousIds.size||own)scrollFeedToLatest();
