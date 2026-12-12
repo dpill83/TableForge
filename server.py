@@ -44,6 +44,7 @@ import treasure
 import passive_discovery
 import public_questions
 import read_aloud
+import table_speaker
 import facts
 import chapters
 import save_maps
@@ -101,6 +102,7 @@ TYPING_SECONDS = 6
 AI_REQUEST_LOGS = {}
 NARRATION_PREVIEWS = NarrationPreviews()
 READ_ALOUD_VOICES = read_aloud.RecentVoices()
+TABLE_SPEAKERS = table_speaker.TableSpeakers()
 COMBAT_GENERATION_TIMEOUT = 180
 MAX_REQUEST = 32 * 1024 * 1024
 # Keep ZIP uploads below the public proxy's request limit without base64 overhead.
@@ -873,6 +875,9 @@ def activity(save_id):
         result['narrationStream'] = True
     if read_aloud.port() is not None:
         result['readAloud'] = True
+        speaker = TABLE_SPEAKERS.current(save_id)
+        if speaker:
+            result['tableSpeaker'] = speaker
     return result
 
 
@@ -2697,6 +2702,15 @@ class Handler(BaseHTTPRequestHandler):
                     else:
                         typing.pop(player_id, None)
                     return self.respond(activity(save_id))
+                if action == 'table-speaker':
+                    # One device in a shared room reads new narration aloud for everyone.
+                    player_id = payload.get('playerId')
+                    if not conn.execute('SELECT 1 FROM players WHERE id=? AND save_id=?', (player_id, save_id)).fetchone():
+                        raise ValueError('Choose a player in this save')
+                    if read_aloud.port() is None:
+                        raise ValueError('Read Aloud is disabled.')
+                    TABLE_SPEAKERS.change(save_id, player_id, payload.get('device'), payload.get('action'))
+                    return self.respond(activity(save_id))
                 state = snapshot(conn, save_id)
                 request_id = None
                 chat_images = decode_chat_images(payload) if action == 'messages' else []
@@ -3388,6 +3402,7 @@ class Handler(BaseHTTPRequestHandler):
             except (OSError, sqlite3.Error) as error:
                 return self.respond({'error': 'Unable to back up or delete this playthrough. No deletion was committed.'}, 500)
             TYPING.pop(save_id, None)
+            TABLE_SPEAKERS.forget(save_id)
             AI_REQUEST_LOGS.pop(save_id, None)
             table_map.CHANGES.wake()
             return self.respond({'deleted': save_id, 'backup': backup['name']})
@@ -3401,6 +3416,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError('Wait for the scene illustration to finish before restoring a backup')
             result = backups.restore(DATA, name)
             TYPING.clear()
+            TABLE_SPEAKERS.forget()
             AI_REQUEST_LOGS.clear()
             NARRATION_PREVIEWS.clear()
             # Bring an older backup's schema up to date, then prove the live database matches it.
