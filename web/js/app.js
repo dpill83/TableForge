@@ -2690,6 +2690,23 @@
     try{state.save=await request(`saves/${s.save.id}/wrap-up`,{playerId:state.identity,pilot:true});render();}
     catch(error){notify(error);}
   };
+  // Mirrors adventure_end.goal: the latest goal-met record, unless a Pilot cleared it since.
+  const adventureGoalMet=s=>{
+    let met=false;
+    for(const event of s?.events||[]){
+      if(event.kind==='adventure_goal_met')met=true;
+      else if(event.kind==='adventure_goal_cleared')met=false;
+    }
+    return met;
+  };
+  const toggleAdventureGoal=async()=>{
+    const s=state.save;if(!s||!state.identity)return;
+    if(!state.pilot)return notify(Error('Enable Pilot Mode to change the adventure goal.'));
+    const met=!adventureGoalMet(s);
+    if(!confirm(met?'Mark the main goal met? The AI-DM treats the adventure as won: remaining areas stay open, earned rewards get settled, and the open thread is left for the next adventure.':'Undo main goal met? The AI-DM goes back to treating the main goal as unfinished.'))return;
+    try{state.save=await request(`saves/${s.save.id}/adventure-goal`,{playerId:state.identity,pilot:true,met});render();}
+    catch(error){notify(error);}
+  };
   const travelPlanActive=s=>{
     let active=false;
     for(const event of s?.events||[]){
@@ -3745,8 +3762,12 @@
     $('endChapter').disabled=blocked||!open;
     $('endChapter').textContent=open?`End Chapter ${open.number}…`:'End chapter…';
     $('wrapUpAdventure').disabled=blocked||!s.messages.some(m=>m.kind==='ai');
+    const goalMet=adventureGoalMet(s);
+    $('adventureGoal').textContent=goalMet?'Main goal met ✓ (undo)':'Mark main goal met';
+    $('adventureGoal').disabled=blocked||!s.messages.some(m=>m.kind==='ai');
   };
   $('wrapUpAdventure').onclick=wrapUpAdventure;
+  $('adventureGoal').onclick=toggleAdventureGoal;
   $('endChapter').onclick=()=>{
     const s=state.save,open=s?.chapters?.at(-1);if(!open||!state.pilot||!state.identity)return;
     modal(`<h3>End ${esc(chapterName(open))}?</h3><p>Everything up to the latest AI-DM narration becomes this chapter's recap in the Journal, and the recap replaces that chat in the AI-DM's context. Messages sent since then start the next chapter.</p><label>Next chapter title <span class="muted">(optional)</span><input id="nextChapterTitle" maxlength="80" placeholder="Chapter ${open.number+1}"></label><div class="actions"><button class="btn" data-close>Cancel</button><button class="btn primary" id="confirmEndChapter">End chapter</button></div>`);

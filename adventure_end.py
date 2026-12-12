@@ -1,5 +1,12 @@
 """Ending an adventure: the AI-DM notices, and a wrap-up tallies the rewards.
 
+Winning and ending are separate. When narration shows the module's win condition
+achieved, the AI-DM adds an [Adventure: goal met] line, even if the party keeps
+exploring. TableForge saves that as an event (a Pilot can also set or clear it),
+and from then on narration is told the adventure is in its wrap-up: authored areas
+stay open, earned rewards get settled, and the module's open thread is left for the
+next adventure instead of being extended with invented leads.
+
 When the story has clearly concluded, or someone at the table says the adventure
 seems over, the AI-DM narrates a closing scene and adds an [Adventure: complete]
 line. TableForge strips it and offers a wrap-up under that reply; Pilot Controls
@@ -11,28 +18,86 @@ changes no Ready state or beat, and is not sent back to the AI-DM.
 import json
 import re
 
+import facts
 import treasure
 
 MARKER = re.compile(r'^[ \t]*\[\s*Adventure\s*:\s*complete\s*\][ \t]*\r?$', re.I | re.M)
+GOAL_MARKER = re.compile(r'^[ \t]*\[\s*Adventure\s*:\s*goal\s+met\s*\][ \t]*\r?$', re.I | re.M)
 SUGGESTED = 'adventure_end_suggested'
 WRAPUP = 'adventure_wrapup'
+GOAL_MET = 'adventure_goal_met'
+GOAL_CLEARED = 'adventure_goal_cleared'
 WRAPUP_LIMIT = 20_000
 OUTCOME_LIMIT = 20_000
 
-INSTRUCTIONS = (
+OPEN_THREAD_INSTRUCTIONS = (
+    '\n\nOpen thread: the module\'s "Open thread" section and run-data openThread (summary, seedForNext) '
+    'carry continuity into the NEXT adventure. They are not a goal of this one. Do not resolve them, and do '
+    'not build new locations, clues, NPCs or encounters toward them. Characters may discuss what the party '
+    'has already learned about them.'
+)
+
+GOAL_INSTRUCTIONS = (
+    '\n\nMain goal: the module states how the party wins (its adventure shape, win condition or victory '
+    'terms, including any peaceful or negotiated win it allows). When your narration shows that condition '
+    'achieved, add a final line [Adventure: goal met], even if the party means to keep exploring. Use it '
+    'once and never mention the marker in the narration itself. TableForge records it so later narration '
+    'knows the adventure has been won.'
+)
+
+ENDING_INSTRUCTIONS = (
     '\n\nEnding: when the adventure\'s main story has clearly concluded (its central goal is resolved and '
     'the party is wrapping up), or when anyone at the table says the adventure seems over and the story '
     'allows it, narrate a short closing scene and add a final line [Adventure: complete]. TableForge then '
     'offers a wrap-up that tallies XP, gold and loot, so do not tally them in the narration. Use it once, '
     'and never mention the marker in the narration itself.'
 )
+# Kept for callers that name the ending instructions directly.
+INSTRUCTIONS = ENDING_INSTRUCTIONS
+
+REWARD_INSTRUCTIONS = (
+    '\n\nRewards: pay each reward the module promises (a patron\'s fee, a bounty, salvage rights) when its own '
+    'stated conditions are met, which need not be the main goal: an adventure can miss its main goal and '
+    'still earn partial or full payment, and winning does not earn a reward whose own conditions were not '
+    'met. Before paying, check the transcript, the summary, chapter recaps and established facts for an '
+    'earlier payment. A missing record does not prove a reward was never paid: if it is genuinely uncertain '
+    'whether a reward was already paid, ask the players in one short out-of-character line instead of '
+    'paying it again or assuming it was paid.'
+)
+
+GOAL_OPEN_STATUS = (
+    '\n\nAdventure status: the main goal has not been recorded as met.'
+)
+
+WRAPUP_PHASE_INSTRUCTIONS = (
+    '\n\nAdventure status: the party has achieved this adventure\'s main goal, and the adventure is now in '
+    'its wrap-up. Keep playing normally: the party may still explore authored areas it has not visited, '
+    'collect treasure, rest, identify items and talk with NPCs. Settle earned rewards that are still unpaid '
+    'when the party next meets whoever owes them, following the reward rules above. When the party presses '
+    'the open thread beyond what the module and the transcript establish, let the in-world answer make clear '
+    'that the trail goes no further for now (for example, someone needs time to study the evidence, or more '
+    'information has to come first) instead of inventing a new lead or asking again what they investigate next.'
+)
+
+PHASE_ENDING_INSTRUCTIONS = (
+    '\n\nEnding: once the party has settled its rewards and has nothing authored left to pursue, or when it '
+    'keeps pressing the open thread past the authored material, or when anyone at the table says the '
+    'adventure seems over, narrate a short closing scene and add a final line [Adventure: complete]. '
+    'TableForge then offers a wrap-up that tallies XP, gold and loot, so do not tally them in the narration. '
+    'Use it once, and never mention the marker in the narration itself.'
+)
+
+WRAPPED_UP_INSTRUCTIONS = (
+    '\n\nAdventure status: this adventure has been wrapped up and its rewards settled. Continue any further '
+    'roleplay the table wants without paying rewards again or adding new content to this adventure.'
+)
 
 PROMPT = (
     'You are the AI-DM for a TableForge tabletop adventure that has just ended. Write the wrap-up the whole '
     'table will read, in Markdown, with exactly these parts:\n\n'
-    '1. A heading "## Epilogue", then a short in-character scene (one to three paragraphs) in which the '
-    'rewards change hands in the story: the patron pays, treasure is divided, the party is thanked or '
-    'remembered. Stay consistent with what actually happened.\n'
+    '1. A heading "## Epilogue", then a short in-character scene (one to three paragraphs) in which earned '
+    'rewards that are still unpaid change hands in the story, treasure is divided, and the party is thanked '
+    'or remembered. Stay consistent with what actually happened.\n'
     '2. A heading "## Rewards (OOC)", then:\n'
     '   - A Markdown table with one row per character: Character | XP | Notes.\n'
     '   - XP: use the module\'s stated XP, milestone or reward guidance where it gives any. Otherwise use '
@@ -41,9 +106,21 @@ PROMPT = (
     'Show the arithmetic in one or two short lines under the table. If the module uses milestone levelling, '
     'say so and name the level instead of inventing XP.\n'
     '   - Gold and treasure: total coin the party gained, how it was split if the story says, and each item '
-    'with who holds it. Use only what the party actually obtained according to the records and transcript.\n'
+    'with who holds it. Count what the records and transcript show the party obtained during play, plus what '
+    'the epilogue hands over, and say which is which.\n'
+    '   - Promised rewards: one line per reward the module promises, with its status: received during play, '
+    'paid in the epilogue, not earned (name the unmet condition), or payment unconfirmed.\n'
     '3. A heading "## Loose threads", then up to five bullets: NPCs, mysteries or hooks left open.\n'
     '4. A heading "## The adventure in brief", then two or three sentences recapping the adventure.\n\n'
+    'Promised rewards: judge each one against its own authored conditions, not only the main goal. An '
+    'adventure can miss its main goal and still earn partial or full payment (for example, a fee for '
+    'scouting and reporting a route), and meeting the main goal does not earn a reward whose own conditions '
+    'were not met. The main goal status below is a recorded fact. If play already paid a reward, do not pay '
+    'it again. If it is earned and unpaid, it changes hands in the epilogue. If it is not earned, leave it out '
+    'of the epilogue. A missing record does not prove a reward was never paid: if the records cannot tell '
+    'whether it was already paid, do not show it being paid; mark it payment unconfirmed and ask the table to '
+    'confirm. The epilogue and the tally must agree: every coin and item handed over in the epilogue appears '
+    'in the tally, and the tally lists nothing as received that neither play nor the epilogue handed over.\n\n'
     'Never reveal rooms, secrets, items or encounters the party did not discover. Do not invent fights, '
     'treasure or payments that did not happen; when something is uncertain, say so briefly. The table may '
     'correct anything you tally. Do not narrate a new scene beyond the epilogue and do not ask what the '
@@ -57,13 +134,50 @@ def take_marker(text):
     return MARKER.sub('', text).rstrip(), found
 
 
+def take_goal_marker(text):
+    """Strip the goal marker; return clean text and whether the AI-DM called the goal met."""
+    found = bool(GOAL_MARKER.search(text))
+    return GOAL_MARKER.sub('', text).rstrip(), found
+
+
 def wrapped_up(state):
     return any(event['kind'] == WRAPUP for event in state.get('events', []))
 
 
+def goal(state):
+    """The latest goal-met record, unless a Pilot cleared it since."""
+    met = None
+    for event in state.get('events', []):
+        if event['kind'] == GOAL_MET:
+            met = {**json.loads(event['body'] or '{}'), 'playerId': event.get('player_id'),
+                   'createdAt': event['created_at']}
+        elif event['kind'] == GOAL_CLEARED:
+            met = None
+    return met
+
+
+def goal_met(state):
+    return goal(state) is not None
+
+
+def status(state):
+    """Authoritative adventure status, shared by narration and the Pilot's private Ask:
+    the open-thread boundary, reward rules, and where the adventure stands. No markers."""
+    if wrapped_up(state):
+        return OPEN_THREAD_INSTRUCTIONS + WRAPPED_UP_INSTRUCTIONS
+    phase = WRAPUP_PHASE_INSTRUCTIONS if goal_met(state) else GOAL_OPEN_STATUS
+    return OPEN_THREAD_INSTRUCTIONS + REWARD_INSTRUCTIONS + phase
+
+
 def instructions(state, opening_stage):
-    """The AI-DM is told how to call the ending during ordinary play, until a wrap-up exists."""
-    return '' if opening_stage or wrapped_up(state) else INSTRUCTIONS
+    """The AI-DM's adventure-status rules for ordinary play: win, wrap up, end."""
+    if opening_stage:
+        return ''
+    if wrapped_up(state):
+        return status(state)
+    if goal_met(state):
+        return status(state) + PHASE_ENDING_INSTRUCTIONS
+    return status(state) + GOAL_INSTRUCTIONS + ENDING_INSTRUCTIONS
 
 
 def context(base, state):
@@ -79,7 +193,7 @@ def context(base, state):
                for entry in (state.get('adventureRecords') or {}).get('entries', [])]
     # Cartridge-tracked treasure lives in the published loot journal, not the records:
     # player-safe facts only (what was found, identified, used up or given away).
-    return {**base, 'purpose': 'wrapup', 'pilot': [],
+    return {**base, 'purpose': 'wrapup', 'pilot': [], 'goalMet': goal_met(state),
             'lootJournal': treasure.public_context(state.get('events', [])),
             'party': [{'character': p['character'], 'player': p['name']} for p in state['players']],
             'records': records, 'allOutcomes': outcomes}
@@ -89,6 +203,9 @@ def chat_messages(context, summary_text, rename_text):
     system = PROMPT + f"\n\nAdventure: {context['title']}\n\nModule (reference for XP and rewards):\n{context['module']}"
     system += summary_text(context)
     system += rename_text(context)
+    system += facts.narration_text(context.get('facts'))
+    system += ('\n\nMain goal status (recorded by TableForge): '
+               + ('met.' if context.get('goalMet') else 'not recorded as met.'))
     system += '\n\nParty:\n' + json.dumps(context['party'], ensure_ascii=False)
     if context['records']:
         system += ('\n\nAdventure records kept during play (loot with holder and status, NPCs, places, '
