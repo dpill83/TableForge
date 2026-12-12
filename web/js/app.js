@@ -1870,8 +1870,9 @@
       if(state.save?.save.id===saveId){state.save.activity=activity;render();}
     }catch(error){if(action!=='renew')notify(error);}
   };
-  // The claim lapses a minute after this device stops renewing it, such as a closed laptop.
-  setInterval(()=>{if(speakingHere()&&!document.hidden)changeTableSpeaker('renew');},20000);
+  // Renew even from a background tab, which still polls and narrates. The claim lapses only
+  // once this device stops running TableForge, such as a closed tab or sleeping laptop.
+  setInterval(()=>{if(speakingHere())changeTableSpeaker('renew');},20000);
   document.addEventListener('visibilitychange',()=>{if(!document.hidden&&speakingHere())changeTableSpeaker('renew');});
   const renderTableSpeaker=()=>{
     const container=$('tableSpeakerSetting');if(!container)return;

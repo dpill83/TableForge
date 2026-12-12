@@ -8,8 +8,10 @@ import re
 import threading
 import time
 
-HOLD_SECONDS = 60
-RENEW_SECONDS = 20  # The browser renews this often; HOLD_SECONDS allows for missed renewals.
+# The browser renews every RENEW_SECONDS, but browsers slow timers in background tabs to
+# about once a minute, so the hold leaves room for that and a missed renewal.
+HOLD_SECONDS = 90
+RENEW_SECONDS = 20
 DEVICE = re.compile(r'[A-Za-z0-9-]{8,64}')
 
 
