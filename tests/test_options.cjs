@@ -86,7 +86,7 @@ test('voice preview plays the current selection, can stop while loading, and ret
   });
   const nodes={titleReadAloudVoice:container,feedInner:{querySelectorAll:()=>[]}};
   const context=vm.createContext({
-    TableForgeReadAloud,state:{},newRequestId:()=>'device-preview',localStorage:{getItem:()=>null,setItem(){},removeItem(){}},
+    TableForgeReadAloud,state:{},sessionStorage:{getItem:()=>null,setItem(){}},newRequestId:()=>'device-preview',localStorage:{getItem:()=>null,setItem(){},removeItem(){}},
     $:id=>nodes[id],esc:String,Audio:function(){const device=audio();devices.push(device);return device;},
   });
   vm.runInContext(section('  const voicePreference=','  window.addEventListener(\'pagehide\',readAloud.stop);')+
@@ -126,7 +126,7 @@ test('auto narration plays only narration that arrives while the save is open, n
   const rows=Object.fromEntries([3,7,8].map(id=>['message-'+id,{querySelector:()=>controls(id)}]));
   const nodes={tableReadAloudVoice:container,feedInner:{querySelectorAll:()=>[]}};
   const context=vm.createContext({
-    TableForgeReadAloud,state,newRequestId:()=>'device-here',
+    TableForgeReadAloud,state,sessionStorage:{getItem:()=>null,setItem(){}},newRequestId:()=>'device-here',
     localStorage:{getItem:key=>saved.get(key)??null,setItem:(key,value)=>saved.set(key,value),removeItem:key=>saved.delete(key)},
     $:id=>nodes[id]||rows[id],esc:String,
     Audio:function(){const device={play:()=>Promise.resolve(),pause(){},load(){},removeAttribute(name){delete this[name];}};devices.push(device);return device;},
@@ -173,7 +173,7 @@ test('narration that arrives during other audio waits for it, and leaving the ta
     querySelector:()=>({classList:{toggle(){}},setAttribute(){},textContent:''})});
   const rows=Object.fromEntries([1,3,5,7,9,11].map(id=>['message-'+id,{querySelector:()=>controls(id)}]));
   const context=vm.createContext({
-    TableForgeReadAloud,state,screens:[],syncNarrationView(){},scrollFeedToLatest(){},newRequestId:()=>'device-here',
+    TableForgeReadAloud,state,screens:[],syncNarrationView(){},scrollFeedToLatest(){},sessionStorage:{getItem:()=>null,setItem(){}},newRequestId:()=>'device-here',
     localStorage:{getItem:key=>saved.get(key)??null,setItem:(key,value)=>saved.set(key,value),removeItem:key=>saved.delete(key)},
     $:id=>rows[id]||(id==='feedInner'?{querySelectorAll:()=>[]}:null),esc:String,
     Audio:function(){const device={play:()=>Promise.resolve(),pause(){},load(){},removeAttribute(name){delete this[name];}};devices.push(device);return device;},

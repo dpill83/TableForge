@@ -121,7 +121,8 @@ const TableForgeReadAloud = (() => {
     };
   };
 
-  // A random id for this browser, so the table can tell which device narrates for it.
+  // A random id for this tab, so the table can tell which one narrates for it. Kept in
+  // sessionStorage: it survives a reload, while a second tab of the same browser gets its own.
   const deviceId = (storage, make) => {
     const key = 'tableforge-device-id';
     let id = '';

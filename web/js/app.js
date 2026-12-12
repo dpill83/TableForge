@@ -1769,7 +1769,7 @@
   };
   const voicePreference=TableForgeReadAloud.voicePreference(localStorage);
   const autoNarration=TableForgeReadAloud.autoPreference(localStorage);
-  const device=TableForgeReadAloud.deviceId(localStorage,newRequestId);
+  const device=TableForgeReadAloud.deviceId(sessionStorage,newRequestId);
   const speakingHere=()=>{
     const speaker=state.save?.activity?.tableSpeaker;
     return !!speaker&&speaker.device===device&&speaker.playerId===state.identity;
@@ -3956,7 +3956,8 @@
   let refreshingTable=false, refreshRequested=false;
   const refreshTable=async(urgent=false)=>{
     if(refreshingTable){ if(urgent)refreshRequested=true; return; }
-    if((document.hidden&&!aiNotificationsEnabled())||!state.save||!$('play').classList.contains('active'))return;
+    // A background tab keeps checking when it announces replies or narrates for the table.
+    if((document.hidden&&!aiNotificationsEnabled()&&!speakingHere())||!state.save||!$('play').classList.contains('active'))return;
     const previous=state.save,saveId=previous.save.id;
     refreshingTable=true;
     try{
