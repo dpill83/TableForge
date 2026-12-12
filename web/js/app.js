@@ -112,10 +112,12 @@
     for(const name of files){const folder=name.includes('/')?name.slice(0,name.lastIndexOf('/')):'Sound files';if(!groups.has(folder))groups.set(folder,[]);groups.get(folder).push(name);}
     const options=`<optgroup label="Built in">${Object.entries(notificationSoundPresets).map(([id,preset])=>`<option value="${esc(id)}">${esc(preset.label)}</option>`).join('')}</optgroup>`+
       [...groups].map(([folder,names])=>`<optgroup label="${esc(folder)}">${names.map(name=>`<option value="${esc('file:'+name)}">${esc(soundLabel(name))}</option>`).sort((a,b)=>a.replace(/<[^>]+>/g,'').localeCompare(b.replace(/<[^>]+>/g,''))).join('')}</optgroup>`).join('');
-    container.innerHTML=`<div class="voice-setting-row"><label for="aiNotificationSoundChoice">Notification sound</label><div class="voice-setting-controls"><select id="aiNotificationSoundChoice">${options}</select><input id="aiNotificationVolume" type="range" min="0" max="1" step="0.05" aria-label="Notification volume"><button class="btn" type="button" id="aiNotificationPreview">Preview</button></div></div>
-      <div class="muted notification-sound-hint">Add your own .wav, .mp3 or .ogg files to the web/sounds folder on the host (subfolders become groups), then reopen Options. With the list focused, the arrow keys step through and preview each sound.</div>`;
+    container.innerHTML=`<div class="options-row"><label class="options-name" for="aiNotificationSoundChoice">Sound</label><div class="options-controls"><select id="aiNotificationSoundChoice">${options}</select><button class="options-button icon" type="button" id="aiNotificationPreview" title="Preview sound" aria-label="Preview sound">${TableForgeReadAloud.icons.play}</button></div></div>
+      <div class="options-row"><label class="options-name" for="aiNotificationVolume">Volume</label><div class="options-controls"><input id="aiNotificationVolume" type="range" min="0" max="1" step="0.05"><output class="options-volume" for="aiNotificationVolume"></output></div></div>`;
     const select=$('aiNotificationSoundChoice'),slider=$('aiNotificationVolume');
     select.value=[...select.options].some(option=>option.value===choice)?choice:'chime';slider.value=String(volume);
+    const showVolume=()=>{container.querySelector('output').textContent=`${Math.round(Number(slider.value)*100)}%`;};
+    showVolume();slider.oninput=showVolume;
     const preview=()=>{if(prepareNotificationAudio())notificationAudio.resume().then(()=>playAINotificationSound(select.value,Number(slider.value))).catch(error=>console.warn(error));};
     select.onchange=()=>{setNotificationPreference(notificationSoundKey,select.value);preview();};
     slider.onchange=()=>{setNotificationPreference(notificationVolumeKey,slider.value);preview();};
@@ -125,10 +127,12 @@
   document.addEventListener('pointerdown',unlockNotificationAudio,{once:true});
   document.addEventListener('keydown',unlockNotificationAudio,{once:true});
   const notificationStatus=()=>{
-    if(!('Notification' in window))return 'Browser notifications are unavailable in this browser or connection.';
-    if(Notification.permission==='denied')return 'Notifications are blocked in browser settings. Allow them there before turning this on.';
-    return aiNotificationsEnabled()?'Notifications are on for this browser.':'Notifications are off.';
+    if(!('Notification' in window))return {tone:'warn',text:'Browser notifications are unavailable in this browser or connection.'};
+    if(Notification.permission==='denied')return {tone:'warn',text:'Blocked in browser settings. Allow notifications there before turning this on.'};
+    if(Notification.permission==='granted')return {tone:'good',text:'Allowed in this browser'};
+    return {tone:'',text:'Your browser will ask for permission when you turn this on.'};
   };
+  const showNotificationStatus=(node,{tone,text})=>{node.dataset.tone=tone;node.textContent=text;};
   // Notifications play for every new reply unless this browser asks for quiet while
   // TableForge is the window in use. Away means another tab, minimized, or another app.
   const aiNotificationAwayKey='tableforge-ai-dm-notify-away-only';
@@ -137,10 +141,12 @@
   const renderAINotificationOption=()=>{
     if(!('Notification' in window)||Notification.permission!=='granted')setAINotificationsEnabled(false);
     document.querySelectorAll('[data-ai-notification-toggle]').forEach(checkbox=>{checkbox.checked=aiNotificationsEnabled();});
-    document.querySelectorAll('[data-ai-notification-status]').forEach(status=>{status.textContent=notificationStatus();});
+    document.querySelectorAll('[data-ai-notification-status]').forEach(status=>showNotificationStatus(status,notificationStatus()));
+    // The away, sound and volume choices only matter while alerts are on.
+    if($('aiNotificationDetails'))$('aiNotificationDetails').disabled=!aiNotificationsEnabled();
     const away=$('aiNotificationAwayOnly');
     if(away){
-      away.checked=aiNotificationAwayOnly();away.disabled=!aiNotificationsEnabled();
+      away.checked=aiNotificationAwayOnly();
       away.onchange=()=>{try{if(away.checked)localStorage.setItem(aiNotificationAwayKey,'true');else localStorage.removeItem(aiNotificationAwayKey);}catch(error){console.error(error);away.checked=!away.checked;}};
     }
   };
@@ -1800,7 +1806,10 @@
     const button=container?.querySelector('button');
     if(!button)return;
     const mode=readAloud.status(voicePreviewUrl(container.querySelector('select').value));
-    button.textContent=mode==='loading'||mode==='playing'?'Stop preview':'Preview voice';
+    const previewing=mode==='loading'||mode==='playing',label=previewing?'Stop preview':'Preview voice';
+    button.innerHTML=TableForgeReadAloud.icons[previewing?'stop':'play'];
+    button.title=label;
+    button.setAttribute('aria-label',label);
     const status=container.querySelector('[role="status"]');
     const text=mode==='loading'?'Preparing preview…':mode==='error'?'Voice preview couldn’t play. Try again.':'';
     if(status.textContent!==text)status.textContent=text;
@@ -1813,12 +1822,12 @@
     container.classList.toggle('hidden',!voices.length);
     if(!voices.length){container.replaceChildren();return;}
     const selectId=container.id+'Select';
-    container.innerHTML=`<div class="voice-setting-row"><label for="${selectId}">Read Aloud Voice</label>
-      <div class="voice-setting-controls"><select id="${selectId}"><option value="">Table default</option>
+    container.innerHTML=`<h4 class="options-heading">Narration</h4><div class="options-card">
+      <div class="options-row"><label class="options-text" for="${container.id}Auto"><span class="options-name">Read new narration aloud</span><span class="options-hint">Earlier messages play when you tap their speaker icon.</span></label><input class="options-switch" id="${container.id}Auto" type="checkbox" role="switch" aria-label="Read new narration aloud"></div>
+      <div class="options-row"><label class="options-name" for="${selectId}">Voice</label><div class="options-controls"><select id="${selectId}"><option value="">Table default</option>
       ${voices.map(voice=>`<option value="${esc(voice.id)}">${esc(voice.label)}</option>`).join('')}</select>
-      <button class="btn" type="button">Preview voice</button></div></div>
-      <div class="voice-preview-status muted" role="status"></div>
-      <label class="context-option" for="${container.id}Auto"><input id="${container.id}Auto" type="checkbox"><span><strong>Read new narration aloud</strong><span>Play each new AI-DM narration in this browser as it arrives, in the voice above. Earlier messages play only when you press the speaker. While someone is the table speaker, only their device does this.</span></span></label>`;
+      <button class="options-button icon" type="button"></button></div></div></div>
+      <div class="options-note" role="status"></div>`;
     const auto=container.querySelector('input[type="checkbox"]');
     if(auto){
       auto.checked=autoNarration.get();
@@ -1905,10 +1914,12 @@
     container.classList.toggle('hidden',!available);
     if(!available){container.replaceChildren();return;}
     const who=holder?`${esc(holder.character)} (${esc(holder.name)})`:'Another player';
-    const text={none:'Nobody is the table speaker.',mine:'This device is the table speaker.',other:`${who} is the table speaker.`}[mode];
-    const label={none:'Be the table speaker',mine:'Stop being the table speaker',other:'Take over'}[mode];
-    container.innerHTML=`<div class="voice-setting-row"><span><strong>Table speaker</strong><br><span class="muted">${text}</span></span><button class="btn" type="button">${label}</button></div>
-      <p class="muted">For a table in one room. The table speaker plays each new narration for everyone, and other devices stop reading new narration by themselves. Anyone can take over. It ends when the speaker leaves the table or closes TableForge.</p>`;
+    const [title,detail,label]={none:['Nobody is the table speaker','Each device reads on its own','Be the speaker'],
+      mine:['You are the table speaker','This device reads narration for the room','Stop'],
+      other:[`${who} is the table speaker`,'Their device reads narration for the room','Take over']}[mode];
+    container.innerHTML=`<h4 class="options-heading">Table speaker</h4><div class="options-card options-speaker">
+      <div class="options-speaker-head"><span class="options-speaker-icon${mode==='none'?'':' on'}">${TableForgeReadAloud.icons.speaker}</span><div class="options-text"><span class="options-name">${title}</span><span class="options-hint">${detail}</span></div><button class="options-button${mode==='none'?' primary':''}" type="button">${label}</button></div>
+      <p class="options-hint">For a table in one room. The speaker’s device reads each new narration for everyone, and other devices go quiet. Anyone can take over. It ends when the speaker leaves or closes TableForge.</p></div>`;
     container.querySelector('button').onclick=()=>changeTableSpeaker(mode==='mine'?'release':'claim');
   };
   const openChatImage=(src,alt)=>{
@@ -2889,23 +2900,85 @@
     };
   };
   const confirmBox=(title,message,callback)=>{modal(`<h3>${esc(title)}</h3><p>${esc(message)}</p><div class="actions"><button class="btn" data-close>Cancel</button><button class="btn warn" id="confirmAction">Continue</button></div>`);$('confirmAction').onclick=()=>{$('modalRoot').replaceChildren();callback();};};
+  // AI usage tiles for this session or the whole playthrough. Unknown costs are never shown as zero.
+  const compactTokens=value=>new Intl.NumberFormat('en',{notation:'compact',maximumSignificantDigits:3}).format(value||0);
+  const shortCost=value=>value>0&&value<0.005?'<$0.01':`≈$${Number(value||0).toFixed(2)}`;
+  const requestCount=(count,kind)=>`${tokenLabel(count)} ${kind} request${count===1?'':'s'}`;
+  const optionsUsage=(scope,usage,imageUsage)=>{
+    const text=usage[scope],images=imageUsage?.[scope];
+    const known=images?.knownEstimatedCostUsd??images?.estimatedCostUsd??null;
+    const imageCost=!images||images.unpricedRequests&&!known?'cost unavailable':`${shortCost(known)}${images.unpricedRequests?' known':''}`;
+    const tile=(label,value,detail,title='')=>`<div class="options-tile"${title?` title="${esc(title)}"`:''}><span>${label}</span><strong>${esc(value)}</strong><span>${esc(detail)}</span></div>`;
+    const notes=[
+      text.unmeteredRequests?`${requestCount(text.unmeteredRequests,'AI')} returned no token counts.`:'',
+      text.unpricedRequests?`${requestCount(text.unpricedRequests,'AI')} had no cost data.`:'',
+      images?.unpricedRequests?`${requestCount(images.unpricedRequests,'image')} had no cost data.`:'',
+    ].filter(Boolean).map(note=>note+' ').join('');
+    return `<div class="options-tiles">${tile('Tokens',compactTokens(text.totalTokens),`${compactTokens(text.inputTokens)} in · ${compactTokens(text.outputTokens)} out`,`${tokenLabel(text.inputTokens)} input · ${tokenLabel(text.outputTokens)} output`)}${text.unpricedRequests?tile('Text cost','—','unavailable'):tile('Text cost',shortCost(text.estimatedCostUsd),'estimated')}${images?tile('Scene images',tokenLabel(images.generated),imageCost):''}</div>
+      <p class="options-note">${notes}Estimates use <a href="${esc(usage.pricingUrl)}" target="_blank" rel="noopener">rates from ${esc(usage.pricingAsOf)}</a>. Earlier activity is unavailable.</p>`;
+  };
+  const bindOptionsTabs=()=>{
+    const tabs=[...$('optionsDialog').querySelectorAll('[role="tab"]')];
+    const pick=tab=>{
+      for(const item of tabs){
+        item.setAttribute('aria-selected',String(item===tab));item.tabIndex=item===tab?0:-1;
+        $(item.getAttribute('aria-controls')).classList.toggle('hidden',item!==tab);
+      }
+      tab.focus();
+    };
+    tabs.forEach((tab,index)=>{
+      tab.onclick=()=>pick(tab);
+      tab.onkeydown=event=>{
+        const next={ArrowLeft:index-1,ArrowRight:index+1,Home:0,End:tabs.length-1}[event.key];
+        if(next===undefined)return;
+        event.preventDefault();pick(tabs.at(next%tabs.length));
+      };
+    });
+    tabs[0].focus();
+  };
+  const bindOptionsUsage=(usage,imageUsage)=>{
+    const scopes=[...$('optionsDialog').querySelectorAll('[data-usage-scope]')];
+    for(const button of scopes)button.onclick=()=>{
+      for(const item of scopes)item.setAttribute('aria-pressed',String(item===button));
+      $('optionsUsage').innerHTML=optionsUsage(button.dataset.usageScope,usage,imageUsage);
+    };
+  };
+  document.addEventListener('keydown',event=>{if(event.key==='Escape'&&$('optionsDialog')){event.preventDefault();$('optionsDialog').querySelector('[data-close]').click();}});
   $('optionsGear').onclick=async()=>{
     try {
       const info = await showRuntime();
       const usage=state.save?.usage,imageUsage=state.save?.imageUsage;
-      modal(`<div id="optionsDialog"><h3>Options</h3><p>${esc(runtimeLabel(info))} · Local saves · TableForge</p>
-        <h4>Preferences</h4>
-        <div class="binding voice-setting hidden" id="tableReadAloudVoice"></div>
-        <div class="binding voice-setting table-speaker-setting hidden" id="tableSpeakerSetting"></div>
-        <div class="binding"><label class="context-option" for="followCombat"><input id="followCombat" type="checkbox"><span><strong>Open map when combat starts</strong><span>When a fight starts, give the table map the center of this screen. The screen returns to chat after the aftermath arrives.</span></span></label></div>
-        <div class="binding notification-setting"><label class="context-option" for="aiMessageNotifications"><input id="aiMessageNotifications" data-ai-notification-toggle type="checkbox"><span><strong>AI-DM message notifications</strong><span>Play a sound when a new AI-DM message arrives. If you're in another tab or app, also show a browser notification.</span></span></label><div data-ai-notification-status class="muted" role="status" aria-live="polite">Notifications are off.</div><label class="context-option notification-away-option" for="aiNotificationAwayOnly"><input id="aiNotificationAwayOnly" type="checkbox"><span><strong>Only when I'm away from TableForge</strong><span>Stay quiet while TableForge is the window you're using. Notify when it's in another tab, minimized, or you're working in another app.</span></span></label><div class="voice-setting" id="aiNotificationSound"></div></div>
-        ${state.save?`<h4>Session</h4>
-          <p>${esc(state.save.save.name)} · Session ${state.save.sessions.at(-1)?.number||1}</p>
-          <div class="actions"><a class="btn" href="/api/saves/${encodeURIComponent(state.save.save.id)}/chat.md" download title="Download the full public conversation across all saved sessions as Markdown">Download Chat</a>${state.pilot?`<button class="btn warn" id="endSession" ${state.generating||state.updating?'disabled':''}>End Session</button>`:''}</div>
-          ${usage?`<p><strong>AI usage</strong><br>This session: ${esc(usageLine(usage.session))}<br>Playthrough: ${esc(usageLine(usage.save))}<br>${tokenLabel(usage.save.inputTokens)} input · ${tokenLabel(usage.save.outputTokens)} output<br>Estimated USD · <a href="${esc(usage.pricingUrl)}" target="_blank" rel="noopener">rates ${esc(usage.pricingAsOf)}</a>. Earlier activity is unavailable.</p>`:'<p>Restart the TableForge server to enable usage tracking.</p>'}
-          ${imageUsage?`<p><strong>Scene images (separate)</strong><br>This session: ${esc(imageUsageLine(imageUsage.session))}<br>Playthrough: ${esc(imageUsageLine(imageUsage.save))}</p>`:''}
-          ${state.pilot?'<h4>Advanced</h4><div class="actions"><button class="btn" id="aiRequestLog">AI Request Log</button></div>':''}`:''}
-        <div class="actions"><button class="btn" data-close>Close</button></div></div>`);
+      modal(`<div id="optionsDialog" role="dialog" aria-modal="true" aria-labelledby="optionsTitle">
+        <header class="options-head"><h3 id="optionsTitle">Options</h3><button type="button" class="options-close" data-close aria-label="Close options"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
+        <div class="options-tabs" role="tablist" aria-label="Options sections">${['Sound','Table','Session'].map((label,index)=>`<button type="button" role="tab" id="options${label}Tab" aria-controls="options${label}" aria-selected="${!index}" tabindex="${index?-1:0}">${label}</button>`).join('')}</div>
+        <div class="options-body">
+          <div id="optionsSound" class="options-panel" role="tabpanel" aria-labelledby="optionsSoundTab">
+            <section class="options-group hidden" id="tableReadAloudVoice"></section>
+            <section class="options-group"><h4 class="options-heading">Alerts</h4>
+              <div class="options-card notification-setting">
+                <div class="options-row"><div class="options-text"><label for="aiMessageNotifications"><span class="options-name">AI-DM message alerts</span><span class="options-hint">Plays a sound. Shows a browser notification when you’re in another tab or app.</span></label><div data-ai-notification-status class="options-status" role="status" aria-live="polite"></div></div><input class="options-switch" id="aiMessageNotifications" data-ai-notification-toggle type="checkbox" role="switch" aria-label="AI-DM message alerts"></div>
+                <fieldset id="aiNotificationDetails" aria-label="Alert details">
+                  <div class="options-row"><label class="options-text" for="aiNotificationAwayOnly"><span class="options-name">Only when I’m away</span><span class="options-hint">Stay quiet while TableForge is the active window.</span></label><input class="options-switch" id="aiNotificationAwayOnly" type="checkbox" role="switch" aria-label="Only alert when I’m away"></div>
+                  <div id="aiNotificationSound"></div>
+                </fieldset>
+              </div>
+              <p class="options-note">Custom sounds: add .wav, .mp3 or .ogg files to web/sounds on the host, then reopen Options.</p>
+            </section>
+          </div>
+          <div id="optionsTable" class="options-panel hidden" role="tabpanel" aria-labelledby="optionsTableTab">
+            <section class="options-group hidden" id="tableSpeakerSetting"></section>
+            <section class="options-group"><h4 class="options-heading">Combat</h4><div class="options-card"><div class="options-row"><label class="options-text" for="followCombat"><span class="options-name">Open map when combat starts</span><span class="options-hint">The map takes the center of the screen, then returns to chat after the aftermath.</span></label><input class="options-switch" id="followCombat" type="checkbox" role="switch" aria-label="Open map when combat starts"></div></div></section>
+          </div>
+          <div id="optionsSession" class="options-panel hidden" role="tabpanel" aria-labelledby="optionsSessionTab">
+            ${state.save?`<div class="options-card options-row"><div class="options-text"><span class="options-save">${esc(state.save.save.name)}</span><span class="options-hint">Session ${state.save.sessions.at(-1)?.number||1}</span></div><a class="options-button" href="/api/saves/${encodeURIComponent(state.save.save.id)}/chat.md" download title="Download the full public conversation across all saved sessions as Markdown"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Download chat</a></div>
+            <section class="options-group"><div class="options-group-head"><h4 class="options-heading">AI usage</h4>${usage?'<div class="options-segments" role="group" aria-label="Usage range"><button type="button" data-usage-scope="session" aria-pressed="true">This session</button><button type="button" data-usage-scope="save" aria-pressed="false">Playthrough</button></div>':''}</div>
+              ${usage?`<div id="optionsUsage" class="options-group">${optionsUsage('session',usage,imageUsage)}</div>`:'<p class="options-note">Restart the TableForge server to enable usage tracking.</p>'}</section>`:''}
+            <section class="options-group"><h4 class="options-heading">Setup</h4><div class="options-card"><div class="options-row options-fact"><span>AI model</span><strong>${esc(runtimeLabel(info))}</strong></div><div class="options-row options-fact"><span>Saves</span><strong>Local</strong></div></div></section>
+            ${state.save&&state.pilot?`<section class="options-group"><h4 class="options-heading">Pilot</h4><div class="options-card"><div class="options-row"><div class="options-text"><span class="options-name">AI Request Log</span><span class="options-hint">What was sent to the AI-DM and what it cost.</span></div><button type="button" class="options-button" id="aiRequestLog">Open log</button></div><div class="options-row"><div class="options-text"><span class="options-name">End this session</span><span class="options-hint">Save a checkpoint. Continuing later opens the next session.</span></div><button type="button" class="options-button warn" id="endSession" ${state.generating||state.updating?'disabled':''}>End Session</button></div></div></section>`:''}
+          </div>
+        </div>
+        <footer class="options-foot"><span>Changes save automatically</span><button type="button" class="options-button primary" data-close>Done</button></footer></div>`,'options');
+      if(usage)bindOptionsUsage(usage,imageUsage);
       if($('endSession'))$('endSession').onclick=openEndSession;
       if($('aiRequestLog'))$('aiRequestLog').onclick=openAIRequestLog;
       renderReadAloudVoice($('tableReadAloudVoice'),info.readAloudVoices);
@@ -2913,6 +2986,7 @@
       renderFollowOption();
       renderAINotificationOption();
       renderNotificationSoundOption(info.notificationSounds,info.notificationSoundRenames);
+      bindOptionsTabs();
     } catch(error) { notify(error); }
   };
   document.addEventListener('change',async event=>{
@@ -2937,12 +3011,12 @@
         checkbox.checked=false;renderAINotificationOption();return;
       }
       if(!setAINotificationsEnabled(true)){
-        checkbox.checked=false;if(status)status.textContent='Browser storage is unavailable, so this setting could not be saved.';return;
+        checkbox.checked=false;if(status)showNotificationStatus(status,{tone:'warn',text:'Browser storage is unavailable, so this setting could not be saved.'});return;
       }
       renderAINotificationOption();
     }catch(error){
       console.warn('Notification permission could not be requested.',error);
-      checkbox.checked=false;if(status)status.textContent='Browser notification permission could not be requested. Check your browser settings.';
+      checkbox.checked=false;if(status)showNotificationStatus(status,{tone:'warn',text:'Browser notification permission could not be requested. Check your browser settings.'});
     }
   });
   window.addEventListener('storage',event=>{
