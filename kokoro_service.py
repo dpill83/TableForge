@@ -12,33 +12,138 @@ import textwrap
 import threading
 import time
 
-from read_aloud import MAX_AUDIO, MAX_TEXT, VOICES, send_audio
+from read_aloud import MAX_AUDIO, MAX_TEXT, STALL_TIMEOUT, VOICES, send_audio
 
-MAX_CACHED_MESSAGES = 8
+MAX_CACHED_CLIPS = 8
 MAX_CACHED_AUDIO = 3 * 1024 * 1024
+MAX_ACTIVE_CLIPS = 6
+FIRST_AUDIO_WAIT = 12  # Answer well within TableForge's connection timeout.
+CLIP_DEADLINE = 180
+# Segment size limits: a short first segment starts playback sooner, and later
+# segments grow while the browser plays what it already has.
+SEGMENT_LIMITS = (120, 160, 240)
+SENTENCE_BREAK = re.compile(r'(?<=[.!?…])\s+|(?<=[.!?…]["”’])\s+|\n+')
+CLAUSE_BREAK = re.compile(r'(?<=[,;:—–])\s+|(?<=[—–])(?=\S)')
+
+
+def sentence_units(sentence, limit):
+    """Kokoro reads each segment as a finished utterance, so a sentence is split only
+    when it is too long for one segment, and then at clause punctuation first."""
+    if len(sentence) <= limit:
+        return [sentence]
+    units = []
+    for clause in CLAUSE_BREAK.split(sentence):
+        units.extend(textwrap.wrap(clause, width=limit, break_on_hyphens=False))
+    return units
 
 
 def segments(text):
-    """Start with one short phrase, then grow the buffer as playback runs."""
+    """Start with the first sentence alone, then group whole sentences into larger segments."""
+    limits = iter(SEGMENT_LIMITS)
+    limit = next(limits)
     current = ''
-    limit = 90
     first = True
-    for sentence in re.split(r'(?<=[.!?…])\s+|(?<=[.!?…]["”’])\s+|\n+', text):
+    for sentence in SENTENCE_BREAK.split(text):
         if not any(character.isalnum() for character in sentence):
             continue
-        for piece in textwrap.wrap(sentence, width=limit, break_on_hyphens=False):
-            if first:
-                first = False
-                yield piece
-                limit = 105
-                continue
-            if current and len(current) + len(piece) + 1 > limit:
+        for unit in sentence_units(sentence, limit):
+            if current and len(current) + len(unit) + 1 > limit:
                 yield current
                 current = ''
-                limit = 220
-            current = f'{current} {piece}'.strip()
+                first = False
+                limit = next(limits, limit)
+            current = f'{current} {unit}'.strip()
+        if first and current:
+            yield current
+            current = ''
+            first = False
+            limit = next(limits, limit)
     if current:
         yield current
+
+
+def encoder_command(sample_rate):
+    return ['ffmpeg', '-hide_banner', '-loglevel', 'error',
+            # By default FFmpeg reads 5 MB of input to analyze it before encoding anything.
+            '-probesize', '32', '-analyzeduration', '0',
+            '-f', 'f32le', '-ar', str(sample_rate), '-ac', '1', '-i', 'pipe:0',
+            '-codec:a', 'libmp3lame', '-b:a', '128k', '-write_xing', '0', '-id3v2_version', '0',
+            '-flush_packets', '1', '-f', 'mp3', 'pipe:1']
+
+
+class Mp3Stream:
+    """One encoder per clip, so speech segments join without restarts or padding gaps."""
+
+    def __init__(self, sample_rate, sink):
+        self.process = subprocess.Popen(encoder_command(sample_rate), stdin=subprocess.PIPE,
+                                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        self.error = None
+        self.reader = threading.Thread(target=self.drain, args=(sink,), daemon=True)
+        self.reader.start()
+
+    def drain(self, sink):
+        try:
+            while chunk := self.process.stdout.read1(8192):
+                sink(chunk)
+        except (OSError, ValueError) as error:
+            self.error = error
+            self.process.kill()
+
+    def write(self, pcm):
+        try:
+            self.process.stdin.write(pcm)
+            self.process.stdin.flush()
+        except OSError as error:
+            raise ValueError('FFmpeg stopped accepting speech') from error
+
+    def close(self):
+        try:
+            self.process.stdin.close()
+            self.process.wait(timeout=10)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            self.abort()
+            raise ValueError('FFmpeg could not finish the speech') from error
+        self.reader.join(timeout=10)
+        if self.error or self.process.returncode:
+            raise ValueError('FFmpeg could not encode the speech')
+
+    def abort(self):
+        self.process.kill()
+        try:
+            self.process.stdin.close()
+        except OSError:
+            pass
+        self.process.wait()
+        self.reader.join(timeout=10)
+
+
+class KokoroWriter:
+    """Speaks one clip's segments, in order, into its encoder."""
+
+    def __init__(self, tts, speaker, sink):
+        self.tts = tts
+        self.speaker = speaker
+        self.sink = sink
+        self.encoder = None
+
+    def say(self, text):
+        audio = self.tts.generate(text, sid=self.speaker, speed=1.0)
+        if not audio.samples:
+            raise ValueError('Kokoro returned no speech.')
+        samples = array('f', audio.samples)
+        if sys.byteorder != 'little':
+            samples.byteswap()
+        if self.encoder is None:
+            self.encoder = Mp3Stream(audio.sample_rate, self.sink)
+        self.encoder.write(samples.tobytes())
+
+    def close(self):
+        if self.encoder:
+            self.encoder.close()
+
+    def abort(self):
+        if self.encoder:
+            self.encoder.abort()
 
 
 class Kokoro:
@@ -61,43 +166,140 @@ class Kokoro:
         if not 0 <= speaker < self.tts.num_speakers:
             raise ValueError('Kokoro speaker ID is out of range.')
 
-    def encode(self, text, speaker):
-        audio = self.tts.generate(text, sid=speaker, speed=1.0)
-        if not audio.samples:
-            raise ValueError('Kokoro returned no speech.')
-        samples = array('f', audio.samples)
-        if sys.byteorder != 'little':
-            samples.byteswap()
-        # Omit per-segment metadata so concatenated frames form one MP3 stream.
-        return subprocess.run(
-            ['ffmpeg', '-hide_banner', '-loglevel', 'error', '-f', 'f32le', '-ar', str(audio.sample_rate),
-             '-ac', '1', '-i', 'pipe:0', '-codec:a', 'libmp3lame', '-b:a', '128k',
-             '-write_xing', '0', '-id3v2_version', '0', '-f', 'mp3', 'pipe:1'],
-            input=samples.tobytes(), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            check=True, timeout=8).stdout
+    def open(self, speaker, sink):
+        return KokoroWriter(self.tts, speaker, sink)
+
+
+class SpeechUnavailable(Exception):
+    pass
+
+
+class Clip:
+    """One text in one voice. It is made once and read by any number of listeners."""
+
+    def __init__(self, text):
+        self.segments = segments(text)
+        self.data = bytearray()
+        self.writer = None
+        self.done = False
+        self.failed = False
+        self.listeners = 0
+        self.deadline = time.monotonic() + CLIP_DEADLINE
+        self.changed = threading.Condition()
+
+    def add(self, chunk):
+        with self.changed:
+            if len(self.data) + len(chunk) > MAX_AUDIO:
+                raise ValueError('Kokoro audio exceeded the size limit')
+            self.data.extend(chunk)
+            self.changed.notify_all()
+
+    def finish(self, failed=False):
+        with self.changed:
+            self.done = True
+            self.failed = failed
+            self.changed.notify_all()
+
+    def complete(self):
+        with self.changed:
+            return self.done and not self.failed
+
+    def read(self, offset, timeout):
+        """Audio after offset, or b'' once the clip is complete."""
+        with self.changed:
+            if not self.changed.wait_for(lambda: len(self.data) > offset or self.done, timeout):
+                raise SpeechUnavailable('Kokoro speech stalled')
+            if len(self.data) > offset:
+                return bytes(self.data[offset:])
+            if self.failed:
+                raise SpeechUnavailable('Kokoro speech ended early')
+            return b''
 
 
 class SpeechServer(ThreadingHTTPServer):
     def __init__(self, port, engine):
         super().__init__(('127.0.0.1', port), SpeechHandler)
         self.engine = engine
-        self.generate_lock = threading.Lock()
-        self.slots = threading.BoundedSemaphore(3)
-        self.cache = OrderedDict()
-        self.cache_lock = threading.Lock()
+        self.clips = threading.Condition()
+        self.active = OrderedDict()  # Clips being made, in turn order.
+        self.cache = OrderedDict()   # Completed clips, least recently used first.
+        self.closed = False
+        # One synthesis at a time keeps Kokoro's two threads to itself.
+        self.worker = threading.Thread(target=self.work, daemon=True)
+        self.worker.start()
 
-    def cached(self, key):
-        with self.cache_lock:
-            audio = self.cache.get(key)
-            if audio is not None:
-                self.cache.move_to_end(key)
-            return audio
+    def clip(self, speaker, text, listen):
+        """The clip for this text and voice, started if needed; None when too many are being made."""
+        key = (speaker, text)
+        with self.clips:
+            clip = self.active.get(key)
+            if clip is None:
+                clip = self.cache.get(key)
+                if clip is not None:
+                    self.cache.move_to_end(key)
+            if clip is None:
+                if len(self.active) >= MAX_ACTIVE_CLIPS:
+                    return None
+                clip = self.active[key] = Clip(text)
+                self.clips.notify_all()
+            if listen:
+                clip.listeners += 1
+            return clip
 
-    def remember(self, key, audio):
-        with self.cache_lock:
-            self.cache[key] = audio
-            if len(self.cache) > MAX_CACHED_MESSAGES:
-                self.cache.popitem(last=False)
+    def release(self, clip):
+        with self.clips:
+            clip.listeners -= 1
+
+    def next_turn(self):
+        with self.clips:
+            self.clips.wait_for(lambda: self.active or self.closed)
+            if self.closed:
+                return None
+            # Clips someone is waiting to hear go first. Each turn makes one segment, so
+            # a new request starts after at most one segment of other work.
+            key = next((key for key, clip in self.active.items() if clip.listeners), next(iter(self.active)))
+            self.active.move_to_end(key)
+            clip = self.active[key]
+            return key, clip, clip.listeners
+
+    def retire(self, key, clip):
+        with self.clips:
+            self.active.pop(key, None)
+            if clip.complete() and len(clip.data) <= MAX_CACHED_AUDIO:
+                self.cache[key] = clip
+                if len(self.cache) > MAX_CACHED_CLIPS:
+                    self.cache.popitem(last=False)
+
+    def work(self):
+        while (turn := self.next_turn()) is not None:
+            self.step(*turn)
+
+    def step(self, key, clip, listeners):
+        try:
+            if not listeners and len(clip.data) > MAX_CACHED_AUDIO:
+                raise ValueError('nobody is listening and the clip is too long to keep')
+            if time.monotonic() >= clip.deadline:
+                raise ValueError('Kokoro generation timed out')
+            if clip.writer is None:
+                clip.writer = self.engine.open(key[0], clip.add)
+            segment = next(clip.segments, None)
+            if segment is not None:
+                clip.writer.say(segment)
+                return
+            clip.writer.close()
+            clip.finish()
+        except Exception as error:  # Keep the worker alive for the next clip.
+            print(f'Kokoro speech stopped: {error}', file=sys.stderr, flush=True)
+            if clip.writer:
+                clip.writer.abort()
+            clip.finish(failed=True)
+        self.retire(key, clip)
+
+    def server_close(self):
+        with self.clips:
+            self.closed = True
+            self.clips.notify_all()
+        super().server_close()
 
 
 class SpeechHandler(BaseHTTPRequestHandler):
@@ -114,12 +316,22 @@ class SpeechHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def route(self):
+        """('speech' or 'prepare', speaker) for /speech, /prepare and their /<voice> forms."""
+        action, _, voice = self.path.lstrip('/').partition('/')
+        if action not in ('speech', 'prepare'):
+            return None
+        if self.path == '/' + action:
+            return action, self.server.engine.speaker
+        if voice in VOICES:
+            return action, VOICES[voice][0]
+        return None
+
     def do_POST(self):
-        voice = self.path.removeprefix('/speech/')
-        if not self.local_host() or not (self.path == '/speech' or
-                self.path.startswith('/speech/') and voice in VOICES):
+        route = self.route() if self.local_host() else None
+        if route is None:
             return self.send_error(404)
-        speaker = self.server.engine.speaker if self.path == '/speech' else VOICES[voice][0]
+        action, speaker = route
         if self.headers.get_content_type() != 'application/json':
             return self.send_error(415)
         self.connection.settimeout(5)
@@ -132,68 +344,46 @@ class SpeechHandler(BaseHTTPRequestHandler):
                 raise ValueError
         except (KeyError, OSError, TypeError, ValueError):
             return self.send_error(400)
-        key = (speaker, text)
-        cached = self.server.cached(key)
-        if cached is not None:
-            return self.send_cached(cached)
-        if not self.server.slots.acquire(blocking=False):
+        clip = self.server.clip(speaker, text, listen=action == 'speech')
+        if clip is None:
             return self.send_error(503)
+        if action == 'prepare':
+            self.send_response(202)
+            self.send_header('Content-Length', '0')
+            return self.end_headers()
         try:
-            if not self.server.generate_lock.acquire(timeout=8):
-                return self.send_error(503)
-            try:
-                cached = self.server.cached(key)
-                if cached is not None:
-                    return self.send_cached(cached)
-                self.synthesize(speaker, text)
-            finally:
-                self.server.generate_lock.release()
+            self.play(clip)
         finally:
-            self.server.slots.release()
+            self.server.release(clip)
 
-    def send_cached(self, audio):
+    def play(self, clip):
         try:
-            send_audio(self, (audio,), length=len(audio))
-        except OSError:
-            pass
-
-    def synthesize(self, speaker, text):
-        source = iter(segments(text))
-        try:
-            first = self.server.engine.encode(next(source), speaker)
-        except (OSError, RuntimeError, StopIteration, ValueError, subprocess.SubprocessError):
+            first = clip.read(0, FIRST_AUDIO_WAIT)
+        except SpeechUnavailable:
             self.log_error('Kokoro could not start speech synthesis')
             return self.send_error(503)
-        retained = bytearray()
-        total = 0
-        deadline = time.monotonic() + 180
+        if not first:
+            return self.send_error(503)
+        if clip.complete() and len(clip.data) == len(first):
+            try:
+                send_audio(self, (first,), length=len(first))
+            except OSError:
+                pass
+            return
 
         def stream():
-            nonlocal total
-            chunk = first
-            while True:
-                total += len(chunk)
-                if not chunk or total > MAX_AUDIO:
-                    raise ValueError('Invalid Kokoro audio size')
-                if total <= MAX_CACHED_AUDIO:
-                    retained.extend(chunk)
+            offset, chunk = 0, first
+            while chunk:
+                offset += len(chunk)
                 yield chunk
-                segment = next(source, None)
-                if segment is None:
-                    return
-                if time.monotonic() >= deadline:
-                    raise ValueError('Kokoro generation timed out')
-                chunk = self.server.engine.encode(segment, speaker)
+                chunk = clip.read(offset, STALL_TIMEOUT)
 
         try:
             send_audio(self, stream())
-        except OSError:
-            return  # Browser released playback.
-        except (RuntimeError, ValueError, subprocess.SubprocessError):
+        except SpeechUnavailable:
             self.log_error('Kokoro speech stream ended early')
-            return
-        if total <= MAX_CACHED_AUDIO:
-            self.server.remember((speaker, text), bytes(retained))
+        except OSError:
+            pass  # Browser released playback; the clip keeps going for the next listener.
 
 
 if __name__ == '__main__':

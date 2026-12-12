@@ -44,6 +44,7 @@ import treasure
 import passive_discovery
 import public_questions
 import read_aloud
+import table_speaker
 import facts
 import chapters
 import save_maps
@@ -100,6 +101,8 @@ TYPING_SECONDS = 6
 # save_id -> temporary full payload captures; audit metadata is persisted separately.
 AI_REQUEST_LOGS = {}
 NARRATION_PREVIEWS = NarrationPreviews()
+READ_ALOUD_VOICES = read_aloud.RecentVoices()
+TABLE_SPEAKERS = table_speaker.TableSpeakers()
 COMBAT_GENERATION_TIMEOUT = 180
 MAX_REQUEST = 32 * 1024 * 1024
 # Keep ZIP uploads below the public proxy's request limit without base64 overhead.
@@ -685,6 +688,26 @@ def bound_cast(state):
     }
 
 
+def cartridge_monsters(state):
+    """List the cartridge's StatblockForge .monster files so Pilot can hand one to a player."""
+    files = stored_cartridge_files(state['cartridge']['id'])
+    monsters = []
+    for path, content in files.items():
+        if not path.lower().endswith('.monster'):
+            continue
+        try:
+            text = content.decode('utf-8-sig')
+            parsed = json.loads(text)
+        except ValueError:
+            continue
+        stem = Path(path.replace('\\', '/')).stem
+        name = parsed.get('name') if isinstance(parsed, dict) else None
+        name = name.strip() if isinstance(name, str) and name.strip() else stem
+        monsters.append({'name': name, 'path': path, 'text': text})
+    monsters.sort(key=lambda monster: (monster['name'].casefold(), monster['path']))
+    return {'monsters': monsters}
+
+
 def bound_scenes(state):
     """Read the scenes resource bound to this save's mounted cartridge."""
     files = stored_cartridge_files(state['cartridge']['id'])
@@ -852,6 +875,9 @@ def activity(save_id):
         result['narrationStream'] = True
     if read_aloud.port() is not None:
         result['readAloud'] = True
+        speaker = TABLE_SPEAKERS.current(save_id)
+        if speaker:
+            result['tableSpeaker'] = speaker
     return result
 
 
@@ -1543,6 +1569,29 @@ def ensure_memory(save_id, payload, guard=None, retry_hint='Advance again to ret
                              'Nothing was lost. ' + retry_hint)
 
 
+def set_adventure_goal(conn, state, payload):
+    """A Pilot marks the adventure's main goal met, or clears a mistaken mark. Attributed; changes no beat."""
+    player = require_player(state, payload.get('playerId'))
+    if payload.get('pilot') is not True:
+        raise ValueError('Enable Pilot Mode to change the adventure goal')
+    met = payload.get('met')
+    if type(met) is not bool:
+        raise ValueError('Say whether the main goal is met')
+    save_id = state['save']['id']
+    if save_id in GENERATING:
+        raise ValueError('Wait for the AI-DM to finish before changing the adventure goal')
+    if met == adventure_end.goal_met(state):
+        return
+    session = active_session(conn, save_id)
+    if not session:
+        raise ValueError('Start a session before changing the adventure goal')
+    stamp = utc()
+    conn.execute('INSERT INTO session_events (save_id,session_id,player_id,kind,body,created_at) VALUES (?,?,?,?,?,?)',
+                 (save_id, session['id'], player['id'], adventure_end.GOAL_MET if met else adventure_end.GOAL_CLEARED,
+                  json.dumps({'source': 'pilot'}), stamp))
+    conn.execute('UPDATE saves SET updated_at=? WHERE id=?', (stamp, save_id))
+
+
 def change_chapters(conn, state, payload):
     """Pilot chapter actions: end the current chapter, dismiss a suggestion, or edit a recap."""
     player = require_player(state, payload.get('playerId'))
@@ -1789,8 +1838,13 @@ def publish_advance(conn, save_id, text, override=None, accepted_combat_outcome=
     text, suggested_chapter = chapters.take_marker(text)
     text, travel_destination = travel_offer.take_marker(text)
     text, ending = adventure_end.take_marker(text)
+    text, goal_met = adventure_end.take_goal_marker(text)
     if combat_started or repeated_combat:
         ending = False
+    # A win is recorded once; the opening cannot win the adventure, and a fight starting means it is not over.
+    if (combat_started or repeated_combat or adventure_end.goal_met(state)
+            or state['save'].get('opening_stage') in opening_flow.GUIDANCE):
+        goal_met = False
     # The offer only points at the travel tool; a fight or an itinerary already sent makes it moot.
     if combat_started or repeated_combat or ai.travel_plan(state):
         travel_destination = None
@@ -1888,6 +1942,10 @@ def publish_advance(conn, save_id, text, override=None, accepted_combat_outcome=
         conn.execute('INSERT INTO session_events (save_id,session_id,kind,body,created_at) VALUES (?,?,?,?,?)',
                      (save_id, session['id'], treasure.AUDIT_EVENT,
                       json.dumps({'messageId': message_id, 'beat': state['save']['beat'], 'audits': audits}), stamp))
+    if goal_met:
+        conn.execute('INSERT INTO session_events (save_id,session_id,kind,body,created_at) VALUES (?,?,?,?,?)',
+                     (save_id, session['id'], adventure_end.GOAL_MET,
+                      json.dumps({'messageId': message_id, 'source': 'ai-dm'}), stamp))
     if ending:
         conn.execute('INSERT INTO session_events (save_id,session_id,kind,body,created_at) VALUES (?,?,?,?,?)',
                      (save_id, session['id'], adventure_end.SUGGESTED, json.dumps({'messageId': message_id}), stamp))
@@ -1928,6 +1986,38 @@ def publish_advance(conn, save_id, text, override=None, accepted_combat_outcome=
         adventure_records.associate_combat(conn, save_id, handoff_id, ref)
     adventure_records.enqueue(conn, save_id, 'message', message_id)
     return snapshot(conn, save_id)
+
+
+def read_aloud_text(message):
+    """The words Read Aloud speaks for a saved narration, or None when it has none to speak."""
+    choices = json.loads(message['choices_json'] or 'null')
+    text = read_aloud.spoken_text(narration_choices.prose_for_read_aloud(message['body'], choices))
+    if len(text) > read_aloud.MAX_TEXT or not any(c.isalnum() for c in text):
+        return None
+    return text
+
+
+def prepare_read_aloud(save_id):
+    """Start audio for the newest narration in the voices this table has played lately,
+    so pressing Read Aloud usually plays at once. Tables that never use it cost nothing."""
+    port = read_aloud.port()
+    if port is None:
+        return
+    with LOCK, db() as conn:
+        message = conn.execute("SELECT id,body,choices_json FROM messages WHERE save_id=? AND kind='ai' "
+                               "ORDER BY id DESC LIMIT 1", (save_id,)).fetchone()
+    if not message:
+        return
+    voices = READ_ALOUD_VOICES.claim(save_id, message['id'])
+    text = read_aloud_text(message) if voices else None
+    if text is None:
+        return
+
+    def request():
+        for voice in voices:
+            read_aloud.prepare(port, text, voice)
+
+    threading.Thread(target=request, daemon=True).start()
 
 
 def publish_ask(conn, save_id, text, player_id):
@@ -2213,10 +2303,10 @@ class Handler(BaseHTTPRequestHandler):
                                    (save_id, message_id)).fetchone()
         if not message:
             return self.respond({'error': 'Choose a saved AI-DM message.'}, 404)
-        choices = json.loads(message['choices_json'] or 'null')
-        text = read_aloud.spoken_text(narration_choices.prose_for_read_aloud(message['body'], choices))
-        if len(text) > read_aloud.MAX_TEXT or not any(c.isalnum() for c in text):
+        text = read_aloud_text(message)
+        if text is None:
             return self.respond({'error': 'This narration cannot be read aloud.'}, 422)
+        READ_ALOUD_VOICES.record(save_id, voice)
         return self.stream_read_aloud_text(port, text, voice)
 
     def preview_read_aloud(self, voice):
@@ -2422,6 +2512,14 @@ class Handler(BaseHTTPRequestHandler):
                     if query.get('pilot', ['false'])[0] != 'true':
                         raise ValueError('Enable Pilot Mode to view the cartridge cast')
                     return self.respond(bound_cast(state))
+            if len(parts) == 4 and parts[:2] == ['api', 'saves'] and parts[3] == 'monsters':
+                query = parse_qs(urlparse(self.path).query)
+                with LOCK, db() as conn:
+                    state = snapshot(conn, parts[2])
+                    require_player(state, query.get('playerId', [None])[0])
+                    if query.get('pilot', ['false'])[0] != 'true':
+                        raise ValueError('Enable Pilot Mode to open cartridge monsters')
+                    return self.respond(cartridge_monsters(state))
             if len(parts) == 4 and parts[:2] == ['api', 'saves'] and parts[3] == 'scenes':
                 query = parse_qs(urlparse(self.path).query)
                 with LOCK, db() as conn:
@@ -2636,6 +2734,15 @@ class Handler(BaseHTTPRequestHandler):
                     else:
                         typing.pop(player_id, None)
                     return self.respond(activity(save_id))
+                if action == 'table-speaker':
+                    # One device in a shared room reads new narration aloud for everyone.
+                    player_id = payload.get('playerId')
+                    if not conn.execute('SELECT 1 FROM players WHERE id=? AND save_id=?', (player_id, save_id)).fetchone():
+                        raise ValueError('Choose a player in this save')
+                    if read_aloud.port() is None:
+                        raise ValueError('Read Aloud is disabled.')
+                    TABLE_SPEAKERS.change(save_id, player_id, payload.get('device'), payload.get('action'))
+                    return self.respond(activity(save_id))
                 state = snapshot(conn, save_id)
                 request_id = None
                 chat_images = decode_chat_images(payload) if action == 'messages' else []
@@ -2663,6 +2770,9 @@ class Handler(BaseHTTPRequestHandler):
                     result = snapshot(conn, save_id)
                     schedule_summary(save_id, check=False)  # A finished chapter gets its recap right away.
                     return self.respond(result)
+                if action == 'adventure-goal':
+                    set_adventure_goal(conn, state, payload)
+                    return self.respond(snapshot(conn, save_id))
                 if action == 'facts':
                     player = require_player(state, payload.get('playerId'))
                     if payload.get('pilot') is not True:
@@ -3261,6 +3371,7 @@ class Handler(BaseHTTPRequestHandler):
             # Every published narration is a beat boundary: a clean point to condense.
             schedule_summary(save_id)
             schedule_adventure_records(save_id)
+        prepare_read_aloud(save_id)
         return self.respond(result)
 
     def handle_adventure_records(self, save_id, payload):
@@ -3326,6 +3437,7 @@ class Handler(BaseHTTPRequestHandler):
             except (OSError, sqlite3.Error) as error:
                 return self.respond({'error': 'Unable to back up or delete this playthrough. No deletion was committed.'}, 500)
             TYPING.pop(save_id, None)
+            TABLE_SPEAKERS.forget(save_id)
             AI_REQUEST_LOGS.pop(save_id, None)
             table_map.CHANGES.wake()
             return self.respond({'deleted': save_id, 'backup': backup['name']})
@@ -3339,6 +3451,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError('Wait for the scene illustration to finish before restoring a backup')
             result = backups.restore(DATA, name)
             TYPING.clear()
+            TABLE_SPEAKERS.forget()
             AI_REQUEST_LOGS.clear()
             NARRATION_PREVIEWS.clear()
             # Bring an older backup's schema up to date, then prove the live database matches it.

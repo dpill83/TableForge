@@ -7,7 +7,7 @@ const TableForgeReadAloud = (() => {
     stop: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1"/></svg>'
   };
 
-  const create = (makeAudio, update) => {
+  const create = (makeAudio, update, finished = () => {}) => {
     let current = null;
 
     const release = entry => {
@@ -28,6 +28,7 @@ const TableForgeReadAloud = (() => {
     };
 
     const status = url => current?.url === url ? current.status : 'idle';
+    const busy = () => ['loading', 'playing', 'paused'].includes(current?.status);
 
     const play = entry => {
       const audio = entry.audio;
@@ -40,7 +41,13 @@ const TableForgeReadAloud = (() => {
         update();
       };
       audio.onerror = fail;
-      audio.play().catch(fail);
+      audio.play().catch(error => {
+        // Browsers refuse sound a page starts before the player has clicked anything on it.
+        if (error?.name !== 'NotAllowedError' || current !== entry || entry.audio !== audio) return fail();
+        release(entry);
+        entry.status = 'blocked';
+        update();
+      });
     };
 
     const toggle = url => {
@@ -69,11 +76,15 @@ const TableForgeReadAloud = (() => {
         entry.status = 'loading';
         update();
       };
-      audio.onended = () => { if (current === entry) stop(); };
+      audio.onended = () => {
+        if (current !== entry) return;
+        stop();
+        finished();
+      };
       play(entry);
     };
 
-    return {toggle, stop, status};
+    return {toggle, stop, status, busy};
   };
 
   const voicePreference = storage => {
@@ -93,7 +104,42 @@ const TableForgeReadAloud = (() => {
     };
   };
 
-  return {icons, create, voicePreference};
+  // Whether new narration plays by itself in this browser.
+  const autoPreference = storage => {
+    const key = 'tableforge-read-aloud-auto';
+    let enabled = false;
+    try { enabled = storage.getItem(key) === 'true'; } catch { /* Off unless chosen. */ }
+    return {
+      get: () => enabled,
+      set(value) {
+        enabled = !!value;
+        try {
+          if (enabled) storage.setItem(key, 'true');
+          else storage.removeItem(key);
+        } catch { /* Keep the choice for this tab. */ }
+      }
+    };
+  };
+
+  // A random id for this tab, so the table can tell which one narrates for it. Kept in
+  // sessionStorage: it survives a reload, while a second tab of the same browser gets its own.
+  const deviceId = (storage, make) => {
+    const key = 'tableforge-device-id';
+    let id = '';
+    try { id = storage.getItem(key) || ''; } catch { /* Make one for this tab. */ }
+    if (!/^[A-Za-z0-9-]{8,64}$/.test(id)) {
+      id = make();
+      try { storage.setItem(key, id); } catch { /* Keep it for this tab. */ }
+    }
+    return id;
+  };
+
+  // While a table speaker is set, only that device plays new narration by itself;
+  // otherwise each browser follows its own Read new narration aloud choice.
+  const autoPlays = (speaker, device, identity, auto) =>
+    speaker ? speaker.device === device && speaker.playerId === identity : !!auto;
+
+  return {icons, create, voicePreference, autoPreference, deviceId, autoPlays};
 })();
 
 if (typeof module !== 'undefined') module.exports = TableForgeReadAloud;

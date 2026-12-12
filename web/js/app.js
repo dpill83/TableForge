@@ -275,7 +275,7 @@
       $('confirmRestore').disabled=true;
       try{
         const result=await request('backups/'+encodeURIComponent(name)+'/restore',{});
-        state.save=null;state.feedKey=null;state.draft=null;
+        state.save=null;state.feedKey=null;state.draft=null;state.narrationSeen=null;state.narrationPending=null;
         $('modalRoot').replaceChildren();
         $('backupStatus').textContent=`Restored ${result.restored} and verified it (${backupCounts(result.live.counts)}). The previous data was saved as ${result.safetyBackup}.`;
         await showBackups();
@@ -292,7 +292,12 @@
     finally{button.disabled=false;}
   };
   const show = async id => {
-    if(id !== 'play') readAloud.stop();
+    // Narration that arrived while another screen was open stays quiet, as on first opening.
+    if(id !== 'play'){
+      state.narrationSeen=null;state.narrationPending=null;
+      readAloud.stop();
+      if(speakingHere())changeTableSpeaker('release');
+    }
     screens.forEach(el => el.classList.toggle('active', el.id === id));
     syncNarrationView();
     if(id === 'load') await refreshSaves();
@@ -1783,6 +1788,12 @@
     moveToken('party',settled(point,1));
   };
   const voicePreference=TableForgeReadAloud.voicePreference(localStorage);
+  const autoNarration=TableForgeReadAloud.autoPreference(localStorage);
+  const device=TableForgeReadAloud.deviceId(sessionStorage,newRequestId);
+  const speakingHere=()=>{
+    const speaker=state.save?.activity?.tableSpeaker;
+    return !!speaker&&speaker.device===device&&speaker.playerId===state.identity;
+  };
   const readAloudUrl=controls=>voicePreference.url(controls.dataset.readAloud);
   const voicePreviewUrl=voice=>'/api/read-aloud/preview'+(voice?'?voice='+encodeURIComponent(voice):'');
   const updateVoicePreview=(container)=>{
@@ -1806,7 +1817,13 @@
       <div class="voice-setting-controls"><select id="${selectId}"><option value="">Table default</option>
       ${voices.map(voice=>`<option value="${esc(voice.id)}">${esc(voice.label)}</option>`).join('')}</select>
       <button class="btn" type="button">Preview voice</button></div></div>
-      <div class="voice-preview-status muted" role="status"></div>`;
+      <div class="voice-preview-status muted" role="status"></div>
+      <label class="context-option" for="${container.id}Auto"><input id="${container.id}Auto" type="checkbox"><span><strong>Read new narration aloud</strong><span>Play each new AI-DM narration in this browser as it arrives, in the voice above. Earlier messages play only when you press the speaker. While someone is the table speaker, only their device does this.</span></span></label>`;
+    const auto=container.querySelector('input[type="checkbox"]');
+    if(auto){
+      auto.checked=autoNarration.get();
+      auto.onchange=()=>autoNarration.set(auto.checked);
+    }
     const select=container.querySelector('select');
     select.value=voices.some(voice=>voice.id===voicePreference.get())?voicePreference.get():'';
     select.onchange=()=>{
@@ -1814,6 +1831,7 @@
       voicePreference.set(select.value);
     };
     container.querySelector('button').onclick=()=>{
+      state.narrationPending=null;
       const url=voicePreviewUrl(select.value);
       const mode=readAloud.status(url);
       if(mode==='loading'||mode==='playing')readAloud.stop();
@@ -1834,13 +1852,65 @@
       button.disabled=mode==='loading';
       controls.querySelector('.read-aloud-stop').classList.toggle('hidden',!['loading','playing','paused'].includes(mode));
       const status=controls.querySelector('[role="status"]');
-      const text=mode==='loading'?'Preparing audio…':mode==='error'?'Read Aloud couldn’t play. Try again.':'';
+      const text=mode==='loading'?'Preparing audio…':mode==='error'?'Read Aloud couldn’t play. Try again.':
+        mode==='blocked'?'Your browser blocked autoplay. Press the speaker to listen.':'';
       if(status.textContent!==text)status.textContent=text;
     }
   };
-  const readAloud=TableForgeReadAloud.create(()=>new Audio(),updateReadAloud);
+  const readAloud=TableForgeReadAloud.create(()=>new Audio(),updateReadAloud,()=>playPendingNarration());
+  const narrate=id=>{
+    const controls=$('message-'+id)?.querySelector('[data-read-aloud]');
+    if(controls)readAloud.toggle(readAloudUrl(controls));
+  };
+  // New narration plays by itself where this browser chose it. Only narration that arrives
+  // while this browser has the save open counts. It never cuts off audio already playing:
+  // it waits, and plays when that audio finishes unless the player stops or picks other audio.
+  const autoPlaysHere=speaker=>TableForgeReadAloud.autoPlays(speaker,device,state.identity,autoNarration.get());
+  const autoNarrate=(saveId,messages,speaker)=>{
+    const newest=messages.filter(m=>m.kind==='ai').at(-1)?.id??0;
+    const seen=state.narrationSeen;
+    state.narrationSeen={saveId,id:newest};
+    if(seen?.saveId!==saveId||newest<=seen.id||!autoPlaysHere(speaker))return;
+    if(readAloud.busy())state.narrationPending={saveId,id:newest};
+    else narrate(newest);
+  };
+  const playPendingNarration=()=>{
+    const pending=state.narrationPending;
+    state.narrationPending=null;
+    if(pending&&pending.saveId===state.narrationSeen?.saveId&&autoPlaysHere(state.save?.activity?.tableSpeaker)&&!readAloud.busy())narrate(pending.id);
+  };
   window.addEventListener('pagehide',readAloud.stop);
   let readAloudScope=null;
+  // One device in a shared room can narrate for everyone; anyone may take it over.
+  const changeTableSpeaker=async action=>{
+    if(!state.save||!state.identity)return;
+    const saveId=state.save.save.id;
+    try{
+      const activity=await request(`saves/${saveId}/table-speaker`,{playerId:state.identity,device,action});
+      if(state.save?.save.id===saveId){state.save.activity=activity;render();}
+    }catch(error){if(action!=='renew')notify(error);}
+  };
+  // Renew even from a background tab, which still polls and narrates. The claim lapses only
+  // once this device stops running TableForge, such as a closed tab or sleeping laptop.
+  setInterval(()=>{if(speakingHere())changeTableSpeaker('renew');},20000);
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&speakingHere())changeTableSpeaker('renew');});
+  const renderTableSpeaker=()=>{
+    const container=$('tableSpeakerSetting');if(!container)return;
+    const s=state.save,available=!!s?.activity?.readAloud&&s.players.some(p=>p.id===state.identity);
+    const speaker=available?s.activity.tableSpeaker:null,holder=speaker&&s.players.find(p=>p.id===speaker.playerId);
+    const mode=!available?'off':!speaker?'none':speakingHere()?'mine':'other';
+    const key=mode+':'+(holder?.id||'');
+    if(container.dataset.mode===key)return;
+    container.dataset.mode=key;
+    container.classList.toggle('hidden',!available);
+    if(!available){container.replaceChildren();return;}
+    const who=holder?`${esc(holder.character)} (${esc(holder.name)})`:'Another player';
+    const text={none:'Nobody is the table speaker.',mine:'This device is the table speaker.',other:`${who} is the table speaker.`}[mode];
+    const label={none:'Be the table speaker',mine:'Stop being the table speaker',other:'Take over'}[mode];
+    container.innerHTML=`<div class="voice-setting-row"><span><strong>Table speaker</strong><br><span class="muted">${text}</span></span><button class="btn" type="button">${label}</button></div>
+      <p class="muted">For a table in one room. The table speaker plays each new narration for everyone, and other devices stop reading new narration by themselves. Anyone can take over. It ends when the speaker leaves the table or closes TableForge.</p>`;
+    container.querySelector('button').onclick=()=>changeTableSpeaker(mode==='mine'?'release':'claim');
+  };
   const openChatImage=(src,alt)=>{
     const dialog=document.createElement('dialog');
     dialog.className='chat-image-viewer';
@@ -1886,7 +1956,8 @@
     renderNarration();
     restoreTableMap();syncCombatLayout();syncTableMap();renderTurns();
     $('play').querySelector('.top-title strong').textContent=s.cartridge.title;
-    $('partyList').innerHTML=s.players.map(p=>`<div class="party-card" style="${p.id===state.identity?'border-color:var(--accent2)':''}"><div class="party-top">${p.id===state.identity?`<button class="portrait-button" type="button" title="Edit ${esc(p.character)} name and portrait" aria-label="Edit ${esc(p.character)} name and portrait">${avatar(p,'party-avatar')}</button>`:avatar(p,'party-avatar')}<div class="party-name"><strong>${esc(p.character)}</strong><span>${esc(p.name)}</span></div><span class="ready-badge ${p.ready?'ready':''}">${combatPending()?'Combat':(p.ready?'Ready':'Not Ready')}</span></div></div>`).join('');
+    $('partyList').innerHTML=s.players.map(p=>`<div class="party-card" style="${p.id===state.identity?'border-color:var(--accent2)':''}"><div class="party-top">${p.id===state.identity?`<button class="portrait-button" type="button" title="Edit ${esc(p.character)} name and portrait" aria-label="Edit ${esc(p.character)} name and portrait">${avatar(p,'party-avatar')}</button>`:avatar(p,'party-avatar')}<div class="party-name"><strong>${esc(p.character)}</strong><span>${esc(p.name)}</span></div>${s.activity?.tableSpeaker?.playerId===p.id?`<span class="table-speaker-badge" title="Table speaker: plays new narration for the room" role="img" aria-label="Table speaker">${TableForgeReadAloud.icons.speaker}</span>`:''}<span class="ready-badge ${p.ready?'ready':''}">${combatPending()?'Combat':(p.ready?'Ready':'Not Ready')}</span></div></div>`).join('');
+    renderTableSpeaker();
     $('partyList').querySelector('.portrait-button')?.addEventListener('click',openPortraitEditor);
     // Keep a copy of your own portrait in this browser for your next adventure.
     try{TableForgeSavedPortrait.remember(localStorage,s.players.find(p=>p.id===state.identity)?.portraitUrl);}catch{/* Not remembered. */}
@@ -2070,8 +2141,8 @@
         controls.innerHTML='<button class="read-aloud-button" type="button"></button>'+
           '<button class="read-aloud-button read-aloud-stop hidden" type="button" title="Stop Read Aloud" aria-label="Stop Read Aloud">'+
           TableForgeReadAloud.icons.stop+'</button><span class="muted" role="status"></span>';
-        controls.querySelector('button').onclick=()=>readAloud.toggle(readAloudUrl(controls));
-        controls.querySelector('.read-aloud-stop').onclick=readAloud.stop;
+        controls.querySelector('button').onclick=()=>{state.narrationPending=null;readAloud.toggle(readAloudUrl(controls));};
+        controls.querySelector('.read-aloud-stop').onclick=()=>{state.narrationPending=null;readAloud.stop();};
         row.querySelector('.copy-message').after(controls);
       }
       if(state.identity&&m.kind==='ai'){
@@ -2099,6 +2170,7 @@
     // One notification per update, for the newest reply, and never for history shown on first load.
     const newestReply=added.filter(m=>m.kind==='ai').at(-1);
     if(sameSave&&previousIds.size&&newestReply)announceAIMessage(newestReply);
+    autoNarrate(s.save.id,s.messages,s.activity?.tableSpeaker);
     state.feedSaveId=s.save.id;
     const reply=added.find(m=>m.kind==='ai'),own=added.some(m=>m.player_id&&m.player_id===state.identity&&m.kind!=='ai');
     if(!previousIds.size||own)scrollFeedToLatest();
@@ -2681,6 +2753,23 @@
     try{state.save=await request(`saves/${s.save.id}/wrap-up`,{playerId:state.identity,pilot:true});render();}
     catch(error){notify(error);}
   };
+  // Mirrors adventure_end.goal: the latest goal-met record, unless a Pilot cleared it since.
+  const adventureGoalMet=s=>{
+    let met=false;
+    for(const event of s?.events||[]){
+      if(event.kind==='adventure_goal_met')met=true;
+      else if(event.kind==='adventure_goal_cleared')met=false;
+    }
+    return met;
+  };
+  const toggleAdventureGoal=async()=>{
+    const s=state.save;if(!s||!state.identity)return;
+    if(!state.pilot)return notify(Error('Enable Pilot Mode to change the adventure goal.'));
+    const met=!adventureGoalMet(s);
+    if(!confirm(met?'Mark the main goal met? The AI-DM treats the adventure as won: remaining areas stay open, earned rewards get settled, and the open thread is left for the next adventure.':'Undo main goal met? The AI-DM goes back to treating the main goal as unfinished.'))return;
+    try{state.save=await request(`saves/${s.save.id}/adventure-goal`,{playerId:state.identity,pilot:true,met});render();}
+    catch(error){notify(error);}
+  };
   const travelPlanActive=s=>{
     let active=false;
     for(const event of s?.events||[]){
@@ -2807,6 +2896,7 @@
       modal(`<div id="optionsDialog"><h3>Options</h3><p>${esc(runtimeLabel(info))} · Local saves · TableForge</p>
         <h4>Preferences</h4>
         <div class="binding voice-setting hidden" id="tableReadAloudVoice"></div>
+        <div class="binding voice-setting table-speaker-setting hidden" id="tableSpeakerSetting"></div>
         <div class="binding"><label class="context-option" for="followCombat"><input id="followCombat" type="checkbox"><span><strong>Open map when combat starts</strong><span>When a fight starts, give the table map the center of this screen. The screen returns to chat after the aftermath arrives.</span></span></label></div>
         <div class="binding notification-setting"><label class="context-option" for="aiMessageNotifications"><input id="aiMessageNotifications" data-ai-notification-toggle type="checkbox"><span><strong>AI-DM message notifications</strong><span>Play a sound when a new AI-DM message arrives. If you're in another tab or app, also show a browser notification.</span></span></label><div data-ai-notification-status class="muted" role="status" aria-live="polite">Notifications are off.</div><label class="context-option notification-away-option" for="aiNotificationAwayOnly"><input id="aiNotificationAwayOnly" type="checkbox"><span><strong>Only when I'm away from TableForge</strong><span>Stay quiet while TableForge is the window you're using. Notify when it's in another tab, minimized, or you're working in another app.</span></span></label><div class="voice-setting" id="aiNotificationSound"></div></div>
         ${state.save?`<h4>Session</h4>
@@ -2819,6 +2909,7 @@
       if($('endSession'))$('endSession').onclick=openEndSession;
       if($('aiRequestLog'))$('aiRequestLog').onclick=openAIRequestLog;
       renderReadAloudVoice($('tableReadAloudVoice'),info.readAloudVoices);
+      renderTableSpeaker();
       renderFollowOption();
       renderAINotificationOption();
       renderNotificationSoundOption(info.notificationSounds,info.notificationSoundRenames);
@@ -2868,10 +2959,11 @@
     $('pilotToggle').textContent='Pilot Mode: '+(state.pilot?'On':'Off');
     $('pilotPanel').classList.toggle('hidden',!state.pilot);
     for(const tool of toolFrames) $(tool.button).classList.toggle('hidden',!state.pilot&&!tool.public);
+    $('showMonsters').classList.toggle('hidden',!state.pilot);
     $('startPromptDetails').classList.toggle('hidden',!state.pilot);
     refreshContextFlag();
     if(!state.pilot){
-      if($('pilotThread')||(sceneDialog?.pilot&&$('sceneImageDialog'))||$('moduleViewerLoading')||$('moduleViewerMessage')||$('moduleValidatorDialog')||$('aiRequestLogDialog')||$('messageDiagnosticsDialog'))$('modalRoot').replaceChildren();
+      if($('pilotThread')||$('monstersDialog')||(sceneDialog?.pilot&&$('sceneImageDialog'))||$('moduleViewerLoading')||$('moduleViewerMessage')||$('moduleValidatorDialog')||$('aiRequestLogDialog')||$('messageDiagnosticsDialog'))$('modalRoot').replaceChildren();
       askDialog=null;
       const pilotTools=toolFrames.filter(tool=>!tool.public);
       if(pilotTools.some(tool=>!$(tool.id).classList.contains('hidden')))showTool(null);
@@ -3735,8 +3827,12 @@
     $('endChapter').disabled=blocked||!open;
     $('endChapter').textContent=open?`End Chapter ${open.number}…`:'End chapter…';
     $('wrapUpAdventure').disabled=blocked||!s.messages.some(m=>m.kind==='ai');
+    const goalMet=adventureGoalMet(s);
+    $('adventureGoal').textContent=goalMet?'Main goal met ✓ (undo)':'Mark main goal met';
+    $('adventureGoal').disabled=blocked||!s.messages.some(m=>m.kind==='ai');
   };
   $('wrapUpAdventure').onclick=wrapUpAdventure;
+  $('adventureGoal').onclick=toggleAdventureGoal;
   $('endChapter').onclick=()=>{
     const s=state.save,open=s?.chapters?.at(-1);if(!open||!state.pilot||!state.identity)return;
     modal(`<h3>End ${esc(chapterName(open))}?</h3><p>Everything up to the latest AI-DM narration becomes this chapter's recap in the Journal, and the recap replaces that chat in the AI-DM's context. Messages sent since then start the next chapter.</p><label>Next chapter title <span class="muted">(optional)</span><input id="nextChapterTitle" maxlength="80" placeholder="Chapter ${open.number+1}"></label><div class="actions"><button class="btn" data-close>Cancel</button><button class="btn primary" id="confirmEndChapter">End chapter</button></div>`);
@@ -3778,6 +3874,43 @@
     frame.onload=()=>{frame.dataset.ready='true';send();};
     showTool('showModuleViewer');
     if(frame.dataset.ready==='true')send();
+  };
+  // Pilot hands a cartridge .monster file to StatblockForge. The monster travels in the URL fragment,
+  // which the browser never sends to a server, so this works from a LAN host without CORS.
+  const STATBLOCK_FORGE_URL='https://dnd-tools-hub.pages.dev/tools/tetra-dnd/dnd-statblock';
+  const openMonsters=async()=>{
+    if(!state.pilot){
+      modal('<h3>Monsters</h3><p>Enable Pilot Mode to open cartridge monsters, which may contain spoilers.</p><div class="actions"><button class="btn" data-close>Close</button></div>');
+      return;
+    }
+    if(!state.save||!state.identity)return notify(Error('Choose a player first.'));
+    const saveId=state.save.save.id;
+    modal('<div id="monstersDialog"><h3>Monsters</h3><p id="monstersStatus" class="muted">Loading this adventure’s monsters…</p><div class="actions"><button class="btn" data-close>Close</button></div></div>');
+    let monsters;
+    try{({monsters}=await request(`saves/${saveId}/monsters?playerId=${encodeURIComponent(state.identity)}&pilot=true`));}
+    catch(error){
+      if($('monstersStatus'))$('monstersStatus').textContent=error.message;
+      return;
+    }
+    if(state.save?.save.id!==saveId||!state.pilot||!$('monstersDialog'))return;
+    if(!monsters.length){
+      $('monstersStatus').textContent='This cartridge has no .monster files.';
+      return;
+    }
+    $('monstersStatus').textContent='Each opens in StatblockForge in a new tab. It replaces the monster StatblockForge last had open in that browser.';
+    const list=document.createElement('div');
+    list.className='monster-list';
+    for(const monster of monsters){
+      const link=document.createElement('a');
+      link.className='btn monster-open';
+      link.target='_blank';
+      link.rel='noopener noreferrer';
+      link.href=`${STATBLOCK_FORGE_URL}#monster=${encodeURIComponent(JSON.stringify(JSON.parse(monster.text)))}`;
+      link.textContent=monster.name;
+      link.title=monster.path;
+      list.append(link);
+    }
+    $('monstersStatus').after(list);
   };
   // Tools → Map always shows the map view; Chat returns to it.
   function openMapView(){
@@ -3856,6 +3989,7 @@
   };
   for(const tool of toolFrames.filter(tool=>tool.button!=='showModuleViewer')) $(tool.button).onclick=()=>showTool(tool.button);
   $('showModuleViewer').onclick=openModuleViewer;
+  $('showMonsters').onclick=openMonsters;
   const applySearch=()=>{const q=$('messageSearch').value.trim().toLowerCase();let hits=0;document.querySelectorAll('#feedInner .message').forEach(el=>{const found=!!q&&el.dataset.searchText.includes(q);hits+=Number(found);el.classList.toggle('search-dim',!!q&&!found);el.classList.toggle('search-match',found);});$('searchCount').textContent=q?hits:'';};
   $('messageSearch').oninput=applySearch;
   $('messageSearch').onkeydown=e=>{if(e.key==='Escape'){$('messageSearch').value='';applySearch();}if(e.key==='Enter')document.querySelector('.search-match')?.scrollIntoView({block:'center'});};
@@ -3865,7 +3999,8 @@
   let refreshingTable=false, refreshRequested=false;
   const refreshTable=async(urgent=false)=>{
     if(refreshingTable){ if(urgent)refreshRequested=true; return; }
-    if((document.hidden&&!aiNotificationsEnabled())||!state.save||!$('play').classList.contains('active'))return;
+    // A background tab keeps checking when it announces replies or narrates for the table.
+    if((document.hidden&&!aiNotificationsEnabled()&&!speakingHere())||!state.save||!$('play').classList.contains('active'))return;
     const previous=state.save,saveId=previous.save.id;
     refreshingTable=true;
     try{
