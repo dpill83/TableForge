@@ -118,6 +118,20 @@ Once the journal shows that Kokoro is listening, set `TABLEFORGE_KOKORO_PORT=877
 
 For an existing Kokoro installation, run `sudo systemctl restart tableforge-kokoro.service` once after the voice-picker update deploys. Reopen **Options** to load the available voices. The existing service-level `--speaker` setting still controls **Table default**.
 
+### See how long narration takes
+
+The speech service writes its timings to its journal. Deployments don't restart it, so run `sudo systemctl restart tableforge-kokoro.service` once after an update that changes `kokoro_service.py`. Then follow the timings while someone plays:
+
+```bash
+sudo journalctl -u tableforge-kokoro.service -f | grep 'Read Aloud'
+```
+
+- `prepare` appears when a new narration posts and its audio is started ahead of time.
+- `request` appears when the service finishes sending audio to a player, or they stop it. `first audio after` is how long the service took to send them sound. `new` means the audio was started by that request, `joined` means it was already being made, and `cached` means it was finished.
+- `clip` appears when a narration's audio is finished. Below `1.0x real time`, KILO makes speech slower than it plays, so playback will pause. A long wait for its turn means other clips were being made first. The last list shows seconds to make and seconds of audio for each piece.
+
+The lines contain the voice and sizes, never the narration text.
+
 ## Edit AI routing
 
 On KILO, run the terminal editor with the same environment file and account as the deployed service.

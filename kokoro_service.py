@@ -22,6 +22,7 @@ CLIP_DEADLINE = 180
 # Segment size limits: a short first segment starts playback sooner, and later
 # segments grow while the browser plays what it already has.
 SEGMENT_LIMITS = (120, 160, 240)
+VOICE_NAMES = {speaker: name for name, (speaker, _) in VOICES.items()}
 SENTENCE_BREAK = re.compile(r'(?<=[.!?…])\s+|(?<=[.!?…]["”’])\s+|\n+')
 CLAUSE_BREAK = re.compile(r'(?<=[,;:—–])\s+|(?<=[—–])(?=\S)')
 
@@ -60,6 +61,15 @@ def segments(text):
             limit = next(limits, limit)
     if current:
         yield current
+
+
+def log(message):
+    """One line in the service's journal (journalctl -u tableforge-kokoro.service)."""
+    print(f'Read Aloud {message}', flush=True)
+
+
+def voice_name(speaker):
+    return VOICE_NAMES.get(speaker, f'speaker {speaker}')
 
 
 def encoder_command(sample_rate):
@@ -127,6 +137,7 @@ class KokoroWriter:
         self.encoder = None
 
     def say(self, text):
+        """Speak one segment and return how many seconds of audio it made."""
         audio = self.tts.generate(text, sid=self.speaker, speed=1.0)
         if not audio.samples:
             raise ValueError('Kokoro returned no speech.')
@@ -136,6 +147,7 @@ class KokoroWriter:
         if self.encoder is None:
             self.encoder = Mp3Stream(audio.sample_rate, self.sink)
         self.encoder.write(samples.tobytes())
+        return len(samples) / audio.sample_rate
 
     def close(self):
         if self.encoder:
@@ -178,19 +190,27 @@ class Clip:
     """One text in one voice. It is made once and read by any number of listeners."""
 
     def __init__(self, text):
+        self.chars = len(text)
         self.segments = segments(text)
         self.data = bytearray()
         self.writer = None
         self.done = False
         self.failed = False
         self.listeners = 0
-        self.deadline = time.monotonic() + CLIP_DEADLINE
+        self.requests = 0  # Players who asked to hear it while it was being made.
+        self.created = time.monotonic()
+        self.deadline = self.created + CLIP_DEADLINE
+        self.started = None      # When its first segment began.
+        self.first_audio = None  # When its first MP3 bytes arrived.
+        self.made = []           # (seconds to make, seconds of audio) for each segment.
         self.changed = threading.Condition()
 
     def add(self, chunk):
         with self.changed:
             if len(self.data) + len(chunk) > MAX_AUDIO:
                 raise ValueError('Kokoro audio exceeded the size limit')
+            if self.first_audio is None:
+                self.first_audio = time.monotonic()
             self.data.extend(chunk)
             self.changed.notify_all()
 
@@ -215,6 +235,19 @@ class Clip:
                 raise SpeechUnavailable('Kokoro speech ended early')
             return b''
 
+    def summary(self):
+        """How long the clip took to make, for the journal."""
+        now = time.monotonic()
+        making = sum(made for made, _ in self.made)
+        audio = sum(seconds for _, seconds in self.made)
+        speed = f' ({audio / making:.1f}x real time)' if making and audio else ''
+        waited = 'never started' if self.started is None else f'waited {self.started - self.created:.1f} s for its turn'
+        first = 'no audio' if self.first_audio is None else f'first audio after {self.first_audio - self.created:.1f} s'
+        parts = ', '.join(f'{made:.1f}/{seconds:.1f}' for made, seconds in self.made)
+        return (f'{self.chars} chars in {len(self.made)} segments, {audio:.1f} s of audio made in '
+                f'{making:.1f} s{speed}, {now - self.created:.1f} s in all; {waited}, '
+                f'{first}; heard by {self.requests}; segment seconds made/audio: {parts or "none"}')
+
 
 class SpeechServer(ThreadingHTTPServer):
     def __init__(self, port, engine):
@@ -229,22 +262,26 @@ class SpeechServer(ThreadingHTTPServer):
         self.worker.start()
 
     def clip(self, speaker, text, listen):
-        """The clip for this text and voice, started if needed; None when too many are being made."""
+        """(clip, 'new', 'joined' or 'cached') for this text and voice, started if needed;
+        (None, 'busy') when too many are being made."""
         key = (speaker, text)
         with self.clips:
-            clip = self.active.get(key)
+            clip, source = self.active.get(key), 'joined'
             if clip is None:
-                clip = self.cache.get(key)
+                clip, source = self.cache.get(key), 'cached'
                 if clip is not None:
                     self.cache.move_to_end(key)
             if clip is None:
                 if len(self.active) >= MAX_ACTIVE_CLIPS:
-                    return None
-                clip = self.active[key] = Clip(text)
+                    return None, 'busy'
+                clip, source = Clip(text), 'new'
+                self.active[key] = clip
                 self.clips.notify_all()
             if listen:
                 clip.listeners += 1
-            return clip
+                if source != 'cached':
+                    clip.requests += 1
+            return clip, source
 
     def release(self, clip):
         with self.clips:
@@ -284,12 +321,17 @@ class SpeechServer(ThreadingHTTPServer):
                 clip.writer = self.engine.open(key[0], clip.add)
             segment = next(clip.segments, None)
             if segment is not None:
-                clip.writer.say(segment)
+                began = time.monotonic()
+                if clip.started is None:
+                    clip.started = began
+                seconds = clip.writer.say(segment)
+                clip.made.append((time.monotonic() - began, seconds or 0))
                 return
             clip.writer.close()
             clip.finish()
+            log(f'clip {voice_name(key[0])}: {clip.summary()}')
         except Exception as error:  # Keep the worker alive for the next clip.
-            print(f'Kokoro speech stopped: {error}', file=sys.stderr, flush=True)
+            log(f'clip {voice_name(key[0])} stopped ({error}): {clip.summary()}')
             if clip.writer:
                 clip.writer.abort()
             clip.finish(failed=True)
@@ -344,32 +386,43 @@ class SpeechHandler(BaseHTTPRequestHandler):
                 raise ValueError
         except (KeyError, OSError, TypeError, ValueError):
             return self.send_error(400)
-        clip = self.server.clip(speaker, text, listen=action == 'speech')
+        clip, source = self.server.clip(speaker, text, listen=action == 'speech')
+        if action == 'prepare':
+            log(f'prepare {voice_name(speaker)}: {source}')
         if clip is None:
+            if action == 'speech':
+                log(f'request {voice_name(speaker)}: busy, {MAX_ACTIVE_CLIPS} clips already being made')
             return self.send_error(503)
         if action == 'prepare':
             self.send_response(202)
             self.send_header('Content-Length', '0')
             return self.end_headers()
+        began = time.monotonic()
         try:
-            self.play(clip)
+            outcome, first = self.play(clip)
         finally:
             self.server.release(clip)
+        first = f'first audio after {first - began:.2f} s, ' if first else ''
+        log(f'request {voice_name(speaker)} ({source}): {first}{outcome} after {time.monotonic() - began:.1f} s')
 
     def play(self, clip):
+        """Send the clip; returns (how it ended, when its first audio was sent)."""
         try:
             first = clip.read(0, FIRST_AUDIO_WAIT)
         except SpeechUnavailable:
             self.log_error('Kokoro could not start speech synthesis')
-            return self.send_error(503)
+            self.send_error(503)
+            return 'no audio, gave up', None
         if not first:
-            return self.send_error(503)
+            self.send_error(503)
+            return 'no audio', None
+        sent = time.monotonic()
         if clip.complete() and len(clip.data) == len(first):
             try:
                 send_audio(self, (first,), length=len(first))
             except OSError:
-                pass
-            return
+                return 'released by the browser', sent
+            return 'sent whole', sent
 
         def stream():
             offset, chunk = 0, first
@@ -382,8 +435,11 @@ class SpeechHandler(BaseHTTPRequestHandler):
             send_audio(self, stream())
         except SpeechUnavailable:
             self.log_error('Kokoro speech stream ended early')
+            return 'stream ended early', sent
         except OSError:
-            pass  # Browser released playback; the clip keeps going for the next listener.
+            # Browser released playback; the clip keeps going for the next listener.
+            return 'released by the browser', sent
+        return 'streamed', sent
 
 
 if __name__ == '__main__':
