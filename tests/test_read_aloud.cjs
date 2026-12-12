@@ -54,6 +54,27 @@ test('switching and stopping release the old audio, and playback errors permit r
   assert.equal(player.status('second'), 'idle');
 });
 
+test('only audio that plays to its end reports finishing', () => {
+  const devices = [];
+  let finished = 0;
+  const player = create(() => {
+    const audio = {play: () => Promise.resolve(), pause() {}, removeAttribute(name) { delete this[name]; }, load() {}};
+    devices.push(audio);
+    return audio;
+  }, () => {}, () => { finished++; });
+  player.toggle('first');
+  const firstEnded = devices[0].onended;
+  player.toggle('second');
+  firstEnded();
+  player.stop();
+  assert.equal(finished, 0);
+  player.toggle('third');
+  devices[2].onplaying();
+  devices[2].onended();
+  assert.equal(finished, 1);
+  assert.equal(player.status('third'), 'idle');
+});
+
 test('voice choice persists for this browser and can return to the table default', () => {
   const saved = new Map();
   const storage = {getItem: key => saved.get(key), setItem: (key, value) => saved.set(key, value),

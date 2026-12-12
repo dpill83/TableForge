@@ -255,7 +255,7 @@
       $('confirmRestore').disabled=true;
       try{
         const result=await request('backups/'+encodeURIComponent(name)+'/restore',{});
-        state.save=null;state.feedKey=null;state.draft=null;state.narrationSeen=null;
+        state.save=null;state.feedKey=null;state.draft=null;state.narrationSeen=null;state.narrationPending=null;
         $('modalRoot').replaceChildren();
         $('backupStatus').textContent=`Restored ${result.restored} and verified it (${backupCounts(result.live.counts)}). The previous data was saved as ${result.safetyBackup}.`;
         await showBackups();
@@ -272,7 +272,8 @@
     finally{button.disabled=false;}
   };
   const show = async id => {
-    if(id !== 'play') readAloud.stop();
+    // Narration that arrived while another screen was open stays quiet, as on first opening.
+    if(id !== 'play') {state.narrationSeen=null;state.narrationPending=null;readAloud.stop();}
     screens.forEach(el => el.classList.toggle('active', el.id === id));
     syncNarrationView();
     if(id === 'load') await refreshSaves();
@@ -1801,6 +1802,7 @@
       voicePreference.set(select.value);
     };
     container.querySelector('button').onclick=()=>{
+      state.narrationPending=null;
       const url=voicePreviewUrl(select.value);
       const mode=readAloud.status(url);
       if(mode==='loading'||mode==='playing')readAloud.stop();
@@ -1826,16 +1828,26 @@
       if(status.textContent!==text)status.textContent=text;
     }
   };
-  const readAloud=TableForgeReadAloud.create(()=>new Audio(),updateReadAloud);
+  const readAloud=TableForgeReadAloud.create(()=>new Audio(),updateReadAloud,()=>playPendingNarration());
+  const narrate=id=>{
+    const controls=$('message-'+id)?.querySelector('[data-read-aloud]');
+    if(controls)readAloud.toggle(readAloudUrl(controls));
+  };
   // New narration plays by itself where this browser chose it. Only narration that arrives
-  // while this browser has the save open counts, and it never cuts off audio already playing.
+  // while this browser has the save open counts. It never cuts off audio already playing:
+  // it waits, and plays when that audio finishes unless the player stops or picks other audio.
   const autoNarrate=(saveId,messages)=>{
     const newest=messages.filter(m=>m.kind==='ai').at(-1)?.id??0;
     const seen=state.narrationSeen;
     state.narrationSeen={saveId,id:newest};
-    if(seen?.saveId!==saveId||newest<=seen.id||!autoNarration.get()||readAloud.busy())return;
-    const controls=$('message-'+newest)?.querySelector('[data-read-aloud]');
-    if(controls)readAloud.toggle(readAloudUrl(controls));
+    if(seen?.saveId!==saveId||newest<=seen.id||!autoNarration.get())return;
+    if(readAloud.busy())state.narrationPending={saveId,id:newest};
+    else narrate(newest);
+  };
+  const playPendingNarration=()=>{
+    const pending=state.narrationPending;
+    state.narrationPending=null;
+    if(pending&&pending.saveId===state.narrationSeen?.saveId&&autoNarration.get()&&!readAloud.busy())narrate(pending.id);
   };
   window.addEventListener('pagehide',readAloud.stop);
   let readAloudScope=null;
@@ -2068,8 +2080,8 @@
         controls.innerHTML='<button class="read-aloud-button" type="button"></button>'+
           '<button class="read-aloud-button read-aloud-stop hidden" type="button" title="Stop Read Aloud" aria-label="Stop Read Aloud">'+
           TableForgeReadAloud.icons.stop+'</button><span class="muted" role="status"></span>';
-        controls.querySelector('button').onclick=()=>readAloud.toggle(readAloudUrl(controls));
-        controls.querySelector('.read-aloud-stop').onclick=readAloud.stop;
+        controls.querySelector('button').onclick=()=>{state.narrationPending=null;readAloud.toggle(readAloudUrl(controls));};
+        controls.querySelector('.read-aloud-stop').onclick=()=>{state.narrationPending=null;readAloud.stop();};
         row.querySelector('.copy-message').after(controls);
       }
       if(state.identity&&m.kind==='ai'){

@@ -86,7 +86,7 @@ test('voice preview plays the current selection, can stop while loading, and ret
   });
   const nodes={titleReadAloudVoice:container,feedInner:{querySelectorAll:()=>[]}};
   const context=vm.createContext({
-    TableForgeReadAloud,localStorage:{getItem:()=>null,setItem(){},removeItem(){}},
+    TableForgeReadAloud,state:{},localStorage:{getItem:()=>null,setItem(){},removeItem(){}},
     $:id=>nodes[id],esc:String,Audio:function(){const device=audio();devices.push(device);return device;},
   });
   vm.runInContext(section('  const voicePreference=','  window.addEventListener(\'pagehide\',readAloud.stop);')+
@@ -152,4 +152,40 @@ test('auto narration plays only narration that arrives while the save is open, n
   assert.equal(devices.length,1);
   auto.checked=false;auto.onchange();
   assert.equal(saved.has('tableforge-read-aloud-auto'),false);
+});
+
+test('narration that arrives during other audio waits for it, and leaving the table forgets what was seen',async()=>{
+  const devices=[],saved=new Map([['tableforge-read-aloud-auto','true']]),state={};
+  const controls=id=>({dataset:{readAloud:`/api/saves/s/read-aloud/${id}?playerId=p`},
+    querySelector:()=>({classList:{toggle(){}},setAttribute(){},textContent:''})});
+  const rows=Object.fromEntries([1,3,5,7].map(id=>['message-'+id,{querySelector:()=>controls(id)}]));
+  const context=vm.createContext({
+    TableForgeReadAloud,state,screens:[],syncNarrationView(){},scrollFeedToLatest(){},
+    localStorage:{getItem:key=>saved.get(key)??null,setItem:(key,value)=>saved.set(key,value),removeItem:key=>saved.delete(key)},
+    $:id=>rows[id]||(id==='feedInner'?{querySelectorAll:()=>[]}:null),esc:String,
+    Audio:function(){const device={play:()=>Promise.resolve(),pause(){},load(){},removeAttribute(name){delete this[name];}};devices.push(device);return device;},
+  });
+  vm.runInContext(section('  const voicePreference=','  window.addEventListener(\'pagehide\',readAloud.stop);')+
+    section('  const show = async id => {','  document.querySelectorAll(\'[data-go]\')'),context);
+  const render=(...ids)=>vm.runInContext('autoNarrate',context)('s',ids.map(id=>({id,kind:'ai'})));
+  const playing=()=>devices.at(-1).src;
+
+  render(1);
+  render(1,3);
+  assert.equal(playing(),'/api/saves/s/read-aloud/3?playerId=p');
+  devices[0].onplaying();
+  render(1,3,5);                     // Narration 5 arrives while 3 is still playing.
+  assert.equal(devices.length,1);
+  devices[0].onended();              // 3 finishes, so 5 plays.
+  assert.equal(playing(),'/api/saves/s/read-aloud/5?playerId=p');
+  devices[1].onplaying();
+  render(1,3,5,7);
+  vm.runInContext('readAloud',context).stop();   // Stopping is not finishing: 7 stays quiet.
+  assert.equal(devices.length,2);
+
+  await vm.runInContext('show',context)('title');
+  assert.equal(state.narrationSeen,null);
+  await vm.runInContext('show',context)('play');
+  render(1,3,5,7);                   // Reopening counts as opening: nothing plays.
+  assert.equal(devices.length,2);
 });
