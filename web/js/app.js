@@ -60,7 +60,13 @@
   // A new sound cuts off the one still playing, so stepping through the list never stacks them.
   let notificationSoundOutput=null,notificationSoundPlay=0;
   const playAINotificationSound=async(choice=notificationSoundChoice(),volume=notificationVolume())=>{
-    if(!notificationAudio||notificationAudio.state!=='running')return;
+    if(!notificationAudio)return;
+    // A device change or sleep can pause audio. Try to resume it, but never let a
+    // blocked resume play the sound late, when someone next clicks.
+    if(notificationAudio.state!=='running'){
+      await Promise.race([notificationAudio.resume().catch(()=>{}),new Promise(resolve=>setTimeout(resolve,1000))]);
+      if(notificationAudio.state!=='running'){console.warn(`Notification sound skipped: browser audio is ${notificationAudio.state}. Click in TableForge to allow sound.`);return;}
+    }
     const play=++notificationSoundPlay;
     try{notificationSoundOutput?.disconnect();}catch{}
     notificationSoundOutput=null;
@@ -123,19 +129,33 @@
     if(Notification.permission==='denied')return 'Notifications are blocked in browser settings. Allow them there before turning this on.';
     return aiNotificationsEnabled()?'Notifications are on for this browser.':'Notifications are off.';
   };
+  // Notifications play for every new reply unless this browser asks for quiet while
+  // TableForge is the window in use. Away means another tab, minimized, or another app.
+  const aiNotificationAwayKey='tableforge-ai-dm-notify-away-only';
+  const aiNotificationAwayOnly=()=>{try{return localStorage.getItem(aiNotificationAwayKey)==='true';}catch{return false;}};
+  const awayFromTableForge=()=>document.hidden||!document.hasFocus();
   const renderAINotificationOption=()=>{
     if(!('Notification' in window)||Notification.permission!=='granted')setAINotificationsEnabled(false);
     document.querySelectorAll('[data-ai-notification-toggle]').forEach(checkbox=>{checkbox.checked=aiNotificationsEnabled();});
     document.querySelectorAll('[data-ai-notification-status]').forEach(status=>{status.textContent=notificationStatus();});
+    const away=$('aiNotificationAwayOnly');
+    if(away){
+      away.checked=aiNotificationAwayOnly();away.disabled=!aiNotificationsEnabled();
+      away.onchange=()=>{try{if(away.checked)localStorage.setItem(aiNotificationAwayKey,'true');else localStorage.removeItem(aiNotificationAwayKey);}catch(error){console.error(error);away.checked=!away.checked;}};
+    }
   };
   const announceAIMessage=message=>{
-    if(!aiNotificationsEnabled()||!document.hidden)return;
+    if(!aiNotificationsEnabled())return;
+    const away=awayFromTableForge();
+    if(aiNotificationAwayOnly()&&!away)return;
     if(!('Notification' in window)||Notification.permission!=='granted'){
       setAINotificationsEnabled(false);
       if(notificationAudio?.state==='running')notificationAudio.suspend().catch(error=>console.warn(error));
       renderAINotificationOption();return;
     }
-    playAINotificationSound();
+    if(prepareNotificationAudio())playAINotificationSound();
+    // The popup is for bringing someone back; it adds nothing over the window in use.
+    if(!away)return;
     try{
       const notification=new Notification('TableForge · AI-DM replied',{body:'A new AI-DM message is waiting in your table.',tag:`tableforge-ai-${state.save?.save.id||'table'}-${message.id}`});
       notification.onclick=()=>{window.focus();notification.close();};
@@ -2076,7 +2096,9 @@
     updateReadAloud();
     applySearch();
     const added=s.messages.filter(m=>!previousIds.has('message-'+m.id));
-    if(sameSave&&document.hidden&&aiNotificationsEnabled())added.filter(m=>m.kind==='ai').forEach(announceAIMessage);
+    // One notification per update, for the newest reply, and never for history shown on first load.
+    const newestReply=added.filter(m=>m.kind==='ai').at(-1);
+    if(sameSave&&previousIds.size&&newestReply)announceAIMessage(newestReply);
     state.feedSaveId=s.save.id;
     const reply=added.find(m=>m.kind==='ai'),own=added.some(m=>m.player_id&&m.player_id===state.identity&&m.kind!=='ai');
     if(!previousIds.size||own)scrollFeedToLatest();
@@ -2786,7 +2808,7 @@
         <h4>Preferences</h4>
         <div class="binding voice-setting hidden" id="tableReadAloudVoice"></div>
         <div class="binding"><label class="context-option" for="followCombat"><input id="followCombat" type="checkbox"><span><strong>Open map when combat starts</strong><span>When a fight starts, give the table map the center of this screen. The screen returns to chat after the aftermath arrives.</span></span></label></div>
-        <div class="binding notification-setting"><label class="context-option" for="aiMessageNotifications"><input id="aiMessageNotifications" data-ai-notification-toggle type="checkbox"><span><strong>AI-DM message notifications</strong><span>Play a sound and show a browser notification when a new AI-DM message arrives while TableForge is in a background tab.</span></span></label><div data-ai-notification-status class="muted" role="status" aria-live="polite">Notifications are off.</div><div class="voice-setting" id="aiNotificationSound"></div></div>
+        <div class="binding notification-setting"><label class="context-option" for="aiMessageNotifications"><input id="aiMessageNotifications" data-ai-notification-toggle type="checkbox"><span><strong>AI-DM message notifications</strong><span>Play a sound when a new AI-DM message arrives. If you're in another tab or app, also show a browser notification.</span></span></label><div data-ai-notification-status class="muted" role="status" aria-live="polite">Notifications are off.</div><label class="context-option notification-away-option" for="aiNotificationAwayOnly"><input id="aiNotificationAwayOnly" type="checkbox"><span><strong>Only when I'm away from TableForge</strong><span>Stay quiet while TableForge is the window you're using. Notify when it's in another tab, minimized, or you're working in another app.</span></span></label><div class="voice-setting" id="aiNotificationSound"></div></div>
         ${state.save?`<h4>Session</h4>
           <p>${esc(state.save.save.name)} · Session ${state.save.sessions.at(-1)?.number||1}</p>
           <div class="actions"><a class="btn" href="/api/saves/${encodeURIComponent(state.save.save.id)}/chat.md" download title="Download the full public conversation across all saved sessions as Markdown">Download Chat</a>${state.pilot?`<button class="btn warn" id="endSession" ${state.generating||state.updating?'disabled':''}>End Session</button>`:''}</div>

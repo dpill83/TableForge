@@ -975,6 +975,8 @@ body.sidebar-dragging iframe{pointer-events:none}
 .context-option strong{display:block;font-size:13px}.context-option span{font-size:12px;color:var(--muted)}
 .notification-setting .context-option{margin:0;border:0;padding:0;background:transparent}
 .notification-setting [data-ai-notification-status]{margin-top:8px;font-size:12px}
+.notification-setting .notification-away-option{margin-top:10px;padding-left:24px}
+.notification-setting .notification-away-option:has(input:disabled){opacity:.55}
 .voice-setting{margin:12px 0}
 .notification-setting .voice-setting{margin-bottom:0}
 .notification-sound-hint{margin-top:6px;font-size:12px}
