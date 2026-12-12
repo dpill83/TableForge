@@ -13,12 +13,12 @@ function client(pilot=false){
   const calls=[];
   const state={pilot,identity:'player',generating:false,updating:false,save:{
     save:{id:'save/id',name:'Our game'},sessions:[{number:3}],
-    usage:{session:{totalTokens:12},save:{totalTokens:34,inputTokens:20,outputTokens:14},pricingUrl:'https://example.com/rates',pricingAsOf:'today'},
-    imageUsage:{session:{label:'session images'},save:{label:'all images'}},
+    usage:{session:{totalTokens:4803210,inputTokens:4686000,outputTokens:117210,estimatedCostUsd:7.67},save:{totalTokens:34,inputTokens:20,outputTokens:14,estimatedCostUsd:null,unpricedRequests:2},pricingUrl:'https://example.com/rates',pricingAsOf:'today'},
+    imageUsage:{session:{generated:16,unpricedRequests:7,knownEstimatedCostUsd:0.12},save:{generated:18,unpricedRequests:18,knownEstimatedCostUsd:0}},
   }};
   const context=vm.createContext({state,$:id=>nodes[id],
     showRuntime:async()=>({readAloudVoices:[{id:'george',label:'George'}]}),esc:String,runtimeLabel:()=> 'Mock',
-    usageLine:usage=>`${usage.totalTokens} tokens`,tokenLabel:String,imageUsageLine:usage=>usage.label,
+    tokenLabel:String,bindOptionsTabs(){},bindOptionsUsage(){},
     modal:html=>{clear();markup=html;for(const [,id] of html.matchAll(/id="([^"]+)"/g))nodes[id]={value:'',disabled:new RegExp(`id="${id}" disabled`).test(html)};},
     renderReadAloudVoice(node,voices){node.voices=voices;},
     renderAINotificationOption(){},renderNotificationSoundOption(){},renderFollowOption(){},renderTableSpeaker(){},notify(error){throw error;},
@@ -26,27 +26,36 @@ function client(pilot=false){
     show:async(screen)=>calls.push({screen}),
   });
   vm.runInContext(section('  const openEndSession=()=>{','  const field=')+
+    section('  const compactTokens=','  const bindOptionsTabs=')+
     section("  $('optionsGear').onclick=async()=>{","  document.addEventListener('change'"),context);
-  return {state,nodes,calls,open:()=>nodes.optionsGear.onclick(),html:()=>markup,logOpened:()=>logOpened};
+  return {state,nodes,calls,open:()=>nodes.optionsGear.onclick(),html:()=>markup,usage:scope=>vm.runInContext('optionsUsage',context)(scope,state.save.usage,state.save.imageUsage),logOpened:()=>logOpened};
 }
 
 test('Options exposes public utilities and all usage details without Pilot controls',async()=>{
   const c=client();await c.open();
-  assert.match(c.html(),/<h4>Preferences<\/h4>/);
-  assert.match(c.html(),/<h4>Session<\/h4>/);
-  assert.match(c.html(),/Our game · Session 3/);
+  for(const tab of ['Sound','Table','Session'])assert.match(c.html(),new RegExp(`role="tab"[^>]*aria-controls="options${tab}"`));
+  assert.match(c.html(),/Our game<\/span><span class="options-hint">Session 3</);
   assert.match(c.html(),/href="\/api\/saves\/save%2Fid\/chat.md" download/);
-  assert.match(c.html(),/12 tokens/);assert.match(c.html(),/34 tokens/);
-  assert.match(c.html(),/20 input · 14 output/);
-  assert.match(c.html(),/session images/);assert.match(c.html(),/all images/);
+  assert.match(c.html(),/>4\.8M</);assert.match(c.html(),/4\.69M in · 117K out/);
+  assert.match(c.html(),/≈\$7\.67/);assert.match(c.html(),/>16</);assert.match(c.html(),/≈\$0\.12 known/);
+  assert.match(c.html(),/7 image requests had no cost data/);
   assert.ok(c.nodes.aiMessageNotifications);
   assert.equal(c.nodes.tableReadAloudVoice.voices[0].id,'george');
   assert.equal(c.nodes.endSession,undefined);assert.equal(c.nodes.aiRequestLog,undefined);
 });
 
+test('usage with missing cost data says so instead of showing zero',()=>{
+  const html=client().usage('save');
+  assert.match(html,/>34</);assert.match(html,/20 in · 14 out/);
+  assert.match(html,/<strong>—<\/strong><span>unavailable</);
+  assert.match(html,/cost unavailable/);
+  assert.match(html,/2 AI requests had no cost data/);
+  assert.doesNotMatch(html,/\$0\.00/);
+});
+
 test('Pilot utilities bind each time Options opens and End Session requires confirmation',async()=>{
   const c=client(true);await c.open();
-  assert.match(c.html(),/<h4>Advanced<\/h4>/);
+  assert.match(c.html(),/>Pilot<\/h4>/);
   c.nodes.aiRequestLog.onclick();assert.equal(c.logOpened(),1);
   c.nodes.endSession.onclick();assert.equal(c.calls.length,0);
   c.nodes.sessionNote.value='We reached the gate.';
@@ -70,12 +79,12 @@ test('busy state and a later Pilot toggle cannot end a session from an old dialo
 test('Options without a save omits session-specific controls',async()=>{
   const c=client(true);c.state.save=null;await c.open();
   assert.ok(c.nodes.aiMessageNotifications);
-  assert.doesNotMatch(c.html(),/Download Chat|End Session|AI Request Log|<h4>Session/);
+  assert.doesNotMatch(c.html(),/Download chat|End Session|AI Request Log|AI usage/);
 });
 
 test('voice preview plays the current selection, can stop while loading, and retries after a failure',()=>{
   const devices=[];
-  const select={value:''},button={},status={textContent:''};
+  const select={value:''},button={setAttribute(name,value){this[name]=value;}},status={textContent:''};
   const container={
     id:'titleReadAloudVoice',classList:{toggle(){}},
     querySelector(selector){return {'select':select,'button':button,'[role="status"]':status}[selector];},
@@ -94,10 +103,10 @@ test('voice preview plays the current selection, can stop while loading, and ret
 
   button.onclick();
   assert.equal(devices[0].src,'/api/read-aloud/preview');
-  assert.equal(button.textContent,'Stop preview');
+  assert.equal(button['aria-label'],'Stop preview');
   button.onclick();
   assert.equal(devices[0].src,undefined);
-  assert.equal(button.textContent,'Preview voice');
+  assert.equal(button['aria-label'],'Preview voice');
 
   select.value='george';
   select.onchange();
@@ -111,12 +120,12 @@ test('voice preview plays the current selection, can stop while loading, and ret
   select.value='';
   select.onchange();
   assert.equal(devices[2].src,undefined);
-  assert.equal(button.textContent,'Preview voice');
+  assert.equal(button['aria-label'],'Preview voice');
 });
 
 test('auto narration plays only narration that arrives while the save is open, never over other audio',()=>{
   const devices=[],saved=new Map(),state={};
-  const select={value:''},button={},status={textContent:''},auto={checked:false};
+  const select={value:''},button={setAttribute(name,value){this[name]=value;}},status={textContent:''},auto={checked:false};
   const container={
     id:'tableReadAloudVoice',classList:{toggle(){}},
     querySelector(selector){return {'select':select,'button':button,'[role="status"]':status,'input[type="checkbox"]':auto}[selector];},

@@ -1,7 +1,7 @@
 # Notification sounds
 
 Put `.wav`, `.mp3`, `.ogg` or `.m4a` files here to offer them as AI-DM
-notification sounds. They appear under **Options → Notification sound →
+notification sounds. They appear under **Options → Sound → Sound →
 Sound files**, named after the file: `twin-rune-chime.mp3` shows as
 "Twin Rune Chime". Put files in subfolders (for example `Fantasy/` and `Apps/`)
 to show them as separate groups in the list.
