@@ -118,7 +118,11 @@ class AdventureEndTest(unittest.TestCase):
         before = ai.chat_messages(fake.context)[0]['content']
         self.assertIn('[Adventure: goal met]', before)
         self.assertIn('NEXT adventure', before)
-        self.assertNotIn('Adventure status:', before)
+        self.assertIn('the main goal has not been recorded as met', before)
+        self.assertNotIn('has achieved', before)
+        # Rewards follow their own conditions, and uncertain payment is asked about, not assumed.
+        self.assertIn('need not be the main goal', before)
+        self.assertIn('ask the players in one short out-of-character line', before)
         # The marker never reaches the table; the win is a saved event that changes nothing else.
         self.assertEqual(state['messages'][-1]['body'], 'Helga walks out into the harbor lane, alive.')
         met = self.events(state, adventure_end.GOAL_MET)
@@ -164,7 +168,44 @@ class AdventureEndTest(unittest.TestCase):
         _, fake = self.advance(save_id, 'Leopold waits.')
         content = ai.chat_messages(fake.context)[0]['content']
         self.assertIn('[Adventure: goal met]', content)
-        self.assertNotIn('Adventure status:', content)
+        self.assertNotIn('has achieved', content)
+
+    def test_the_wrap_up_judges_each_reward_and_knows_the_goal(self):
+        save_id = self.ready_save()
+        player = self.api(f'/api/saves/{save_id}')['players'][0]['id']
+        self.advance(save_id, 'You mark the route for the watch, but Helga is still below.')
+        fake = test_flow.FakeProvider('## Epilogue\n\nCelesta pays for the route.')
+        self.wrap_up(save_id, player, provider=fake)
+        content = ai.chat_messages(fake.context)[0]['content']
+        self.assertIn('Main goal status (recorded by TableForge): not recorded as met.', content)
+        self.assertIn('can miss its main goal and still earn partial or full payment', content)
+        self.assertIn('payment unconfirmed', content)
+        self.assertIn('The epilogue and the tally must agree', content)
+        self.api(f'/api/saves/{save_id}/adventure-goal', {'playerId': player, 'pilot': True, 'met': True})
+        fake = test_flow.FakeProvider('## Epilogue\n\nDone.')
+        self.wrap_up(save_id, player, provider=fake)
+        self.assertIn('Main goal status (recorded by TableForge): met.', ai.chat_messages(fake.context)[0]['content'])
+
+    def test_the_pilots_private_ask_gets_the_same_status(self):
+        save_id = self.ready_save()
+        player = self.api(f'/api/saves/{save_id}')['players'][0]['id']
+        self.advance(save_id, 'Helga steps into the lane.')
+
+        def ask():
+            fake = test_flow.FakeProvider('Noted.')
+            with patch.object(ai, 'current_provider', return_value=fake):
+                self.api(f'/api/saves/{save_id}/ask', {'playerId': player, 'pilot': True, 'text': 'Is this adventure over?'})
+            return ai.chat_messages(fake.context)[0]['content']
+
+        content = ask()
+        self.assertIn('NEXT adventure', content)
+        self.assertIn('the main goal has not been recorded as met', content)
+        self.api(f'/api/saves/{save_id}/adventure-goal', {'playerId': player, 'pilot': True, 'met': True})
+        content = ask()
+        self.assertIn('Adventure status: the party has achieved', content)
+        self.assertIn('need not be the main goal', content)
+        # Ask cannot publish narration, so it is never told to emit markers.
+        self.assertNotIn('[Adventure:', content)
 
     def test_after_the_win_the_completion_terms_stay_in_focus(self):
         module = ('# Rescue\n## Running notes\nAdventure shape: bring Helga back to the street alive.\n'

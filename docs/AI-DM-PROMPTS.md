@@ -96,6 +96,20 @@ runtime assumptions while preserving Stage 3's narration and pacing philosophy:
   that point. The boss-beat area (run-data `beat: "boss"`) stays in module focus
   so its completion terms (payment, debrief) never drop out. After a wrap-up the
   AI-DM is told rewards are settled and not to add new content.
+- Rewards: ordinary narration is told to pay each promised reward when its own
+  authored conditions are met, which need not be the main goal (Silver in the
+  Drain pays for scouting and a usable route even without the rescue). Before
+  paying it checks the transcript, summary, chapter recaps and facts; a missing
+  record is not proof of non-payment, so genuine uncertainty becomes one OOC
+  question to the players. This is an interim, prose-based guard until a
+  structured rewards record exists.
+- The goal status, open-thread boundary and reward rules (without any markers)
+  are shared with the Pilot's private **Ask AI-DM**.
+- The wrap-up is told the recorded main goal status and the open facts. It
+  judges each promised reward against its own conditions, pays earned unpaid
+  rewards in the epilogue, never re-pays one paid in play, marks unclear ones
+  "payment unconfirmed" for the table to confirm, and lists every promised
+  reward's status so the epilogue and tally agree.
 
 Save creation makes no provider call. The first authorized advance sends an
 explicit opening request, including existing player contributions. Later advances

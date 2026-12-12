@@ -523,6 +523,8 @@ def build_context(state, data_dir, purpose='advance', start_notes=None):
         context['combatResume'] = {key: handoff[key] for key in ('id', 'outcome', 'skipped')}
     context['report'] = report
     if purpose == 'ask':
+        # The same authoritative goal status and open-thread boundary that narration receives.
+        context['adventureStatus'] = adventure_end.status(state)
         pilot = state.get('pilot') or []
         kept = trim_transcript(pilot)
         context['pilot'] = [{'kind': m['kind'], 'name': m['name'], 'body': m['body']} for m in kept]
@@ -831,6 +833,7 @@ def ask_chat_messages(context):
         system += '\n\nCartridge source gaps for the Pilot:\n' + '\n'.join(gaps)
     system += summary_text(context)
     system += facts.narration_text(context.get('facts'))
+    system += context.get('adventureStatus', '')
     if context.get('combatCorrections'):
         system += '\n\nRecorded combat corrections:\n' + '\n'.join(context['combatCorrections'])
     if context.get('travelPlan'):
