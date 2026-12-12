@@ -476,6 +476,8 @@ def build_context(state, data_dir, purpose='advance', start_notes=None):
                      'pendingRecap': bool(chapters.pending_recap(listed))},
         'facts': {'open': len(facts.open_facts(state.get('facts')))},
         'adventureGoal': {'met': adventure_end.goal_met(state), 'wrappedUp': adventure_end.wrapped_up(state)},
+        'rewards': {status: sum(1 for r in state.get('rewards') or [] if r['status'] == status)
+                    for status in ('offered', 'earned', 'paid', 'declined', 'not_earned')},
     }
     visible_run_data = (adventure.opening_data(opening_stage) if opening_stage
                         else adventure.structured_context(focus))

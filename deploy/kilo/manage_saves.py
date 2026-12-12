@@ -14,6 +14,7 @@ SAVE_TABLES = {
     'sessions', 'session_events', 'checkpoints', 'summaries', 'ai_usage',
     'ai_requests', 'party_notes', 'revealed_assets', 'scene_images', 'combat_handoffs',
     'map_tokens', 'public_questions', 'facts', 'fact_changes', 'chapters',
+    'rewards', 'reward_changes',
     'added_maps', 'map_objects', 'turn_orders', 'character_status', 'token_images',
     'adventure_records', 'adventure_record_changes', 'adventure_record_jobs',
     'message_revisions',

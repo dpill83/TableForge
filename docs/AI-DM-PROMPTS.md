@@ -101,15 +101,28 @@ runtime assumptions while preserving Stage 3's narration and pacing philosophy:
   Drain pays for scouting and a usable route even without the rescue). Before
   paying it checks the transcript, summary, chapter recaps and facts; a missing
   record is not proof of non-payment, so genuine uncertainty becomes one OOC
-  question to the players. This is an interim, prose-based guard until a
-  structured rewards record exists.
-- The goal status, open-thread boundary and reward rules (without any markers)
-  are shared with the Pilot's private **Ask AI-DM**.
-- The wrap-up is told the recorded main goal status and the open facts. It
-  judges each promised reward against its own conditions, pays earned unpaid
-  rewards in the epilogue, never re-pays one paid in play, marks unclear ones
-  "payment unconfirmed" for the table to confirm, and lists every promised
-  reward's status so the epilogue and tally agree.
+  question to the players.
+- Rewards record (`rewards.py`): the save keeps each promised reward (who pays,
+  what, its condition) and its status: offered, earned (not yet paid), paid,
+  declined or not earned. Narration, including the opening, sees the list with
+  `R` ids and is told to add whole-line markers:
+  `[Reward: offer | who | what | condition]`, `[Reward: <id> earned]`,
+  `[Reward: <id> paid]`, `[Reward: <id> declined]` and
+  `[Reward: <id> not earned | why]`. TableForge strips them (and holds them back
+  while streaming) and applies them forward only, so a second payment is
+  ignored. The list is authoritative for the rewards it holds; the history check
+  above remains the fallback for promised rewards not in the list (older saves).
+  Every player reads the record in the Journal; Pilots add, edit, re-status or
+  remove entries, and every change is kept in `reward_changes`.
+- The goal status, open-thread boundary, reward rules and rewards record
+  (without any markers) are shared with the Pilot's private **Ask AI-DM**.
+- The wrap-up is told the recorded main goal status, the rewards record and the
+  open facts. It follows the record, judges unrecorded promised rewards against
+  their own conditions, pays earned unpaid rewards in the epilogue, never
+  re-pays one paid in play, marks unclear ones "payment unconfirmed" for the
+  table to confirm, and lists every promised reward's status so the epilogue and
+  tally agree. It ends with `[Reward: <id> paid]` for each listed reward the
+  epilogue hands over; TableForge strips those lines and records only payments.
 
 Save creation makes no provider call. The first authorized advance sends an
 explicit opening request, including existing player contributions. Later advances
