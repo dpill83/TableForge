@@ -105,6 +105,90 @@ class AdventureEndTest(unittest.TestCase):
                          ('A sign: "[Adventure: complete]".', False))
         self.assertEqual(adventure_end.take_marker('The end.\n[ adventure : COMPLETE ]\n'), ('The end.', True))
 
+    def test_only_a_whole_goal_line_counts(self):
+        self.assertEqual(adventure_end.take_goal_marker('She said "[Adventure: goal met]".'),
+                         ('She said "[Adventure: goal met]".', False))
+        self.assertEqual(adventure_end.take_goal_marker('Helga steps into the street.\n[ adventure : GOAL  MET ]\n'),
+                         ('Helga steps into the street.', True))
+
+    def test_the_ai_dm_records_the_win_and_narration_moves_to_wrap_up(self):
+        save_id = self.ready_save()
+        state, fake = self.advance(save_id, 'Helga walks out into the harbor lane, alive.\n[Adventure: goal met]')
+        # Before the win: told how to call it, and that the open thread belongs to the next adventure.
+        before = ai.chat_messages(fake.context)[0]['content']
+        self.assertIn('[Adventure: goal met]', before)
+        self.assertIn('NEXT adventure', before)
+        self.assertNotIn('Adventure status:', before)
+        # The marker never reaches the table; the win is a saved event that changes nothing else.
+        self.assertEqual(state['messages'][-1]['body'], 'Helga walks out into the harbor lane, alive.')
+        met = self.events(state, adventure_end.GOAL_MET)
+        self.assertEqual(len(met), 1)
+        self.assertEqual(json.loads(met[0]['body']), {'messageId': state['messages'][-1]['id'], 'source': 'ai-dm'})
+        self.assertIsNone(adventure_end.pending(state))
+        # After the win: wrap-up rules, no second goal call, still a way to end; a repeat marker is not re-recorded.
+        state, fake = self.advance(save_id, 'You head back below.\n[Adventure: goal met]')
+        after = ai.chat_messages(fake.context)[0]['content']
+        self.assertIn('Adventure status: the party has achieved', after)
+        self.assertIn('the trail goes no further for now', after)
+        self.assertIn('NEXT adventure', after)
+        self.assertNotIn('[Adventure: goal met]', after)
+        self.assertIn('[Adventure: complete]', after)
+        self.assertEqual(fake.context['report']['adventureGoal'], {'met': True, 'wrappedUp': False})
+        self.assertEqual(state['messages'][-1]['body'], 'You head back below.')
+        self.assertEqual(len(self.events(state, adventure_end.GOAL_MET)), 1)
+
+    def test_a_fight_starting_is_not_a_win(self):
+        save_id = self.ready_save()
+        state, _ = self.advance(save_id, 'Leopold lashes out!\n[Adventure: goal met]\n' + combat.MARKER)
+        self.assertEqual(self.events(state, adventure_end.GOAL_MET), [])
+
+    def test_a_pilot_marks_and_clears_the_goal(self):
+        save_id = self.ready_save()
+        player = self.api(f'/api/saves/{save_id}')['players'][0]['id']
+        self.advance(save_id, 'You reach the basin.')
+        path = f'/api/saves/{save_id}/adventure-goal'
+        self.assertIn('Pilot Mode', self.api_error(path, {'playerId': player, 'met': True})['error'])
+        self.assertIn('main goal', self.api_error(path, {'playerId': player, 'pilot': True, 'met': 'yes'})['error'])
+        state = self.api(path, {'playerId': player, 'pilot': True, 'met': True})
+        self.assertTrue(adventure_end.goal_met(state))
+        self.assertEqual(self.events(state, adventure_end.GOAL_MET)[0]['player_id'], player)
+        # Marking it again is a no-op, not a second record; no beat, Ready or message change.
+        again = self.api(path, {'playerId': player, 'pilot': True, 'met': True})
+        self.assertEqual(len(self.events(again, adventure_end.GOAL_MET)), 1)
+        self.assertEqual((again['save']['beat'], len(again['messages'])), (state['save']['beat'], len(state['messages'])))
+        _, fake = self.advance(save_id, 'Celesta counts out the coins.')
+        self.assertIn('Adventure status: the party has achieved', ai.chat_messages(fake.context)[0]['content'])
+        cleared = self.api(path, {'playerId': player, 'pilot': True, 'met': False})
+        self.assertFalse(adventure_end.goal_met(cleared))
+        self.assertEqual(self.events(cleared, adventure_end.GOAL_CLEARED)[0]['player_id'], player)
+        _, fake = self.advance(save_id, 'Leopold waits.')
+        content = ai.chat_messages(fake.context)[0]['content']
+        self.assertIn('[Adventure: goal met]', content)
+        self.assertNotIn('Adventure status:', content)
+
+    def test_after_the_win_the_completion_terms_stay_in_focus(self):
+        module = ('# Rescue\n## Running notes\nAdventure shape: bring Helga back to the street alive.\n'
+                  '## Areas\n### Area 1: The Drain\nDRAIN NOTES\n### Area 2: The Basin\n'
+                  'BASIN NOTES. Return and report: pay 100 gp each.\n')
+        rooms = [{'roomNumber': 1, 'beat': 'entrance', 'connectsTo': [3]}, {'roomNumber': 2, 'beat': 'boss', 'connectsTo': [3]},
+                 {'roomNumber': 3, 'connectsTo': [1, 2]}]
+        module += '### Area 3: The Junction\nJUNCTION NOTES\n'
+        cartridge = self.cartridge_zip({
+            'manifest.json': json.dumps({'format': 'tableforge-adventure', 'formatVersion': 1, 'title': 'Rescue',
+                                         'resources': {}}),
+            'module.md': module, 'run-data.json': json.dumps({'title': 'Rescue', 'rooms': rooms})})
+        save = self.api('/api/saves', {'cartridgeId': cartridge['id'], 'name': 'Rescue',
+                                       'players': [{'name': 'Dan', 'character': 'George'}]})
+        save_id, player = save['save']['id'], save['players'][0]['id']
+        self.api(f'/api/saves/{save_id}/messages', {'playerId': player, 'text': 'I look around.'})
+        _, fake = self.advance(save_id, 'Water drips.')
+        self.assertNotIn('pay 100 gp each', ai.chat_messages(fake.context)[0]['content'])
+        self.api(f'/api/saves/{save_id}/adventure-goal', {'playerId': player, 'pilot': True, 'met': True})
+        _, fake = self.advance(save_id, 'The lane is quiet.')
+        self.assertIn('pay 100 gp each', ai.chat_messages(fake.context)[0]['content'])
+        reasons = {item['title']: item['reason'] for item in fake.context['report']['module']['included']}
+        self.assertEqual(reasons['Area 2: The Basin'], 'completion terms (main goal met)')
+
 
 if __name__ == '__main__':
     unittest.main()

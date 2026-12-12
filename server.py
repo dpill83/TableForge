@@ -1564,6 +1564,29 @@ def ensure_memory(save_id, payload, guard=None, retry_hint='Advance again to ret
                              'Nothing was lost. ' + retry_hint)
 
 
+def set_adventure_goal(conn, state, payload):
+    """A Pilot marks the adventure's main goal met, or clears a mistaken mark. Attributed; changes no beat."""
+    player = require_player(state, payload.get('playerId'))
+    if payload.get('pilot') is not True:
+        raise ValueError('Enable Pilot Mode to change the adventure goal')
+    met = payload.get('met')
+    if type(met) is not bool:
+        raise ValueError('Say whether the main goal is met')
+    save_id = state['save']['id']
+    if save_id in GENERATING:
+        raise ValueError('Wait for the AI-DM to finish before changing the adventure goal')
+    if met == adventure_end.goal_met(state):
+        return
+    session = active_session(conn, save_id)
+    if not session:
+        raise ValueError('Start a session before changing the adventure goal')
+    stamp = utc()
+    conn.execute('INSERT INTO session_events (save_id,session_id,player_id,kind,body,created_at) VALUES (?,?,?,?,?,?)',
+                 (save_id, session['id'], player['id'], adventure_end.GOAL_MET if met else adventure_end.GOAL_CLEARED,
+                  json.dumps({'source': 'pilot'}), stamp))
+    conn.execute('UPDATE saves SET updated_at=? WHERE id=?', (stamp, save_id))
+
+
 def change_chapters(conn, state, payload):
     """Pilot chapter actions: end the current chapter, dismiss a suggestion, or edit a recap."""
     player = require_player(state, payload.get('playerId'))
@@ -1810,8 +1833,13 @@ def publish_advance(conn, save_id, text, override=None, accepted_combat_outcome=
     text, suggested_chapter = chapters.take_marker(text)
     text, travel_destination = travel_offer.take_marker(text)
     text, ending = adventure_end.take_marker(text)
+    text, goal_met = adventure_end.take_goal_marker(text)
     if combat_started or repeated_combat:
         ending = False
+    # A win is recorded once; the opening cannot win the adventure, and a fight starting means it is not over.
+    if (combat_started or repeated_combat or adventure_end.goal_met(state)
+            or state['save'].get('opening_stage') in opening_flow.GUIDANCE):
+        goal_met = False
     # The offer only points at the travel tool; a fight or an itinerary already sent makes it moot.
     if combat_started or repeated_combat or ai.travel_plan(state):
         travel_destination = None
@@ -1909,6 +1937,10 @@ def publish_advance(conn, save_id, text, override=None, accepted_combat_outcome=
         conn.execute('INSERT INTO session_events (save_id,session_id,kind,body,created_at) VALUES (?,?,?,?,?)',
                      (save_id, session['id'], treasure.AUDIT_EVENT,
                       json.dumps({'messageId': message_id, 'beat': state['save']['beat'], 'audits': audits}), stamp))
+    if goal_met:
+        conn.execute('INSERT INTO session_events (save_id,session_id,kind,body,created_at) VALUES (?,?,?,?,?)',
+                     (save_id, session['id'], adventure_end.GOAL_MET,
+                      json.dumps({'messageId': message_id, 'source': 'ai-dm'}), stamp))
     if ending:
         conn.execute('INSERT INTO session_events (save_id,session_id,kind,body,created_at) VALUES (?,?,?,?,?)',
                      (save_id, session['id'], adventure_end.SUGGESTED, json.dumps({'messageId': message_id}), stamp))
@@ -2724,6 +2756,9 @@ class Handler(BaseHTTPRequestHandler):
                     result = snapshot(conn, save_id)
                     schedule_summary(save_id, check=False)  # A finished chapter gets its recap right away.
                     return self.respond(result)
+                if action == 'adventure-goal':
+                    set_adventure_goal(conn, state, payload)
+                    return self.respond(snapshot(conn, save_id))
                 if action == 'facts':
                     player = require_player(state, payload.get('playerId'))
                     if payload.get('pilot') is not True:

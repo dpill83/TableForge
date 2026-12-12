@@ -83,6 +83,19 @@ class RetrievalTest(unittest.TestCase):
         extra, _ = self.assemble('We teleport to Area 9.')
         self.assertEqual(base.split('# Current focus')[0], extra.split('# Current focus')[0])
 
+    def test_pinned_goal_area_is_included_without_its_stat_blocks(self):
+        rooms = [dict(room, beat='boss') if room['roomNumber'] == 8 else room for room in ROOMS]
+        adventure = module_context.Adventure(MODULE, {'rooms': rooms})
+        self.assertEqual(adventure.goal_rooms(), [8])
+        plain, _ = adventure.assemble(1, [('current player contributions', 'I wait.')])
+        self.assertNotIn('STAGE CAGES', plain)
+        pinned, report = adventure.assemble(1, [('current player contributions', 'I wait.')], pinned=[8])
+        self.assertIn('STAGE CAGES', pinned)
+        self.assertNotIn('EXACT MUXUS LAIR ACTIONS', pinned)
+        self.assertEqual(plain.split('# Current focus')[0], pinned.split('# Current focus')[0])
+        reason = next(s['reason'] for s in report['included'] if s['title'].startswith('Area 8'))
+        self.assertEqual(reason, 'completion terms (main goal met)')
+
     def test_unstructured_cartridge_keeps_full_fallback(self):
         adventure = module_context.Adventure(MODULE, {})
         focused, report = adventure.assemble(None, [('question', 'Muxus')])

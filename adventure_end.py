@@ -1,5 +1,12 @@
 """Ending an adventure: the AI-DM notices, and a wrap-up tallies the rewards.
 
+Winning and ending are separate. When narration shows the module's win condition
+achieved, the AI-DM adds an [Adventure: goal met] line, even if the party keeps
+exploring. TableForge saves that as an event (a Pilot can also set or clear it),
+and from then on narration is told the adventure is in its wrap-up: authored areas
+stay open, earned rewards get settled, and the module's open thread is left for the
+next adventure instead of being extended with invented leads.
+
 When the story has clearly concluded, or someone at the table says the adventure
 seems over, the AI-DM narrates a closing scene and adds an [Adventure: complete]
 line. TableForge strips it and offers a wrap-up under that reply; Pilot Controls
@@ -14,17 +21,61 @@ import re
 import treasure
 
 MARKER = re.compile(r'^[ \t]*\[\s*Adventure\s*:\s*complete\s*\][ \t]*\r?$', re.I | re.M)
+GOAL_MARKER = re.compile(r'^[ \t]*\[\s*Adventure\s*:\s*goal\s+met\s*\][ \t]*\r?$', re.I | re.M)
 SUGGESTED = 'adventure_end_suggested'
 WRAPUP = 'adventure_wrapup'
+GOAL_MET = 'adventure_goal_met'
+GOAL_CLEARED = 'adventure_goal_cleared'
 WRAPUP_LIMIT = 20_000
 OUTCOME_LIMIT = 20_000
 
-INSTRUCTIONS = (
+OPEN_THREAD_INSTRUCTIONS = (
+    '\n\nOpen thread: the module\'s "Open thread" section and run-data openThread (summary, seedForNext) '
+    'carry continuity into the NEXT adventure. They are not a goal of this one. Do not resolve them, and do '
+    'not build new locations, clues, NPCs or encounters toward them. Characters may discuss what the party '
+    'has already learned about them.'
+)
+
+GOAL_INSTRUCTIONS = (
+    '\n\nMain goal: the module states how the party wins (its adventure shape, win condition or victory '
+    'terms, including any peaceful or negotiated win it allows). When your narration shows that condition '
+    'achieved, add a final line [Adventure: goal met], even if the party means to keep exploring. Use it '
+    'once and never mention the marker in the narration itself. TableForge records it so later narration '
+    'knows the adventure has been won.'
+)
+
+ENDING_INSTRUCTIONS = (
     '\n\nEnding: when the adventure\'s main story has clearly concluded (its central goal is resolved and '
     'the party is wrapping up), or when anyone at the table says the adventure seems over and the story '
     'allows it, narrate a short closing scene and add a final line [Adventure: complete]. TableForge then '
     'offers a wrap-up that tallies XP, gold and loot, so do not tally them in the narration. Use it once, '
     'and never mention the marker in the narration itself.'
+)
+# Kept for callers that name the ending instructions directly.
+INSTRUCTIONS = ENDING_INSTRUCTIONS
+
+WRAPUP_PHASE_INSTRUCTIONS = (
+    '\n\nAdventure status: the party has achieved this adventure\'s main goal, and the adventure is now in '
+    'its wrap-up. Keep playing normally: the party may still explore authored areas it has not visited, '
+    'collect treasure, rest, identify items and talk with NPCs. Settle what the module says the party earns '
+    'for the job (such as a patron\'s payment or a debrief) when the party next meets whoever owes it, unless '
+    'the transcript shows it already happened. When the party presses the open thread beyond what the module '
+    'and the transcript establish, let the in-world answer make clear that the trail goes no further for now '
+    '(for example, someone needs time to study the evidence, or more information has to come first) instead '
+    'of inventing a new lead or asking again what they investigate next.'
+)
+
+PHASE_ENDING_INSTRUCTIONS = (
+    '\n\nEnding: once the party has settled its rewards and has nothing authored left to pursue, or when it '
+    'keeps pressing the open thread past the authored material, or when anyone at the table says the '
+    'adventure seems over, narrate a short closing scene and add a final line [Adventure: complete]. '
+    'TableForge then offers a wrap-up that tallies XP, gold and loot, so do not tally them in the narration. '
+    'Use it once, and never mention the marker in the narration itself.'
+)
+
+WRAPPED_UP_INSTRUCTIONS = (
+    '\n\nAdventure status: this adventure has been wrapped up and its rewards settled. Continue any further '
+    'roleplay the table wants without paying rewards again or adding new content to this adventure.'
 )
 
 PROMPT = (
@@ -57,13 +108,42 @@ def take_marker(text):
     return MARKER.sub('', text).rstrip(), found
 
 
+def take_goal_marker(text):
+    """Strip the goal marker; return clean text and whether the AI-DM called the goal met."""
+    found = bool(GOAL_MARKER.search(text))
+    return GOAL_MARKER.sub('', text).rstrip(), found
+
+
 def wrapped_up(state):
     return any(event['kind'] == WRAPUP for event in state.get('events', []))
 
 
+def goal(state):
+    """The latest goal-met record, unless a Pilot cleared it since."""
+    met = None
+    for event in state.get('events', []):
+        if event['kind'] == GOAL_MET:
+            met = {**json.loads(event['body'] or '{}'), 'playerId': event.get('player_id'),
+                   'createdAt': event['created_at']}
+        elif event['kind'] == GOAL_CLEARED:
+            met = None
+    return met
+
+
+def goal_met(state):
+    return goal(state) is not None
+
+
 def instructions(state, opening_stage):
-    """The AI-DM is told how to call the ending during ordinary play, until a wrap-up exists."""
-    return '' if opening_stage or wrapped_up(state) else INSTRUCTIONS
+    """The AI-DM's adventure-status rules for ordinary play: win, wrap up, end."""
+    if opening_stage:
+        return ''
+    text = OPEN_THREAD_INSTRUCTIONS
+    if wrapped_up(state):
+        return text + WRAPPED_UP_INSTRUCTIONS
+    if goal_met(state):
+        return text + WRAPUP_PHASE_INSTRUCTIONS + PHASE_ENDING_INSTRUCTIONS
+    return text + GOAL_INSTRUCTIONS + ENDING_INSTRUCTIONS
 
 
 def context(base, state):

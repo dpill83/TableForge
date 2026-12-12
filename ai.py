@@ -431,7 +431,9 @@ def build_context(state, data_dir, purpose='advance', start_notes=None):
     if opening_stage:
         module, focus = adventure.opening_assemble(opening_stage, pending_notices)
     else:
-        module, focus = adventure.assemble(location, queries, pending_notices)
+        # After a win the completion terms stay in view wherever the party wanders.
+        pinned = adventure.goal_rooms() if adventure_end.goal_met(state) else ()
+        module, focus = adventure.assemble(location, queries, pending_notices, pinned)
     messages, transcript = select_transcript(state['messages'], summary)
     context = {
         'purpose': purpose,
@@ -473,6 +475,7 @@ def build_context(state, data_dir, purpose='advance', start_notes=None):
         'chapters': {'recapped': sum(1 for c in listed if c['recap']),
                      'pendingRecap': bool(chapters.pending_recap(listed))},
         'facts': {'open': len(facts.open_facts(state.get('facts')))},
+        'adventureGoal': {'met': adventure_end.goal_met(state), 'wrappedUp': adventure_end.wrapped_up(state)},
     }
     visible_run_data = (adventure.opening_data(opening_stage) if opening_stage
                         else adventure.structured_context(focus))

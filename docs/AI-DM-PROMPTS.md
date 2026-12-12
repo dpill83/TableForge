@@ -80,6 +80,22 @@ runtime assumptions while preserving Stage 3's narration and pacing philosophy:
   gold and items with holders, loose threads and a short recap. It is posted as
   an **Adventure complete** table event: no session end, Ready, beat or message
   change, and it is never sent back to the AI-DM.
+- Main goal and wrap-up phase: winning is recorded separately from ending.
+  During ordinary play the AI-DM is told that the module's open thread
+  (`openThread`, "Open thread for next time") belongs to the next adventure.
+  Until the goal is met, it is also told to add a final `[Adventure: goal met]`
+  line when narration shows the module's win condition achieved (peaceful wins
+  included), even if the party keeps exploring. The server strips it and saves an
+  `adventure_goal_met` event (ignored during the opening, when a fight starts, or
+  if the goal is already met). Pilot Controls offer **Mark main goal met** /
+  **undo**, attributed as `adventure_goal_met` / `adventure_goal_cleared`. Once
+  met, narration gets wrap-up phase rules instead: authored areas stay open, earned
+  rewards are settled when the party meets whoever owes them, pressing the open
+  thread past the authored material gets an in-world "the trail goes no further
+  for now" rather than invented leads, and `[Adventure: complete]` is offered for
+  that point. The boss-beat area (run-data `beat: "boss"`) stays in module focus
+  so its completion terms (payment, debrief) never drop out. After a wrap-up the
+  AI-DM is told rewards are settled and not to add new content.
 
 Save creation makes no provider call. The first authorized advance sends an
 explicit opening request, including existing player contributions. Later advances

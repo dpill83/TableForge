@@ -9,6 +9,8 @@ authored prose, split on its `##`/`###` headings. Sections are matched by conven
 - `Player Briefing` and `Approach...` sections are sent only before the party reaches the site.
 - Every other section is core and is always sent, so nothing unrecognized is silently dropped.
 - Current contributions can add named subjects and their explicit cross-references before narration.
+- Once the main goal is met, the boss-beat area stays in focus: its notes hold the authored
+  completion terms (rewards, debrief), which must not drop out when the party walks away.
 """
 import json
 import cartridge_geometry
@@ -140,6 +142,10 @@ class Adventure:
                         if mentions(paragraph, alias):
                             self.topics.append((alias, number, paragraph))
 
+    def goal_rooms(self):
+        """Areas whose notes carry the climax and its completion terms (run-data beat "boss")."""
+        return sorted(number for number, room in self.rooms.items() if room.get('beat') == 'boss')
+
     def area_name(self, number):
         section = self.area_sections.get(number)
         title = section['title'] if section else f'Area {number}'
@@ -194,8 +200,12 @@ class Adventure:
         return passive_discovery.project_section(section['text'], pending[room], self.rooms[room],
                                                 entering=room != location)
 
-    def assemble(self, location, queries=(), pending=None):
-        """Return the module text to send and a report of what was included and why."""
+    def assemble(self, location, queries=(), pending=None, pinned=()):
+        """Return the module text to send and a report of what was included and why.
+
+        `pinned` areas are always included (after the goal is met, the boss area's completion terms).
+        Their creatures' stat blocks are not pulled in for them.
+        """
         if not self.focused:
             return self.module_text, {'mode': 'full', 'location': location, 'included': [], 'excluded': []}
         if location is None:
@@ -222,6 +232,8 @@ class Adventure:
                 reasons[id(section)] = 'connected area'
             elif kind == 'area' and key in retrieved:
                 reasons[id(section)] = retrieved[key]
+            elif kind == 'area' and key in pinned:
+                reasons[id(section)] = 'completion terms (main goal met)'
             elif kind == 'stat' and key in requested_stats:
                 reasons[id(section)] = requested_stats[key]
             elif kind == 'stat' and key in creatures:
