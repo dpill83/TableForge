@@ -47,6 +47,7 @@ import read_aloud
 import table_speaker
 import facts
 import chapters
+import rewards
 import save_maps
 from local_config import load_env
 
@@ -338,6 +339,7 @@ def initialize():
         public_questions.initialize(conn, utc())
         facts.initialize(conn)
         chapters.initialize(conn)
+        rewards.initialize(conn)
         columns = {row['name'] for row in conn.execute('PRAGMA table_info(pilot_messages)')}
         if 'thread_player_id' not in columns:
             # NULL retains the old shared archive without guessing reply ownership.
@@ -818,6 +820,7 @@ def snapshot(conn, save_id, pilot_player_id=None):
         'checkpoint': checkpoint,
         'summary': {**summary, 'combat_report_ids': json.loads(summary['combat_report_ids'])} if summary else None,
         'facts': facts.visible(conn, save_id),
+        'rewards': rewards.visible(conn, save_id),
         'chapters': chapters.visible(conn, dict(save)),
         'adventureRecords': adventure_records.visible(conn, save_id),
         'lootJournal': treasure.journal(events),
@@ -1150,14 +1153,20 @@ def begin_wrapup(conn, save_id, payload):
 
 
 def publish_wrapup(conn, save_id, text, player_id):
-    text = str(text or '').strip()
+    text, reward_changes = rewards.take_markers(str(text or ''))
+    text = text.strip()
     if not text:
         raise ValueError('The AI-DM returned an empty wrap-up. Try again.')
     session = active_session(conn, save_id)
     stamp = utc()
-    conn.execute('INSERT INTO session_events (save_id,session_id,player_id,kind,body,created_at) VALUES (?,?,?,?,?,?)',
-                 (save_id, session['id'], player_id, adventure_end.WRAPUP,
-                  json.dumps({'text': text[:adventure_end.WRAPUP_LIMIT]}), stamp))
+    event_id = conn.execute(
+        'INSERT INTO session_events (save_id,session_id,player_id,kind,body,created_at) VALUES (?,?,?,?,?,?)',
+        (save_id, session['id'], player_id, adventure_end.WRAPUP,
+         json.dumps({'text': text[:adventure_end.WRAPUP_LIMIT]}), stamp)).lastrowid
+    # The epilogue may hand over earned rewards; only payments count, so a wrap-up cannot add or cancel one.
+    paid = [change for change in reward_changes if change.get('status') == 'paid']
+    if paid:
+        rewards.apply_ai(conn, save_id, paid, 'wrapup', event_id, stamp)
     conn.execute('UPDATE saves SET updated_at=? WHERE id=?', (stamp, save_id))
     return snapshot(conn, save_id)
 
@@ -1839,8 +1848,11 @@ def publish_advance(conn, save_id, text, override=None, accepted_combat_outcome=
     text, travel_destination = travel_offer.take_marker(text)
     text, ending = adventure_end.take_marker(text)
     text, goal_met = adventure_end.take_goal_marker(text)
+    text, reward_changes = rewards.take_markers(text)
     if combat_started or repeated_combat:
         ending = False
+    if repeated_combat:
+        reward_changes = []  # The discarded narration handed nothing over.
     # A win is recorded once; the opening cannot win the adventure, and a fight starting means it is not over.
     if (combat_started or repeated_combat or adventure_end.goal_met(state)
             or state['save'].get('opening_stage') in opening_flow.GUIDANCE):
@@ -1949,6 +1961,8 @@ def publish_advance(conn, save_id, text, override=None, accepted_combat_outcome=
     if ending:
         conn.execute('INSERT INTO session_events (save_id,session_id,kind,body,created_at) VALUES (?,?,?,?,?)',
                      (save_id, session['id'], adventure_end.SUGGESTED, json.dumps({'messageId': message_id}), stamp))
+    if reward_changes:
+        rewards.apply_ai(conn, save_id, reward_changes, 'ai-dm', message_id, stamp)
     if travel_destination:
         conn.execute('INSERT INTO session_events (save_id,session_id,kind,body,created_at) VALUES (?,?,?,?,?)',
                      (save_id, session['id'], travel_offer.EVENT,
@@ -2773,6 +2787,13 @@ class Handler(BaseHTTPRequestHandler):
                 if action == 'adventure-goal':
                     set_adventure_goal(conn, state, payload)
                     return self.respond(snapshot(conn, save_id))
+                if action == 'rewards':
+                    player = require_player(state, payload.get('playerId'))
+                    if payload.get('pilot') is not True:
+                        raise ValueError('Enable Pilot Mode to change rewards')
+                    rewards.pilot_change(conn, save_id, player['id'], payload, utc())
+                    conn.execute('UPDATE saves SET updated_at=? WHERE id=?', (utc(), save_id))
+                    return self.respond(snapshot(conn, save_id))
                 if action == 'facts':
                     player = require_player(state, payload.get('playerId'))
                     if payload.get('pilot') is not True:
@@ -2923,6 +2944,8 @@ class Handler(BaseHTTPRequestHandler):
             self.respond({'error': str(error), 'code': 'note_conflict'}, 409)
         except facts.FactConflict as error:
             self.respond({'error': str(error), 'code': 'fact_conflict'}, 409)
+        except rewards.RewardConflict as error:
+            self.respond({'error': str(error), 'code': 'reward_conflict'}, 409)
         except adventure_records.RecordConflict as error:
             self.respond({'error': str(error), 'code': 'adventure_record_conflict'}, 409)
         except StaleBeat as error:
@@ -3421,7 +3444,7 @@ class Handler(BaseHTTPRequestHandler):
                              'sessions', 'session_events', 'checkpoints', 'summaries', 'ai_usage',
                              'ai_requests', 'party_notes', 'revealed_assets', 'scene_images', 'combat_handoffs',
                              'map_tokens', 'map_objects', 'turn_orders', 'character_status', 'token_images', 'public_questions', 'facts', 'fact_changes', 'chapters',
-                             'added_maps', 'adventure_records', 'adventure_record_changes', 'adventure_record_jobs',
+                             'rewards', 'reward_changes', 'added_maps', 'adventure_records', 'adventure_record_changes', 'adventure_record_jobs',
                              'message_revisions'}
                     for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").fetchall():
                         table = row['name']

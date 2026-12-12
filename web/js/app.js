@@ -3685,13 +3685,14 @@
   };
   // Journal: player-safe record of play. Facts come only from shared table chat; any player reads them,
   // Pilots add, edit, resolve, or remove them, and a Pilot change locks the fact from automatic summaries.
+  const rewardStatuses={offered:'Offered',earned:'Earned, not yet paid',paid:'Paid',declined:'Declined',not_earned:'Not earned'};
   const factCategories={location:'Where everyone is',promise:'Open promises and bargains',item:'Important items',condition:'Conditions',hook:'Unresolved hooks'};
   let journalDialog=null;
   const openJournal=()=>{
     const s=state.save;if(!s)return;
     const saveId=s.save.id;
     let editing=null,markup='';
-    modal(`<h3>Journal</h3><div id="journal"><div class="section-title">Story so far</div><div id="journalStory" class="journal-story"></div><div class="section-title">Facts</div><div id="journalFacts" class="journal-facts"></div><div id="journalAdd"></div><div id="journalRecordEditor"></div><div id="journalRecords"><details class="journal-records"><summary>Loot</summary><div class="note-list" data-record-category="loot"></div></details><details class="journal-records"><summary>Encounters</summary><div class="note-list" data-record-category="encounter"></div></details></div><div id="journalRecordProgress" class="record-progress"></div><div class="actions"><button class="btn" data-close>Close</button></div></div>`,'wide');
+    modal(`<h3>Journal</h3><div id="journal"><div class="section-title">Story so far</div><div id="journalStory" class="journal-story"></div><div class="section-title">Facts</div><div id="journalFacts" class="journal-facts"></div><div id="journalAdd"></div><div class="section-title">Rewards</div><div id="journalRewards" class="journal-facts"></div><div id="journalRewardAdd"></div><div id="journalRecordEditor"></div><div id="journalRecords"><details class="journal-records"><summary>Loot</summary><div class="note-list" data-record-category="loot"></div></details><details class="journal-records"><summary>Encounters</summary><div class="note-list" data-record-category="encounter"></div></details></div><div id="journalRecordProgress" class="record-progress"></div><div class="actions"><button class="btn" data-close>Close</button></div></div>`,'wide');
     const root=$('journal');
     const records=mountAdventureRecords(saveId,{
       panel:$('journalRecords'),editor:$('journalRecordEditor'),progress:$('journalRecordProgress'),
@@ -3772,8 +3773,51 @@
         if(pilot)$('factAdd').onclick=async()=>{const body=$('factBody').value.trim();if(!body)return notify(Error('Enter the fact to add.'));if(await send({action:'add',category:$('factCategory').value,body}))$('factBody').value='';};
       }
     };
-    journalDialog={refresh};
-    refresh(true);
+    // Rewards: promised payments and whether they were handed over. The AI-DM records them from its own
+    // narration; any player reads them, and Pilots correct them. A reward's status is never inferred from chat.
+    let editingReward=null,rewardMarkup='';
+    const sendReward=async body=>{
+      try{
+        const result=await request(`saves/${saveId}/rewards`,{playerId:state.identity,pilot:true,mutationId:newRequestId(),...body});
+        if(state.save?.save.id===saveId){state.save=result;render();}
+        editingReward=null;renderRewards(true);return true;
+      }catch(error){notify(error);if(error.code==='reward_conflict'){editingReward=null;renderRewards(true);}return false;}
+    };
+    const rewardBy=r=>r.updated_source==='pilot'?`Set by ${esc(name(r.updated_by))}`:r.updated_source==='wrapup'?'Recorded by the wrap-up':'Recorded by the AI-DM';
+    const rewardItem=r=>{
+      const pilot=!!(state.pilot&&state.identity);
+      if(editingReward===r.id)return `<li class="journal-fact editing" data-reward="${r.id}"><input class="reward-giver" maxlength="120" placeholder="Who pays"><input class="reward-what" maxlength="200" placeholder="What (100 gp each, salvage rights…)"><input class="reward-condition" maxlength="400" placeholder="Condition"><div class="actions"><button class="btn small reward-cancel">Cancel</button><button class="btn small good reward-save">Save</button></div></li>`;
+      const actions=pilot?`<span class="note-actions"><select class="reward-status" aria-label="Reward status">${Object.entries(rewardStatuses).map(([k,v])=>`<option value="${k}"${k===r.status?' selected':''}>${esc(v)}</option>`).join('')}</select><button class="btn small reward-edit">Edit</button><button class="btn small warn reward-remove">Remove</button></span>`:`<span class="reward-state ${r.status}">${esc(rewardStatuses[r.status]||r.status)}</span>`;
+      return `<li class="journal-fact" data-reward="${r.id}"><div class="row"><span><strong>${esc(r.giver)}</strong>: ${esc(r.reward)}</span>${actions}</div><div class="muted note-meta">${r.condition?`For: ${esc(r.condition)} · `:''}${r.note?`${esc(r.note)} · `:''}${rewardBy(r)}</div></li>`;
+    };
+    const renderRewards=(force=false)=>{
+      if(editingReward!==null&&!force)return;  // Never clobber a reward being edited.
+      const all=state.save?.save.id===saveId?state.save.rewards||[]:[];
+      const pilot=!!(state.pilot&&state.identity);
+      const key=JSON.stringify([all,pilot,editingReward]);
+      if(key!==rewardMarkup){
+        rewardMarkup=key;
+        $('journalRewards').innerHTML=all.length?`<ul class="journal-rewards">${all.map(rewardItem).join('')}</ul>`:'<p>No rewards recorded yet. The AI-DM records offers and payments as they happen.</p>';
+        const reward=el=>all.find(r=>r.id===Number(el.closest('[data-reward]').dataset.reward));
+        root.querySelectorAll('.reward-status').forEach(sel=>sel.onchange=()=>{const r=reward(sel);sendReward({action:'status',id:r.id,revision:r.revision,status:sel.value}).then(ok=>{if(!ok)sel.value=r.status;});});
+        root.querySelectorAll('.reward-edit').forEach(b=>b.onclick=()=>{const r=reward(b);editingReward=r.id;renderRewards(true);const li=root.querySelector(`[data-reward="${r.id}"]`);li.querySelector('.reward-giver').value=r.giver;li.querySelector('.reward-what').value=r.reward;li.querySelector('.reward-condition').value=r.condition;li.querySelector('.reward-giver').focus();});
+        root.querySelectorAll('.reward-cancel').forEach(b=>b.onclick=()=>{editingReward=null;renderRewards(true);});
+        root.querySelectorAll('.reward-save').forEach(b=>b.onclick=()=>{const r=reward(b),li=b.closest('[data-reward]');sendReward({action:'edit',id:r.id,revision:r.revision,giver:li.querySelector('.reward-giver').value,reward:li.querySelector('.reward-what').value,condition:li.querySelector('.reward-condition').value});});
+        root.querySelectorAll('.reward-remove').forEach(b=>b.onclick=()=>{const r=reward(b);if(confirm(`Remove “${r.giver}: ${r.reward}”? It stays in the save history but leaves the Journal and the AI-DM's context.`))sendReward({action:'remove',id:r.id,revision:r.revision});});
+      }
+      const add=$('journalRewardAdd');
+      if(add.dataset.pilot!==String(pilot)){
+        add.dataset.pilot=String(pilot);
+        add.innerHTML=pilot?`<div class="journal-add"><input id="rewardGiver" maxlength="120" placeholder="Who pays"><input id="rewardWhat" maxlength="200" placeholder="What"><input id="rewardCondition" maxlength="400" placeholder="Condition"><button class="btn small primary" id="rewardAdd">Add reward</button></div>`:'';
+        if(pilot)$('rewardAdd').onclick=async()=>{
+          const giver=$('rewardGiver').value.trim(),reward=$('rewardWhat').value.trim();
+          if(!giver||!reward)return notify(Error('Enter who pays and what the reward is.'));
+          if(await sendReward({action:'add',giver,reward,condition:$('rewardCondition').value.trim()}))['rewardGiver','rewardWhat','rewardCondition'].forEach(id=>$(id).value='');
+        };
+      }
+    };
+    journalDialog={refresh:(force=false)=>{refresh(force);if(root.isConnected)renderRewards();}};
+    refresh(true);renderRewards(true);
   };
   $('showJournal').onclick=openJournal;
   // Chapters: the prologue ends on its own when the party enters the site. After that the AI-DM may

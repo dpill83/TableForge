@@ -1063,6 +1063,10 @@ body.sidebar-dragging iframe{pointer-events:none}
 .journal-add select{flex:none;width:auto;max-width:42%}
 .journal-add input{flex:1;min-width:0;width:auto}
 .journal-add .btn{white-space:nowrap}
+.journal-rewards{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.journal-rewards .note-actions select{width:auto;padding:2px 6px;font-size:12px}
+.reward-state{flex:none;font-size:12px;color:var(--muted);white-space:nowrap}
+.reward-state.earned{color:var(--warn,#e0b44c)}.reward-state.paid{color:var(--good,#6fcf8b)}
 .journal-chapter{padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:#101318}
 .journal-chapter h4{margin:0 0 6px;font-size:15px}
 .journal-chapter .markdown-body{font-size:14px}
