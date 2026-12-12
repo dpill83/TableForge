@@ -64,3 +64,21 @@ test('another browser leaves a deleted playthrough on the next table refresh',as
   await poll();assert.equal(left,1);assert.equal(state.save,null);
   assert.match(notification,/deleted/);
 });
+
+test('a background tab keeps checking for new narration only while it is the table speaker',async()=>{
+  const from=source.indexOf('  let refreshingTable=false,');
+  const end='  setInterval(refreshTable,2500);';
+  const to=source.indexOf(end,from)+end.length;
+  let poll,speaker=false,requests=0;
+  const state={save:{save:{id:'s',updated_at:1},activity:{}}};
+  const context=vm.createContext({state,document:{hidden:true},
+    $:()=>({classList:{contains:()=>true}}),setInterval:callback=>{poll=callback;},
+    aiNotificationsEnabled:()=>false,speakingHere:()=>speaker,
+    request:async()=>{requests++;return {save:{id:'s',updated_at:1},activity:{}};},
+    render(){},syncCombatDialog(){},console,
+  });
+  vm.runInContext(source.slice(from,to),context);
+  await poll();assert.equal(requests,0);
+  speaker=true;
+  await poll();assert.equal(requests,1);
+});

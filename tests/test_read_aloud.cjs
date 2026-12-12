@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const {create, voicePreference, autoPreference} = require('../web/js/read-aloud.js');
+const {create, voicePreference, autoPreference, deviceId, autoPlays} = require('../web/js/read-aloud.js');
 
 const setup = () => {
   const devices = [];
@@ -131,4 +131,26 @@ test('auto narration is off until this browser turns it on', () => {
   const preference = autoPreference(broken);
   preference.set(true);
   assert.equal(preference.get(), true);
+});
+
+test('a table speaker decides which device plays new narration', () => {
+  const speaker = {playerId: 'dan', device: 'laptop-0001'};
+  assert.equal(autoPlays(null, 'laptop-0001', 'dan', false), false);
+  assert.equal(autoPlays(null, 'laptop-0001', 'dan', true), true);
+  assert.equal(autoPlays(speaker, 'laptop-0001', 'dan', false), true);
+  assert.equal(autoPlays(speaker, 'phone-0002', 'dan', true), false);
+  assert.equal(autoPlays(speaker, 'laptop-0001', 'mia', true), false);
+});
+
+test('each browser keeps one device id', () => {
+  const saved = new Map();
+  const storage = {getItem: key => saved.get(key), setItem: (key, value) => saved.set(key, value)};
+  let made = 0;
+  const make = () => `device-${++made}-abcdef`;
+  const first = deviceId(storage, make);
+  assert.equal(deviceId(storage, make), first);
+  assert.equal(made, 1);
+  saved.set('tableforge-device-id', 'bad id!');
+  assert.notEqual(deviceId(storage, make), 'bad id!');
+  assert.equal(deviceId({getItem() { throw new Error('blocked'); }, setItem() {}}, make), 'device-3-abcdef');
 });
