@@ -33,6 +33,7 @@ class TextEngine:
         class Writer:
             def say(self, text):
                 sink(engine.speak(speaker, text))
+                return len(text) / 10  # Seconds of audio, as Kokoro's writer reports.
 
             def close(self):
                 pass
@@ -273,6 +274,40 @@ class ReadAloudTest(unittest.TestCase):
                 self.assertFalse(audio.chunked)
                 self.assertEqual(audio.read(), ''.join(prepared).encode())
             self.assertEqual(len(engine.calls), calls)
+
+    def test_journal_records_how_long_clips_and_requests_take(self):
+        text = 'The bell tolls once. Dust drifts from the rafters and settles on the stair.'
+        lines = []
+        playing = threading.Event()
+
+        class Engine(TextEngine):
+            def speak(self, speaker, text):
+                if self.calls and not playing.wait(5):  # Later segments follow the first audio.
+                    raise ValueError('playback did not start in test')
+                return super().speak(speaker, text)
+
+        with patch('kokoro_service.log', lines.append), self.speech(Engine()) as origin:
+            def post(action):
+                request = urllib.request.Request(
+                    f'http://127.0.0.1:{origin.server_port}/{action}/george',
+                    data=json.dumps({'text': text}).encode(), headers={'Content-Type': 'application/json'})
+                with urllib.request.urlopen(request, timeout=5) as response:
+                    playing.set()
+                    return response.read()
+
+            post('speech')
+            self.assertTrue(wait_until(lambda: any(line.startswith('request') for line in lines)))
+            post('speech')
+            post('prepare')
+            self.assertTrue(wait_until(lambda: len(lines) == 4))
+        clip, made, again, prepared = sorted(lines, key=lambda line: not line.startswith('clip'))
+        audio = len(''.join(segments(text))) / 10
+        self.assertRegex(clip, rf'^clip george: {len(text)} chars in 2 segments, {audio:.1f} s of audio made in '
+                               r'[\d.]+ s.*waited [\d.]+ s for its turn, first audio after [\d.]+ s; heard by 1; '
+                               r'segment seconds made/audio: [\d.]+/2\.0, [\d.]+/5\.4$')
+        self.assertRegex(made, r'^request george \(new\): first audio after [\d.]+ s, streamed after [\d.]+ s$')
+        self.assertRegex(again, r'^request george \(cached\): first audio after [\d.]+ s, sent whole after')
+        self.assertEqual(prepared, 'prepare george: cached')
 
     def test_recent_voices_are_prepared_once_per_message(self):
         now = [0.0]
