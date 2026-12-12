@@ -58,15 +58,17 @@ def initialize(conn):
             removed INTEGER NOT NULL DEFAULT 0,
             created_by TEXT, created_at TEXT NOT NULL, updated_by TEXT, updated_at TEXT NOT NULL,
             updated_source TEXT NOT NULL, source_ref INTEGER,
-            revision INTEGER NOT NULL DEFAULT 1, mutation_id TEXT
+            revision INTEGER NOT NULL DEFAULT 1
         );
         CREATE INDEX IF NOT EXISTS rewards_save ON rewards(save_id, removed);
         CREATE TABLE IF NOT EXISTS reward_changes (
             id INTEGER PRIMARY KEY AUTOINCREMENT, save_id TEXT NOT NULL REFERENCES saves(id),
             reward_id INTEGER NOT NULL REFERENCES rewards(id), action TEXT NOT NULL,
             giver TEXT NOT NULL, reward TEXT NOT NULL, condition TEXT NOT NULL, status TEXT NOT NULL,
-            note TEXT, source TEXT NOT NULL, source_ref INTEGER, player_id TEXT, created_at TEXT NOT NULL
+            note TEXT, source TEXT NOT NULL, source_ref INTEGER, player_id TEXT, created_at TEXT NOT NULL,
+            mutation_id TEXT
         );
+        CREATE INDEX IF NOT EXISTS reward_changes_mutation ON reward_changes(save_id, mutation_id);
     ''')
 
 
@@ -92,30 +94,31 @@ def row(conn, save_id, reward_id):
     return dict(found) if found else None
 
 
-def log(conn, entry, action, source, source_ref, player_id, stamp):
+def log(conn, entry, action, source, source_ref, player_id, stamp, mutation=None):
+    # Pilot mutation ids live in this append-only log, so later changes never forget a request already applied.
     conn.execute('INSERT INTO reward_changes (save_id,reward_id,action,giver,reward,condition,status,note,source,'
-                 'source_ref,player_id,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+                 'source_ref,player_id,created_at,mutation_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
                  (entry['save_id'], entry['id'], action, entry['giver'], entry['reward'], entry['condition'],
-                  entry['status'], entry['note'], source, source_ref, player_id, stamp))
+                  entry['status'], entry['note'], source, source_ref, player_id, stamp, mutation))
 
 
 def insert(conn, save_id, giver, reward, condition, status, note, source, source_ref, player_id, stamp,
            mutation=None):
     reward_id = conn.execute(
         'INSERT INTO rewards (save_id,giver,reward,condition,status,note,source,created_by,created_at,updated_by,'
-        'updated_at,updated_source,source_ref,mutation_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        'updated_at,updated_source,source_ref) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
         (save_id, giver, reward, condition, status, note or None, source, player_id, stamp, player_id, stamp,
-         source, source_ref, mutation)).lastrowid
-    log(conn, row(conn, save_id, reward_id), 'add', source, source_ref, player_id, stamp)
+         source, source_ref)).lastrowid
+    log(conn, row(conn, save_id, reward_id), 'add', source, source_ref, player_id, stamp, mutation)
     return reward_id
 
 
 def update(conn, entry, changes, source, source_ref, player_id, stamp, action, mutation=None):
     values = {**changes, 'updated_by': player_id, 'updated_at': stamp, 'updated_source': source,
-              'source_ref': source_ref, 'mutation_id': mutation}
+              'source_ref': source_ref}
     columns = ','.join(f'{name}=?' for name in values)
     conn.execute(f'UPDATE rewards SET {columns},revision=revision+1 WHERE id=?', (*values.values(), entry['id']))
-    log(conn, row(conn, entry['save_id'], entry['id']), action, source, source_ref, player_id, stamp)
+    log(conn, row(conn, entry['save_id'], entry['id']), action, source, source_ref, player_id, stamp, mutation)
 
 
 def take_markers(text):
@@ -169,7 +172,7 @@ def pilot_change(conn, save_id, player_id, payload, stamp):
     mutation = payload.get('mutationId')
     if not isinstance(mutation, str) or not 1 <= len(mutation) <= 100:
         raise ValueError('Reward changes require a mutationId for safe retries')
-    if conn.execute('SELECT 1 FROM rewards WHERE save_id=? AND mutation_id=?', (save_id, mutation)).fetchone():
+    if conn.execute('SELECT 1 FROM reward_changes WHERE save_id=? AND mutation_id=?', (save_id, mutation)).fetchone():
         return  # A retry of a change that already landed.
     if action in ('add', 'edit'):
         giver = clean(payload.get('giver'), GIVER_LIMIT)

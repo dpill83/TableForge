@@ -139,6 +139,18 @@ class RewardFlowTest(unittest.TestCase):
         self.assertEqual([c['action'] for c in self.changes(save_id)], ['add', 'status', 'status', 'edit', 'remove'])
         self.assertTrue(all(c['player_id'] == player for c in self.changes(save_id)))
 
+    def test_a_retried_add_stays_applied_after_the_reward_changes(self):
+        save_id, player = self.setup_save()
+        self.advance(save_id, 'You reach the basin.')
+        add = {'playerId': player, 'pilot': True, 'mutationId': 'add-a', 'action': 'add',
+               'giver': 'Celesta', 'reward': '100 gp per character'}
+        rid = self.api(f'/api/saves/{save_id}/rewards', add)['rewards'][0]['id']
+        state, _ = self.advance(save_id, f'Celesta pays.\n[Reward: {rid} paid]')
+        self.assertEqual(state['rewards'][0]['status'], 'paid')
+        # The late retry of the original add must not create a second, unpaid copy.
+        retried = self.api(f'/api/saves/{save_id}/rewards', add)
+        self.assertEqual([(r['id'], r['status']) for r in retried['rewards']], [(rid, 'paid')])
+
     def test_the_wrap_up_reads_the_record_and_records_what_it_pays(self):
         save_id, player = self.setup_save()
         state, _ = self.advance(save_id, 'Celesta makes her offer.\n' + OFFER +
