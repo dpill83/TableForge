@@ -695,6 +695,7 @@ def chat_messages(context):
                    'Do not invent properties or prices.')
     system += summary_text(context)
     system += facts.narration_text(context.get('facts'))
+    system += facts.REMINDER_INSTRUCTIONS
     if context.get('publicRulings'):
         system += ('\n\nPublic OOC exchanges are NEVER actions or outcomes. Carry forward explicit AI-DM '
                    'rulings for the character, scene, and conditions they apply to, including when '
@@ -789,7 +790,9 @@ def public_question_messages(context):
         'A question is NEVER a declaration: "Could I open the door?" does not open it. '
         'Do not perform actions, decide outcomes, roll checks, narrate progress, call initiative, '
         'finish combat, submit outcomes, or resume the adventure. '
-        'Use the published table context and prior rulings for established adventure facts. '
+        'Use the published table context, prior rulings and publicFacts for established adventure facts. '
+        'When a question rests on a mistaken memory of what the party established, gently correct it from '
+        'that context, saying what they found and where. '
         'If a player asks about a readily observable detail at their character’s current position '
         'and it has not been established, make a reasonable, scene-specific DM ruling from the '
         'public context. Answer directly on the first request, especially for a pending roll. '
@@ -813,7 +816,7 @@ def public_question_messages(context):
     )
     background = {k: context.get(k) for k in (
         'title', 'beat', 'character', 'messages', 'publicRulings', 'publicNotes', 'publicOutcomes',
-        'characterRenames', 'knownLoot', 'passiveDiscoveries')}
+        'characterRenames', 'knownLoot', 'passiveDiscoveries', 'publicFacts')}
     content = context['question']
     # Questions saved before multi-image support stored a single questionImage.
     images = context.get('questionImages') or ([context['questionImage']] if context.get('questionImage') else [])

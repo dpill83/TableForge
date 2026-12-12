@@ -2,6 +2,7 @@
 import json
 import uuid
 
+import facts
 import treasure
 import passive_discovery
 
@@ -38,7 +39,8 @@ def recent_rulings(messages):
 
 
 def context(state, question, images=None, *, character):
-    # Deliberately never load a cartridge, summary, private thread, or pending IC actions.
+    # Deliberately never load a cartridge, summary, private thread, or pending IC actions. Open facts are
+    # player-safe: they come from shared play and every player already reads them in the Journal.
     published = [m for m in state['messages'] if m['kind'] == 'ai'][-20:]
     result = {'purpose': 'ooc', 'title': state['cartridge']['title'],
               'beat': state['save']['beat'], 'character': character, 'question': question,
@@ -47,6 +49,7 @@ def context(state, question, images=None, *, character):
               'publicNotes': [{'title': n['title'], 'body': n['body']} for n in state.get('notes', [])],
               'publicOutcomes': [e['body'] for e in state.get('events', [])
                                  if e['kind'] in ('combat_outcome', 'combat_correction')],
+              'publicFacts': facts.public_text(state.get('facts')),
               'characterRenames': [e['body'] for e in state.get('events', []) if e['kind'] == 'character_rename']}
     result['knownLoot'] = treasure.public_context(state.get('events', []))
     result['passiveDiscoveries'] = list(passive_discovery.published(state.get('events', [])).values())[-20:]
