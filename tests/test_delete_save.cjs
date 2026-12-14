@@ -54,7 +54,7 @@ test('another browser leaves a deleted playthrough on the next table refresh',as
   const to=source.indexOf(end,from)+end.length;
   let poll,left=0,notification='';
   const state={save:{save:{id:'deleted'}}};
-  const context=vm.createContext({state,document:{hidden:false},
+  const context=vm.createContext({state,reactionUi:{settled:0},document:{hidden:false},
     $:()=>({classList:{contains:()=>true}}),setInterval:callback=>{poll=callback;},
     request:async()=>{throw Object.assign(Error('Unavailable'),{code:'save_unavailable'});},
     leaveUnavailableSave:async()=>{left++;state.save=null;},notify:error=>{notification=error.message;},
@@ -71,7 +71,7 @@ test('a background tab keeps checking for new narration only while it is the tab
   const to=source.indexOf(end,from)+end.length;
   let poll,speaker=false,requests=0;
   const state={save:{save:{id:'s',updated_at:1},activity:{}}};
-  const context=vm.createContext({state,document:{hidden:true},
+  const context=vm.createContext({state,reactionUi:{settled:0},document:{hidden:true},
     $:()=>({classList:{contains:()=>true}}),setInterval:callback=>{poll=callback;},
     aiNotificationsEnabled:()=>false,speakingHere:()=>speaker,
     request:async()=>{requests++;return {save:{id:'s',updated_at:1},activity:{}};},
@@ -81,4 +81,23 @@ test('a background tab keeps checking for new narration only while it is the tab
   await poll();assert.equal(requests,0);
   speaker=true;
   await poll();assert.equal(requests,1);
+});
+
+test('others\' reactions arrive without a save change, and a stale reply cannot undo your own',async()=>{
+  const from=source.indexOf('  let refreshingTable=false,');
+  const end='  setInterval(refreshTable,2500);';
+  const to=source.indexOf(end,from)+end.length;
+  let poll,renders=0,during=()=>{};
+  const theirs=[{messageId:1,playerId:'b',emoji:'🔥'}],mine=[{messageId:1,playerId:'a',emoji:'👍'}];
+  const state={save:{save:{id:'s',updated_at:1},activity:{},reactions:[]}},reactionUi={settled:0};
+  const context=vm.createContext({state,reactionUi,document:{hidden:false},
+    $:()=>({classList:{contains:()=>true}}),setInterval:callback=>{poll=callback;},
+    request:async()=>{during();return {save:{id:'s',updated_at:1},activity:{},reactions:theirs};},
+    render(){renders++;},syncCombatDialog(){},console,
+  });
+  vm.runInContext(source.slice(from,to),context);
+  await poll();assert.deepEqual(state.save.reactions,theirs);assert.equal(renders,1);
+  await poll();assert.equal(renders,1);
+  during=()=>{reactionUi.settled++;state.save.reactions=mine;};
+  await poll();assert.deepEqual(state.save.reactions,mine);
 });

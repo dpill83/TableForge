@@ -34,6 +34,7 @@ import narration_choices
 import narration_pacing
 from narration_stream import NarrationPreviews, contains_control, preview_text
 import opening_flow
+import message_reactions
 import pending_messages
 import runtime_prompts
 import table_map
@@ -402,6 +403,7 @@ def initialize():
         conn.execute('CREATE UNIQUE INDEX IF NOT EXISTS messages_request ON messages(save_id, request_id) '
                      'WHERE request_id IS NOT NULL')
         pending_messages.initialize(conn)
+        message_reactions.initialize(conn)
         scene_images.initialize(conn)
         columns = {row['name'] for row in conn.execute('PRAGMA table_info(cartridges)')}
         if 'content_hash' not in columns:
@@ -814,6 +816,8 @@ def snapshot(conn, save_id, pilot_player_id=None):
                       'resources': resources, 'available': (DATA / 'cartridges' / (cartridge['id'] + '.zip')).is_file()},
         'players': players,
         'messages': messages,
+        # Kept out of `messages` so no AI-DM context can pick them up.
+        'reactions': message_reactions.visible(conn, save_id),
         'pilot': private_ask_messages(conn, save_id, pilot_player_id) if pilot_player_id else [],
         'sessions': sessions,
         'events': events,
@@ -2584,6 +2588,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.resolve_image(parts[2], parts[4], parts[5], payload)
             if len(parts) == 6 and parts[:2] == ['api', 'saves'] and parts[3] == 'messages' and parts[5] in ('edit', 'delete'):
                 return self.handle_message_change(parts[2], parts[4], parts[5], payload)
+            if len(parts) == 6 and parts[:2] == ['api', 'saves'] and parts[3] == 'messages' and parts[5] == 'reaction':
+                return self.handle_reaction(parts[2], parts[4], payload)
             if len(parts) == 4 and parts[:2] == ['api', 'saves'] and parts[3] == 'advance':
                 return self.handle_advance(parts[2], payload)
             if len(parts) == 4 and parts[:2] == ['api', 'saves'] and parts[3] == 'start':
@@ -3445,7 +3451,7 @@ class Handler(BaseHTTPRequestHandler):
                              'ai_requests', 'party_notes', 'revealed_assets', 'scene_images', 'combat_handoffs',
                              'map_tokens', 'map_objects', 'turn_orders', 'character_status', 'token_images', 'public_questions', 'facts', 'fact_changes', 'chapters',
                              'rewards', 'reward_changes', 'added_maps', 'adventure_records', 'adventure_record_changes', 'adventure_record_jobs',
-                             'message_revisions'}
+                             'message_revisions', 'message_reactions'}
                     for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").fetchall():
                         table = row['name']
                         quoted = '"' + table.replace('"', '""') + '"'
@@ -3514,6 +3520,17 @@ class Handler(BaseHTTPRequestHandler):
                 conn.execute('UPDATE players SET ready=0 WHERE id=?', (player['id'],))
                 conn.execute('UPDATE saves SET updated_at=? WHERE id=?', (stamp, save_id))
             return self.respond(snapshot(conn, save_id))
+
+    def handle_reaction(self, save_id, message_id, payload):
+        """React to any message at any time: combat, narration and closed sessions do not matter."""
+        with LOCK, db() as conn:
+            player = conn.execute('SELECT id FROM players WHERE save_id=? AND id=?',
+                                  (save_id, payload.get('playerId'))).fetchone()
+            if not player:
+                raise ValueError('Select a player first')
+            message_reactions.change(conn, save_id, message_id, player['id'], payload.get('emoji'),
+                                     payload.get('on'), utc())
+            return self.respond({'reactions': message_reactions.visible(conn, save_id)})
 
     def handle_advance(self, save_id, payload):
         ensure_memory(save_id, payload)

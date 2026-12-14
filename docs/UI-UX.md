@@ -513,6 +513,12 @@ AI-DM messages should be visually distinguishable without being excessively styl
 
 Player messages should remain easy to scan.
 
+## Reactions
+
+Every message has an Add reaction button in its action row. It opens a small pill of six emoji. Chosen reactions show as chips with counts between the message and its actions; the viewer's own are highlighted, hovering names who reacted, and clicking a chip adds or removes the viewer's own.
+
+Reactions update their chips only. They must not redraw the feed, close an open picker, or move anyone's reading position. See D-056.
+
 ## No scene targeting
 
 Do not expose:

@@ -835,6 +835,18 @@ The server enforces ownership and timing. A change is refused while the AI-DM is
 
 ---
 
+## D-056 — Reactions Are Social Only
+
+**Decision:** Any player may put emoji reactions on any chat message: AI-DM narration, player messages, OOC questions and shared illustrations. Event rows such as combat outcomes have none. An OOC question and its answer share one set. A player may use several different emoji on one message.
+
+The six choices are ❤️ 👍 👎 ‼️ 😂 🔥. There is no checkmark, because it would read as Ready.
+
+Reactions work at any time, including on old messages, during combat, and while the AI-DM is narrating. They never change Ready, beats or messages, and are never sent to the AI-DM, included in chat exports, or announced by a sound.
+
+**Reason:** Players want a quick way to respond to each other without adding a contribution to the beat. If the AI-DM saw reactions, a 👍 could be mistaken for agreeing to an action.
+
+---
+
 # Superseding a Decision
 
 When a settled decision changes:

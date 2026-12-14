@@ -471,7 +471,7 @@ body.sidebar-dragging iframe{pointer-events:none}
 .markdown-body .markdown-align-center{text-align:center}
 .markdown-body .markdown-align-right{text-align:right}
 .message-actions{display:flex;align-items:center;flex-wrap:wrap;gap:7px;margin-top:8px}
-:is(.copy-message,.read-aloud-button,.inspect-message,.illustrate-message){
+:is(.copy-message,.react-message,.read-aloud-button,.inspect-message,.illustrate-message){
   min-height:28px;
   padding:0 8px;
   border:1px solid transparent;
@@ -481,13 +481,26 @@ body.sidebar-dragging iframe{pointer-events:none}
   cursor:pointer;
   font-size:12px;
 }
-:is(.copy-message,.read-aloud-button,.inspect-message,.illustrate-message):is(:hover,:focus-visible){
+:is(.copy-message,.react-message,.read-aloud-button,.inspect-message,.illustrate-message):is(:hover,:focus-visible){
   color:#d8dde3;
   background:#171b21;
   border-color:var(--border);
   outline:none;
 }
 .copy-message.copied{color:var(--good)}
+.reactions{display:flex;flex-wrap:wrap;gap:5px;margin-top:8px}
+.reactions:empty{display:none}
+.reaction-chip{display:inline-flex;align-items:center;gap:5px;min-height:28px;padding:0 9px;border:1px solid var(--border);border-radius:14px;background:#171b21;color:#b5bdc7;font:inherit;font-size:12px;cursor:pointer}
+.reaction-chip.mine{border-color:var(--accent);background:rgba(201,154,87,.18);color:#efc980}
+.reaction-chip:hover:not(:disabled){border-color:var(--accent2)}
+.reaction-chip:disabled{cursor:default}
+.reaction-emoji,.reaction-picker button{font-family:"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif}
+.reaction-emoji{font-size:15px;line-height:1}
+.reaction-picker{position:fixed;z-index:18;display:flex;gap:2px;padding:5px;border:1px solid var(--border2);border-radius:26px;background:#22272f;box-shadow:0 12px 28px rgba(0,0,0,.38)}
+.reaction-picker button{width:40px;height:40px;padding:0;border:0;border-radius:50%;background:transparent;font-size:21px;line-height:1;cursor:pointer}
+.reaction-picker button:hover{background:#343b46}
+.reaction-picker button[aria-pressed=true]{background:rgba(201,154,87,.32)}
+:is(.reaction-chip,.reaction-picker button):focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 .revise-controls{display:inline-flex;align-items:center;gap:3px}
 :is(.edit-message,.delete-message){display:inline-flex;align-items:center;justify-content:center;min-width:32px;min-height:28px;padding:0 8px;border:1px solid transparent;border-radius:7px;background:transparent;color:#828b97;cursor:pointer}
 :is(.edit-message,.delete-message):is(:hover,:focus-visible){color:#d8dde3;background:#171b21;border-color:var(--border);outline:none}
@@ -497,8 +510,8 @@ body.sidebar-dragging iframe{pointer-events:none}
 .edited-tag{font-size:11px;color:#737b87;font-style:italic}
 #editMessageText{width:100%;box-sizing:border-box;resize:vertical}
 .copy-message.copy-failed{color:var(--bad)}
-:is(.copy-message,.read-aloud-button,.inspect-message,.illustrate-message){display:inline-flex;align-items:center;justify-content:center;min-width:32px}
-:is(.copy-message,.read-aloud-button,.inspect-message,.illustrate-message) svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+:is(.copy-message,.react-message,.read-aloud-button,.inspect-message,.illustrate-message){display:inline-flex;align-items:center;justify-content:center;min-width:32px}
+:is(.copy-message,.react-message,.read-aloud-button,.inspect-message,.illustrate-message) svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 .read-aloud-controls{display:inline-flex;align-items:center;gap:3px;font-size:12px}
 .read-aloud-button:disabled{cursor:default;opacity:.65}
 .choice-group{display:inline-flex;align-items:center;flex-wrap:wrap;gap:5px}
@@ -522,8 +535,8 @@ body.sidebar-dragging iframe{pointer-events:none}
 }
 .message.ai .message-head strong{color:#efc980}
 .message.ai .message-body{color:#f0e7d8}
-.message.ai :is(.copy-message,.read-aloud-button,.inspect-message,.illustrate-message){color:#a89575}
-.message.ai :is(.copy-message,.read-aloud-button,.inspect-message,.illustrate-message):hover{color:#ead5ad;background:rgba(201,154,87,.08)}
+.message.ai :is(.copy-message,.react-message,.read-aloud-button,.inspect-message,.illustrate-message){color:#a89575}
+.message.ai :is(.copy-message,.react-message,.read-aloud-button,.inspect-message,.illustrate-message):hover{color:#ead5ad;background:rgba(201,154,87,.08)}
 .message.ai .copy-message.copied{color:var(--good)}
 .message.ai .copy-message.copy-failed{color:var(--bad)}
 
