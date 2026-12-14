@@ -220,8 +220,14 @@ textarea{padding:10px;resize:none}
   justify-content:center;
   gap:0;
   padding:0 10px 0 8px;
+  border:0;
+  background:transparent;
+  font:inherit;
+  cursor:pointer;
   white-space:nowrap;
 }
+.app-brand:hover .app-name{text-decoration:underline}
+.app-brand:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .app-name{
   font-size:22px;
   font-weight:800;
