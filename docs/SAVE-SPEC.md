@@ -881,6 +881,10 @@ A player's own messages after the latest AI-DM narration are still pending and m
 
 Older saves gain the new columns and table through the additive migration.
 
+### Reactions
+
+`message_reactions` holds one row per message, player and emoji (D-056). Removing a reaction deletes its row; no history is kept. Reactions are returned beside `messages`, not inside them, and do not change the save's `updated_at`.
+
 ---
 
 ## 27. Deletion

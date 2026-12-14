@@ -1955,6 +1955,104 @@
     button.append(img);
     return button;
   };
+  // Reactions update their own chips, never the whole feed, so a click elsewhere cannot
+  // close a picker or move anyone's reading position. They also skip update(), which
+  // refuses clicks while this browser waits for the AI-DM.
+  const reactionUi={pending:new Map(),version:0,settled:0,queue:Promise.resolve(),picker:null,messageId:null};
+  const canReact=()=>!!state.save?.players.some(p=>p.id===state.identity);
+  const paintReactions=(row,messageId)=>{
+    const holder=row?.querySelector('.reactions');if(!holder)return;
+    const s=state.save,chips=TableForgeReactions.chipsFor(s.reactions,messageId,state.identity,reactionUi.pending);
+    const names=chips.map(chip=>chip.players.map(id=>s.players.find(p=>p.id===id)?.character||'A player').join(', '));
+    const key=JSON.stringify([chips,names,canReact()]);
+    if(holder.dataset.key===key)return;
+    holder.dataset.key=key;
+    const focused=holder.contains(document.activeElement)?document.activeElement.dataset.emoji:null;
+    holder.replaceChildren(...chips.map((chip,index)=>{
+      const button=document.createElement('button');button.type='button';button.className='reaction-chip'+(chip.mine?' mine':'');
+      button.dataset.emoji=chip.emoji;button.disabled=!canReact();button.title=names[index];
+      button.setAttribute('aria-pressed',String(chip.mine));
+      button.setAttribute('aria-label',`${TableForgeReactions.label(chip.emoji)}: ${names[index]}`);
+      const face=document.createElement('span'),count=document.createElement('span');
+      face.className='reaction-emoji';face.textContent=chip.emoji;count.textContent=chip.players.length;
+      button.append(face,count);
+      button.onclick=()=>setReaction(messageId,chip.emoji,!chip.mine);
+      return button;
+    }));
+    if(focused)([...holder.children].find(el=>el.dataset.emoji===focused)||row.querySelector('.react-message'))?.focus({preventScroll:true});
+  };
+  const renderReactions=()=>{
+    if(!state.save)return;
+    const feed=$('feed'),atBottom=state.followLatest!==false&&feed.scrollHeight-feed.scrollTop-feed.clientHeight<4;
+    for(const m of state.save.messages)paintReactions($('message-'+m.id),m.id);
+    if(atBottom)feed.scrollTop=feed.scrollHeight;
+    placeReactionPicker();
+  };
+  const setReaction=(messageId,emoji,on)=>{
+    if(!canReact())return;
+    const saveId=state.save.save.id,playerId=state.identity,key=TableForgeReactions.pendingKey(messageId,emoji);
+    reactionUi.pending.set(key,on);const version=++reactionUi.version;
+    renderReactions();
+    // One at a time, so a quick on-then-off always reaches the server in that order.
+    reactionUi.queue=reactionUi.queue.then(async()=>{
+      const here=()=>state.save?.save.id===saveId&&state.identity===playerId;
+      try{
+        const result=await request(`saves/${saveId}/messages/${messageId}/reaction`,{playerId,emoji,on});
+        if(here())state.save.reactions=result.reactions;
+      }catch(error){if(here())notify(error);}
+      finally{
+        if(version===reactionUi.version)reactionUi.pending.clear();
+        reactionUi.settled++;
+        renderReactions();
+      }
+    });
+  };
+  const reactButton=()=>reactionUi.messageId===null?null:$('message-'+reactionUi.messageId)?.querySelector('.react-message');
+  const closeReactionPicker=(refocus=false)=>{
+    if(!reactionUi.picker)return;
+    const button=reactButton();
+    reactionUi.picker.remove();reactionUi.picker=null;reactionUi.messageId=null;
+    button?.setAttribute('aria-expanded','false');
+    if(refocus)button?.focus({preventScroll:true});
+  };
+  // The picker floats over the feed, so a redraw or a new message moves it instead of closing it.
+  const placeReactionPicker=()=>{
+    const picker=reactionUi.picker;if(!picker)return;
+    const button=reactButton(),area=$('feed').getBoundingClientRect(),spot=button?.getBoundingClientRect();
+    if(!spot||!canReact()||!spot.width||spot.bottom<area.top||spot.top>area.bottom)return closeReactionPicker();
+    button.setAttribute('aria-expanded','true');
+    const box=picker.getBoundingClientRect(),above=spot.top-box.height-6;
+    picker.style.left=Math.max(8,Math.min(spot.left,window.innerWidth-box.width-8))+'px';
+    picker.style.top=(above>=area.top?above:spot.bottom+6)+'px';
+  };
+  const openReactionPicker=messageId=>{
+    const again=reactionUi.messageId===messageId;
+    closeReactionPicker();
+    if(again||!canReact())return;
+    const mine=new Set(TableForgeReactions.chipsFor(state.save.reactions,messageId,state.identity,reactionUi.pending)
+      .filter(chip=>chip.mine).map(chip=>chip.emoji));
+    const picker=document.createElement('div');picker.className='reaction-picker';
+    picker.setAttribute('role','group');picker.setAttribute('aria-label','Reactions');
+    for(const emoji of TableForgeReactions.EMOJI){
+      const button=document.createElement('button');button.type='button';button.textContent=emoji;
+      button.title=TableForgeReactions.label(emoji);button.setAttribute('aria-label',button.title);
+      button.setAttribute('aria-pressed',String(mine.has(emoji)));
+      button.onclick=()=>{closeReactionPicker(true);setReaction(messageId,emoji,!mine.has(emoji));};
+      picker.append(button);
+    }
+    picker.onkeydown=event=>{
+      const step={ArrowRight:1,ArrowLeft:-1}[event.key],buttons=[...picker.children];
+      if(event.key==='Escape'){event.preventDefault();event.stopPropagation();closeReactionPicker(true);}
+      else if(step){event.preventDefault();buttons[(buttons.indexOf(document.activeElement)+step+buttons.length)%buttons.length].focus();}
+    };
+    picker.addEventListener('focusout',event=>{
+      if(event.relatedTarget&&!picker.contains(event.relatedTarget)&&!event.relatedTarget.closest('.react-message'))closeReactionPicker();
+    });
+    $('play').append(picker);
+    reactionUi.picker=picker;reactionUi.messageId=messageId;
+    placeReactionPicker();
+    picker.firstElementChild.focus({preventScroll:true});
+  };
   const render=()=>{
     const s=state.save;if(!s)return;
     const canRead=!!s.activity?.readAloud&&s.players.some(p=>p.id===state.identity);
@@ -2031,7 +2129,7 @@
     for(const m of s.messages){
       while(combatEventIndex<combatEvents.length&&combatEvents[combatEventIndex].created_at<=m.created_at)appendCombatEvent(combatEvents[combatEventIndex++]);
       const row=document.createElement('div');row.className='message '+(m.kind==='ai'?'ai':'player');
-      row.innerHTML=`${avatar(s.players.find(p=>p.id===m.player_id),'avatar',m.kind==='ai'?'AI':m.name[0])}<div><div class="message-head"><strong>${esc(m.name)}</strong>${chatTime(m.created_at)}</div><div class="message-body"></div><div class="message-actions"><button class="copy-message" type="button" title="Copy message" aria-label="Copy message">${TableForgeMessageActions.copyIcon}</button></div></div>`;
+      row.innerHTML=`${avatar(s.players.find(p=>p.id===m.player_id),'avatar',m.kind==='ai'?'AI':m.name[0])}<div><div class="message-head"><strong>${esc(m.name)}</strong>${chatTime(m.created_at)}</div><div class="message-body"></div><div class="reactions"></div><div class="message-actions"><button class="copy-message" type="button" title="Copy message" aria-label="Copy message">${TableForgeMessageActions.copyIcon}</button>${canReact()?`<button class="react-message" type="button" title="Add reaction" aria-label="Add reaction" aria-expanded="false">${TableForgeReactions.icon}</button>`:''}</div></div>`;
       row.querySelector('.message-body').innerHTML=TableForgeMarkdown.render(m.body);
       row.querySelector('.message-body').classList.add('markdown-body');
       if(m.edited_at){
@@ -2057,6 +2155,8 @@
         row.querySelector('.message-body').after(answer);
       }
       row.id='message-'+m.id;
+      paintReactions(row,m.id);
+      row.querySelector('.react-message')?.addEventListener('click',()=>openReactionPicker(m.id));
       const choices=m.kind==='ai'?TableForgeMessageActions.groupsFor(m.choices,state.identity):[];
       for(const group of choices){
         const controls=document.createElement('span');controls.className='choice-group';
@@ -2190,6 +2290,7 @@
     else{feed.scrollTop=top;if(added.length)state.feedHasNew=true;syncJumpLatest();}
     feedAnchor.capture();
     }
+    renderReactions();
     const current=s.players.find(p=>p.id===state.identity);
     const locked=combatPending(),combatMode=s.save.mode==='combat',busy=state.generating||state.updating||!!s.activity?.aiDm;
     // Edit and Delete hide while the AI-DM is reading the beat; the server refuses them then too.
@@ -2394,6 +2495,11 @@
     }
   };
   $('feed').addEventListener('scroll',()=>{if(feedAnchor.handleScroll())return;state.followLatest=feedAtBottom();syncJumpLatest();},{passive:true});
+  document.addEventListener('pointerdown',event=>{
+    if(reactionUi.picker&&!reactionUi.picker.contains(event.target)&&!event.target.closest?.('.react-message'))closeReactionPicker();
+  });
+  $('feed').addEventListener('scroll',placeReactionPicker,{passive:true});
+  window.addEventListener('resize',placeReactionPicker);
   $('jumpLatest').onclick=()=>$('feed').scrollTo({top:$('feed').scrollHeight,behavior:'smooth'});
   $('sendBtn').onclick=async()=>{
     if(state.composerMode==='ooc'){if(!$('sendBtn').disabled)await sendPublicQuestion();return;}
@@ -4119,13 +4225,17 @@
     if(refreshingTable){ if(urgent)refreshRequested=true; return; }
     // A background tab keeps checking when it announces replies or narrates for the table.
     if((document.hidden&&!aiNotificationsEnabled()&&!speakingHere())||!state.save||!$('play').classList.contains('active'))return;
-    const previous=state.save,saveId=previous.save.id;
+    const previous=state.save,saveId=previous.save.id,reactionsSeen=reactionUi.settled;
     refreshingTable=true;
     try{
       const next=await request('saves/'+saveId);
       if(state.save?.save.id!==saveId)return;
       if(state.save!==previous&&next.save.updated_at<state.save.save.updated_at)return;
+      // A reply that started before this browser's own reaction was saved is already out of date.
+      if(reactionUi.settled!==reactionsSeen)next.reactions=state.save.reactions;
+      const reactionsChanged=JSON.stringify(next.reactions)!==JSON.stringify(state.save.reactions);
       if(next.save.updated_at!==state.save.save.updated_at){state.save=next;render();}
+      else if(reactionsChanged){state.save.reactions=next.reactions;state.save.activity=next.activity;render();}
       else if(JSON.stringify(next.activity)!==JSON.stringify(state.save.activity)){state.save.activity=next.activity;render();}
       syncCombatDialog();
     }catch(error){
