@@ -2867,7 +2867,14 @@
     if(!state.pilot)return notify(Error('Enable Pilot Mode to wrap up the adventure.'));
     const again=s.events.some(event=>event.kind==='adventure_wrapup');
     if(!confirm(`${again?'Write another wrap-up':'Wrap up the adventure'}? The AI-DM writes an epilogue and tallies XP, gold and loot for everyone to see. It uses one AI request and does not end the session.`))return;
-    try{state.save=await request(`saves/${s.save.id}/wrap-up`,{playerId:state.identity,pilot:true});render();}
+    const playerId=state.identity;
+    try{
+      const wrapped=await request('saves/'+s.save.id+'/wrap-up',{playerId,pilot:true});
+      if(state.save?.save.id!==s.save.id)return;
+      state.save=wrapped;
+      render();
+      if(state.pilot&&state.identity===playerId)await openCampaignHandoff(true);
+    }
     catch(error){notify(error);}
   };
   // Mirrors adventure_end.goal: the latest goal-met record, unless a Pilot cleared it since.
@@ -4050,10 +4057,127 @@
     }
     $('endChapter').disabled=blocked||!open;
     $('endChapter').textContent=open?`End Chapter ${open.number}…`:'End chapter…';
+    const handoff=$('campaignHandoff');
+    const wrap=latestWrap(s);
+    handoff.classList.toggle('hidden',!wrap);
+    if(wrap){
+      const status=handoffStatus(s);
+      handoff.textContent=status==='reviewed'?'Campaign handoff · Reviewed':status==='later'?'Review campaign handoff…':'Campaign handoff…';
+    }
+    $('campaignHandoff').disabled=!state.identity||!!s.activity?.aiDm;
     $('wrapUpAdventure').disabled=blocked||!s.messages.some(m=>m.kind==='ai');
     const goalMet=adventureGoalMet(s);
     $('adventureGoal').textContent=goalMet?'Main goal met ✓ (undo)':'Mark main goal met';
     $('adventureGoal').disabled=blocked||!s.messages.some(m=>m.kind==='ai');
+  };
+  const latestWrap=s=>s.events.findLast(e=>e.kind==='adventure_wrapup');
+  // Remember only the decision on this device, never the draft or a claim about AdventureForge.
+  function handoffStatus(s,value){
+    const key='tableforge-handoff:'+s.save.id+':'+latestWrap(s).id;
+    try{
+      if(value)localStorage.setItem(key,value);
+      return localStorage.getItem(key);
+    }catch{return null;}
+  }
+  $('campaignHandoff').onclick=()=>openCampaignHandoff(false);
+  async function openCampaignHandoff(offer){
+
+    const s=state.save,playerId=state.identity;
+    if(!state.pilot||!playerId)return;
+    const wrapId=latestWrap(s)?.id;
+    const current=()=>state.pilot&&playerId===state.identity&&s.save.id===state.save?.save.id&&
+      wrapId===latestWrap(state.save)?.id;
+    const remember=value=>{
+      if(!current())return;
+      handoffStatus(s,value);
+      render();
+    };
+    try{
+      const draft=await request('saves/'+s.save.id+'/campaign-handoff',{playerId,pilot:true});
+      if(!current())return;
+      if(!offer)return review();
+      modal('<h3>Review campaign history together?</h3><p>Your session patch is ready. Check decisions, rewards and loose threads while the group is here, or return to Pilot Mode → Campaign handoff before the next adventure.</p>'+
+        '<p>For a one-shot, you can skip this. Nothing is sent to AdventureForge automatically.</p>'+
+        '<div class="actions"><button class="btn primary" id="reviewHandoff">Review now</button><button class="btn" id="laterHandoff">Review later</button><button class="btn" id="skipHandoff">Skip</button></div>');
+      $('reviewHandoff').onclick=()=>{if(current())review();};
+      for(const [id,value] of [['laterHandoff','later'],['skipHandoff','skip']]){
+        $(id).onclick=()=>{$('modalRoot').replaceChildren();remember(value);};
+      }
+      function review(){
+        const records=s.adventureRecords;
+        const warning=records.pending||records.failed?'<p>Some records are pending or failed. Check for missing outcomes before exporting.</p>':'';
+        modal('<h3>Campaign handoff</h3><p>Review the latest wrap-up and shared records. Edit the main goal and any failed objectives, confirm where the party ended, and remove anything you want to leave out. Hooks may include unpublished cartridge material. Keep them unresolved.</p>'+
+          warning+'<div id="handoffReview"></div><p>In AdventureForge, open the campaign editor, choose Session patch, paste the downloaded JSON and select Review patch.</p>'+
+          '<div class="actions"><button class="btn" data-close>Cancel</button><button class="btn primary" id="handoffDownload">Mark reviewed and download</button></div><p id="handoffResult" role="status"></p>','wide');
+        const root=$('handoffReview');
+        const field=(parent,obj,key,label,rows=2,required=false)=>{
+          const wrap=document.createElement('label'),input=document.createElement('textarea');
+          wrap.textContent=label;
+          input.rows=rows;
+          input.value=obj[key]||'';
+          input.required=required;
+          input.oninput=()=>{
+            obj[key]=input.value.trim();
+            input.setCustomValidity(required&&!obj[key]?'Enter a value or remove this entry.':'');
+          };
+          wrap.append(input);
+          parent.append(wrap);
+        };
+        field(root,draft,'adventure','Adventure',1,true);
+        field(root,draft.log,'date','Wrap-up date',1);
+        field(root,draft,'region','Final region (optional)',1);
+        field(root,draft.log,'endedAt','Final location (leave blank to keep the campaign location)');
+        field(root,draft.log,'summary','Wrap-up and rewards',9);
+        field(root,draft.log,'whoDidWhat','Decisions, objectives and other outcomes',3);
+        const groups={
+          worldFacts:['Facts and outcomes',{fact:'Fact'}],
+          recurringNPCs:['NPCs',{name:'Name',notes:'Relationships and status'}],
+          holdings:['Holdings',{what:'Item',detail:'Details'}],
+          openThreads:['Unresolved hooks',{summary:'Hook',stakes:'Possible lead'}]
+        };
+        for(const [section,[heading,labels]] of Object.entries(groups)){
+          const title=document.createElement('h4');
+          title.textContent=heading;
+          root.append(title);
+          const add=document.createElement('button');
+          add.className='btn small';
+          add.textContent='Add '+Object.values(labels)[0].toLowerCase();
+          root.append(add);
+          const renderRow=change=>{
+            const row=document.createElement('div'),remove=document.createElement('button');
+            for(const [key,label] of Object.entries(labels)){
+              field(row,change.entry,key,label,2,key===Object.keys(labels)[0]);
+            }
+            remove.className='btn small';
+            remove.textContent='Remove';
+            remove.onclick=()=>{
+              draft.changes=draft.changes.filter(c=>c!==change);
+              row.remove();
+            };
+            row.append(remove);
+            add.before(row);
+          };
+          draft.changes.filter(c=>c.section===section).forEach(renderRow);
+          add.onclick=()=>{
+            const change={op:'add',section,entry:{}};
+            draft.changes.push(change);
+            renderRow(change);
+            add.previousElementSibling.querySelector('textarea').focus();
+          };
+        }
+        $('handoffDownload').onclick=()=>{
+          if(!current())return notify(new Error('Reopen the handoff in Pilot Mode for this save.'));
+          for(const input of root.querySelectorAll('textarea'))if(!input.reportValidity())return;
+          const link=document.createElement('a');
+          link.href=URL.createObjectURL(new Blob([JSON.stringify(draft,null,2)],{type:'application/json'}));
+          link.download=(draft.adventure.replace(/[^a-z0-9]+/gi,'-')||'adventure')+'-campaign-patch.json';
+          link.click();
+          setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+          remember('reviewed');
+          $('handoffResult').textContent='Reviewed. Keep the downloaded file with your edits. Apply it and save in AdventureForge to update campaign history.';
+        };
+      }
+    }catch(error){notify(error);}
   };
   $('wrapUpAdventure').onclick=wrapUpAdventure;
   $('adventureGoal').onclick=toggleAdventureGoal;

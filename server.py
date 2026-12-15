@@ -25,6 +25,7 @@ import adventure_records
 import combat
 import build_info
 import backups
+import campaign_handoff
 import chat_export
 import metering
 import scene_images
@@ -2614,6 +2615,18 @@ class Handler(BaseHTTPRequestHandler):
                     return self.respond(record_travel_plan(conn, parts[2], payload))
             if len(parts) == 4 and parts[:2] == ['api', 'saves'] and parts[3] == 'ask':
                 return self.handle_ask(parts[2], payload)
+            if len(parts) == 4 and parts[:2] == ['api', 'saves'] and parts[3] == 'campaign-handoff':
+                with LOCK, db() as conn:
+                    state = snapshot(conn, parts[2])
+                    require_player(state, payload.get('playerId'))
+                    if payload.get('pilot') is not True:
+                        raise ValueError('Enable Pilot Mode to review campaign history')
+                    if not adventure_end.wrapped_up(state):
+                        raise ValueError('Wrap up the adventure before creating a campaign handoff')
+                    if not state['cartridge']['available']:
+                        raise ValueError('Locate the cartridge to include its open thread')
+                    draft = campaign_handoff.draft(state, adventure_for(state).run_data)
+                return self.respond(draft)
             if len(parts) == 4 and parts[:2] == ['api', 'saves'] and parts[3] == 'wrap-up':
                 return self.handle_wrapup(parts[2], payload)
             if len(parts) == 4 and parts[:2] == ['api', 'saves'] and parts[3] == 'public-question':
