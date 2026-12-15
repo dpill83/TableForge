@@ -13,8 +13,22 @@ MAX_AUDIO = 12 * 1024 * 1024
 # Longest wait the speech service allows between audio chunks, as clips take turns.
 STALL_TIMEOUT = 30
 CHUNK_SIZE = 8192
-VOICES = {'heart': (3, 'Heart'), 'daniel': (24, 'Daniel'),
-          'george': (26, 'George'), 'fable': (25, 'Fable')}
+# English speaker IDs in sherpa-onnx kokoro-multi-lang-v1_0. Keep IDs explicit
+# so changing menu order never changes which speaker reads a saved preference.
+VOICE_GROUPS = {
+    'American English · Female': {
+        'alloy': 0, 'aoede': 1, 'bella': 2, 'heart': 3, 'jessica': 4, 'kore': 5,
+        'nicole': 6, 'nova': 7, 'river': 8, 'sarah': 9, 'sky': 10,
+    },
+    'American English · Male': {
+        'adam': 11, 'echo': 12, 'eric': 13, 'fenrir': 14, 'liam': 15,
+        'michael': 16, 'onyx': 17, 'puck': 18, 'santa': 19,
+    },
+    'British English · Female': {'alice': 20, 'emma': 21, 'isabella': 22, 'lily': 23},
+    'British English · Male': {'daniel': 24, 'fable': 25, 'george': 26, 'lewis': 27},
+}
+VOICES = {name: (speaker, group) for group, members in VOICE_GROUPS.items()
+          for name, speaker in members.items()}
 PREVIEW_TEXT = 'Your lantern flickers as you hear water running beyond the archway.'
 
 
@@ -55,7 +69,8 @@ def available_voices():
             supported = json.loads(response.read(512))
             if not isinstance(supported, list):
                 return []
-            return [{'id': voice, 'label': label} for voice, (_, label) in VOICES.items()
+            return [{'id': voice, 'label': voice.capitalize(), 'group': group}
+                    for voice, (_, group) in VOICES.items()
                     if voice in supported]
     except (OSError, http.client.HTTPException, ValueError):
         return []

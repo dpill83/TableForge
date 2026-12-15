@@ -185,11 +185,11 @@ class ReadAloudTest(unittest.TestCase):
             self.assertIn('disabled', self.api_error(url)['error'])
         with self.speech(Engine()):
             self.assertIn('available Read Aloud voice', self.api_error(url+'?voice=unknown')['error'])
-            for suffix in ['', '?voice=george&text=ignored', '?voice=george']:
+            for suffix in ['', '?voice=george&text=ignored', '?voice=george', '?voice=emma']:
                 with urllib.request.urlopen(self.base+url+suffix, timeout=5) as audio:
                     self.assertEqual(audio.headers.get_content_type(), 'audio/mpeg')
                     self.assertEqual(audio.read(), PREVIEW_TEXT.encode())
-        self.assertEqual(calls, [(25, PREVIEW_TEXT), (26, PREVIEW_TEXT)])
+        self.assertEqual(calls, [(25, PREVIEW_TEXT), (26, PREVIEW_TEXT), (21, PREVIEW_TEXT)])
 
     def test_selected_voices_are_discoverable_and_cached_independently(self):
         save_id = self.ready_save()
@@ -210,13 +210,20 @@ class ReadAloudTest(unittest.TestCase):
 
         with self.speech(Engine()):
             voices = self.api('/api/runtime')['readAloudVoices']
-            self.assertEqual([voice['id'] for voice in voices], ['heart', 'daniel', 'george', 'fable'])
+            self.assertEqual([voice['id'] for voice in voices], (
+                'alloy aoede bella heart jessica kore nicole nova river sarah sky '
+                'adam echo eric fenrir liam michael onyx puck santa '
+                'alice emma isabella lily daniel fable george lewis').split())
+            self.assertEqual([voice['group'] for voice in voices],
+                             ['American English · Female'] * 11 + ['American English · Male'] * 9 +
+                             ['British English · Female'] * 4 + ['British English · Male'] * 4)
             self.assertIn('available Read Aloud voice', self.api_error(audio_url+'&voice=unknown')['error'])
             for suffix, speaker in [('', 25), ('&voice=george', 26), ('&voice=daniel', 24),
-                                    ('&voice=george', 26), ('&voice=fable', 25)]:
+                                    ('&voice=george', 26), ('&voice=fable', 25),
+                                    ('&voice=heart', 3), ('&voice=alloy', 0), ('&voice=lewis', 27)]:
                 with urllib.request.urlopen(self.base+audio_url+suffix, timeout=5) as audio:
                     self.assertEqual(audio.read(), f'{speaker}:A fox stops.'.encode())
-            self.assertEqual(calls, [25, 26, 24])
+            self.assertEqual(calls, [25, 26, 24, 3, 0, 27])
 
     def advance(self, save_id, text):
         url = f'/api/saves/{save_id}'

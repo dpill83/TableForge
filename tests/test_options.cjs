@@ -124,7 +124,7 @@ test('voice preview plays the current selection, can stop while loading, and ret
 });
 
 test('auto narration plays only narration that arrives while the save is open, never over other audio',()=>{
-  const devices=[],saved=new Map(),state={};
+  const devices=[],saved=new Map([['tableforge-read-aloud-voice','heart']]),state={};
   const select={value:''},button={setAttribute(name,value){this[name]=value;}},status={textContent:''},auto={checked:false};
   const container={
     id:'tableReadAloudVoice',classList:{toggle(){}},
@@ -141,7 +141,15 @@ test('auto narration plays only narration that arrives while the save is open, n
     Audio:function(){const device={play:()=>Promise.resolve(),pause(){},load(){},removeAttribute(name){delete this[name];}};devices.push(device);return device;},
   });
   vm.runInContext(section('  const voicePreference=','  window.addEventListener(\'pagehide\',readAloud.stop);')+
-    "renderReadAloudVoice($('tableReadAloudVoice'),[{id:'george',label:'George'}]);",context);
+    `renderReadAloudVoice($('tableReadAloudVoice'),[
+      {id:'heart',label:'Heart',group:'American English · Female'},
+      {id:'emma',label:'Emma',group:'British English · Female'},
+      {id:'lily',label:'Lily',group:'British English · Female'},
+      {id:'george',label:'George',group:'British English · Male'}
+    ]);`,context);
+  assert.equal(select.value,'heart');
+  assert.equal(container.innerHTML.match(/<optgroup /g).length,3);
+  assert.ok(container.innerHTML.includes('<optgroup label="British English · Female"><option value="emma">Emma</option><option value="lily">Lily</option></optgroup>'));
   const render=(...ids)=>vm.runInContext('autoNarrate',context)('s',ids.map(id=>({id,kind:id%2?'ai':'player'})));
 
   auto.checked=true;auto.onchange();

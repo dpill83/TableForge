@@ -1822,10 +1822,17 @@
     container.classList.toggle('hidden',!voices.length);
     if(!voices.length){container.replaceChildren();return;}
     const selectId=container.id+'Select';
+    const groups=new Map();
+    for(const voice of voices){
+      if(!groups.has(voice.group))groups.set(voice.group,[]);
+      groups.get(voice.group).push(`<option value="${esc(voice.id)}">${esc(voice.label)}</option>`);
+    }
+    const options=Array.from(groups,([group,items])=>group
+      ?`<optgroup label="${esc(group)}">${items.join('')}</optgroup>`:items.join('')).join('');
     container.innerHTML=`<h4 class="options-heading">Narration</h4><div class="options-card">
       <div class="options-row"><label class="options-text" for="${container.id}Auto"><span class="options-name">Read new narration aloud</span><span class="options-hint">Earlier messages play when you tap their speaker icon.</span></label><input class="options-switch" id="${container.id}Auto" type="checkbox" role="switch" aria-label="Read new narration aloud"></div>
       <div class="options-row"><label class="options-name" for="${selectId}">Voice</label><div class="options-controls"><select id="${selectId}"><option value="">Table default</option>
-      ${voices.map(voice=>`<option value="${esc(voice.id)}">${esc(voice.label)}</option>`).join('')}</select>
+      ${options}</select>
       <button class="options-button icon" type="button"></button></div></div></div>
       <div class="options-note" role="status"></div>`;
     const auto=container.querySelector('input[type="checkbox"]');

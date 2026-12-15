@@ -116,7 +116,9 @@ sudo journalctl -u tableforge-kokoro.service -n 10 --no-pager
 
 Once the journal shows that Kokoro is listening, set `TABLEFORGE_KOKORO_PORT=8770` in `/etc/tableforge/tableforge.env` and restart `tableforge.service`. Join the table and try the speaker on an existing AI-DM message. The GitHub deployment continues to build the TableForge application from `main`. The local model and its venv live outside the checkout.
 
-For an existing Kokoro installation, run `sudo systemctl restart tableforge-kokoro.service` once after the voice-picker update deploys. Reopen **Options** to load the available voices. The existing service-level `--speaker` setting still controls **Table default**.
+For an existing Kokoro v1.0 installation, run `sudo systemctl restart tableforge-kokoro.service` once after deploying the expanded voice list. Until the restart, the picker continues to show only the voices the running service advertises. No new model download is needed.
+
+Reopen **Options → Sound** and check for 28 English voices grouped by American or British English and gender. Preview a new voice such as Emma, then restore your preferred voice. The existing service-level `--speaker` setting still controls **Table default**.
 
 ### See how long narration takes
 
