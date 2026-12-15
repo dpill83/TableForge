@@ -17,7 +17,7 @@ SAVE_TABLES = {
     'rewards', 'reward_changes',
     'added_maps', 'map_objects', 'turn_orders', 'character_status', 'token_images',
     'adventure_records', 'adventure_record_changes', 'adventure_record_jobs',
-    'message_revisions', 'message_reactions',
+    'message_revisions', 'message_reactions', 'character_voices', 'speech_scripts',
 }
 
 

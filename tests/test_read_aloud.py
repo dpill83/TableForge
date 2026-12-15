@@ -5,12 +5,16 @@ import os
 import shutil
 import threading
 import time
+from types import SimpleNamespace
 import unittest
 import urllib.request
 from unittest.mock import patch
 
 import ai
-from kokoro_service import SEGMENT_LIMITS, Mp3Stream, SpeechServer, segments
+import server
+import character_voices
+from read_aloud import VOICES
+from kokoro_service import SEGMENT_LIMITS, KokoroWriter, Mp3Stream, SpeechServer, segments
 from narration_choices import prose_for_read_aloud, public_body
 from read_aloud import PREVIEW_TEXT, RecentVoices, spoken_text
 import test_flow
@@ -31,7 +35,7 @@ class TextEngine:
         engine = self
 
         class Writer:
-            def say(self, text):
+            def say(self, text, speaker):
                 sink(engine.speak(speaker, text))
                 return len(text) / 10  # Seconds of audio, as Kokoro's writer reports.
 
@@ -232,6 +236,91 @@ class ReadAloudTest(unittest.TestCase):
         with patch.object(ai, 'current_provider', return_value=test_flow.FakeProvider(text)):
             return self.api(url+'/advance', {})
 
+    def test_character_voices_switch_without_changing_chat_or_the_listener_default(self):
+        save_id = self.ready_save()
+        prose = 'Flor sets down her ale. “No reports.” She glances away. “Quietly.” What do you do?'
+        footer = '\n```tableforge-choices\n{"groups":[],"speakers":["Flor","Flor"]}\n```'
+        cast = [{'name': 'Flor Parhe', 'gender': 'female'}]
+        with patch('ai.cast_identity', return_value=cast):
+            state = self.advance(save_id, prose + footer)
+        message = state['messages'][-1]
+        self.assertEqual(message['body'], prose)
+        self.assertNotIn('speakers', message)
+        self.assertIsNone(message['choices'])
+        with server.db() as conn:
+            primary, backup = character_voices.assignments(conn, save_id)['flor']
+            self.assertNotEqual(primary, backup)
+            for voice in (primary, backup):
+                self.assertTrue(VOICES[voice][1].endswith('Female'))
+            self.assertFalse(character_voices.script(conn, save_id, message['id'], 'Changed'))
+        url = (f"{self.base}/api/saves/{save_id}/read-aloud/{message['id']}"
+               f"?playerId={state['players'][0]['id']}")
+
+        class Engine(TextEngine):
+            def speak(self, speaker, text):
+                return f'[{speaker}]{text}'.encode()
+
+        with self.speech(Engine()):
+            def play(params):
+                with urllib.request.urlopen(url + params, timeout=5) as audio:
+                    return audio.read().decode()
+            for voice, flor in [('george', primary), (primary, backup), ('george', primary)]:
+                n, f = VOICES[voice][0], VOICES[flor][0]
+                self.assertEqual(play('&cast=1&voice=' + voice),
+                                 f'[{n}]Flor sets down her ale.[{f}]No reports.[{n}]She glances away.'
+                                 f'[{f}]Quietly.[{n}]What do you do?')
+            self.assertNotIn(f'[{VOICES[primary][0]}]', play('&voice=george'))
+            default_flor = backup if primary == 'heart' else primary
+            self.assertIn(f'[{VOICES[default_flor][0]}]Quietly.', play('&cast=1'))
+        self.advance(save_id, '“Yes.” Flor nods. “Of course.”' + footer)
+        with server.db() as conn:
+            self.assertEqual(character_voices.assignments(conn, save_id), {'flor': (primary, backup)})
+            self.assertEqual(conn.execute('SELECT count(*) FROM speech_scripts WHERE save_id=?',
+                                          (save_id,)).fetchone()[0], 2)
+
+        path = f'/api/saves/{save_id}/character-voices'
+        player = state['players'][0]['id']
+        self.assertIn('Pilot', self.api_error(path + '?playerId=' + player)['error'])
+        roster = self.api(path + '?playerId=' + player + '&pilot=true')
+        self.assertEqual(roster, [{'name': 'flor', 'voice': primary, 'alternate': backup}])
+        change = dict(playerId=player, name='flor', voice=backup, previous=primary)
+        self.assertIn('Pilot', self.api_error(path, change)['error'])
+        change['pilot'] = True
+        self.assertEqual(self.api(path, change), [{'name': 'flor', 'voice': backup, 'alternate': primary}])
+        self.assertIn('changed', self.api_error(path, change)['error'])
+        with self.speech(Engine()):
+            self.assertTrue(self.api('/api/runtime')['characterVoices'])
+            self.assertIn(f'[{VOICES[backup][0]}]Quietly.', play('&cast=1&voice=george'))
+
+    def test_character_voices_ignore_hidden_names_players_and_mismatched_labels(self):
+        save_id = self.ready_save()
+        for labels in (['Secret Name', 'George'], ['Flor'], [None, {}]):
+            footer = '\n```tableforge-choices\n' + json.dumps({'groups': [], 'speakers': labels}) + '\n```'
+            message = self.advance(save_id, 'Flor asks, "Who?" George replies, "Me."' + footer)['messages'][-1]
+            self.assertNotIn('speakers', message['body'])
+        with server.db() as conn:
+            self.assertFalse(character_voices.assignments(conn, save_id))
+
+    def test_script_keeps_cast_aliases_and_never_voices_a_hidden_identity_or_choices(self):
+        save_id = self.ready_save()
+        cast = [{'name': 'Flor Parhe', 'gender': 'female'}, {'name': 'Lon', 'gender': 'male'}]
+        labels = {'speakers': ['Flor', 'Lon', None], 'groups': [
+            {'playerId': None, 'options': ['I say "yes".', 'I leave.']}]}
+        prose = 'Flor says "Stay." Lon says "Go." The sign reads "Office". What do you do?'
+        def footer(data):
+            return '\n```tableforge-choices\n' + json.dumps(data) + '\n```'
+        with patch('ai.cast_identity', return_value=cast):
+            first = self.advance(save_id, prose + footer(labels))['messages'][-1]
+            self.advance(save_id, 'Flor Parhe says "Yes."' + footer({'speakers': ['Flor Parhe'], 'groups': []}))
+            self.advance(save_id, 'A masked guest says "No."' + footer({'speakers': ['Flor'], 'groups': []}))
+        self.assertTrue(first['choices'])
+        with server.db() as conn:
+            self.assertEqual(set(character_voices.assignments(conn, save_id)), {'flor', 'lon'})
+            lines = character_voices.script(conn, save_id, first['id'], prose)
+            self.assertEqual([prose[a:b] for a,b,*_ in lines], ['"Stay."', '"Go."'])
+            self.assertEqual(conn.execute('SELECT count(*) FROM speech_scripts WHERE save_id=?',
+                                          (save_id,)).fetchone()[0], 2)
+
     def test_listeners_share_one_clip_and_new_narration_is_prepared(self):
         first_text = 'The bell tolls once. Dust drifts from the rafters. Something shifts below.'
         second_text = 'The trapdoor creaks open. A cold draft rises. What do you do?'
@@ -328,6 +417,24 @@ class ReadAloudTest(unittest.TestCase):
         self.assertEqual(voices.claim('other', 2), [])
         now[0] += RecentVoices.WINDOW + 1
         self.assertEqual(voices.claim('save', 3), [])
+
+    @unittest.skipUnless(shutil.which('ffmpeg'), 'FFmpeg is not installed')
+    def test_voice_changes_use_one_encoder_with_pauses_only_between_speakers(self):
+        calls, audio = [], bytearray()
+
+        def generate(text, sid, speed):
+            calls.append((text, sid))
+            return SimpleNamespace(samples=[0.01] * 6000, sample_rate=24000)
+
+        writer = KokoroWriter(SimpleNamespace(generate=generate), 3, audio.extend)
+        writer.say('First line is dialogue.', 21)
+        writer.say('Second sentence.', 21)
+        writer.say('Narration.', 3)
+        writer.say('Dialogue again.', 21)
+        writer.close()
+        self.assertEqual([sid for _, sid in calls], [21, 21, 3, 21])
+        # One second of speech plus two 200 ms pauses at 128 kb/s, with MP3 padding.
+        self.assertTrue(22200 <= len(audio) < 24200, len(audio))
 
     @unittest.skipUnless(shutil.which('ffmpeg'), 'FFmpeg is not installed')
     def test_one_encoder_streams_each_segment_as_it_arrives(self):

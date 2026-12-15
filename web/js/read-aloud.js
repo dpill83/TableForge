@@ -104,9 +104,8 @@ const TableForgeReadAloud = (() => {
     };
   };
 
-  // Whether new narration plays by itself in this browser.
-  const autoPreference = storage => {
-    const key = 'tableforge-read-aloud-auto';
+  // Independent per-browser switches, off until chosen.
+  const switchPreference = (storage,key) => {
     let enabled = false;
     try { enabled = storage.getItem(key) === 'true'; } catch { /* Off unless chosen. */ }
     return {
@@ -120,6 +119,9 @@ const TableForgeReadAloud = (() => {
       }
     };
   };
+
+  const autoPreference = storage => switchPreference(storage,'tableforge-read-aloud-auto');
+  const castPreference = storage => switchPreference(storage,'tableforge-read-aloud-cast');
 
   // A random id for this tab, so the table can tell which one narrates for it. Kept in
   // sessionStorage: it survives a reload, while a second tab of the same browser gets its own.
@@ -139,7 +141,7 @@ const TableForgeReadAloud = (() => {
   const autoPlays = (speaker, device, identity, auto) =>
     speaker ? speaker.device === device && speaker.playerId === identity : !!auto;
 
-  return {icons, create, voicePreference, autoPreference, deviceId, autoPlays};
+  return {icons, create, voicePreference, autoPreference, castPreference, deviceId, autoPlays};
 })();
 
 if (typeof module !== 'undefined') module.exports = TableForgeReadAloud;

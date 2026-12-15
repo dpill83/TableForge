@@ -63,6 +63,31 @@ def segments(text):
         yield current
 
 
+def voiced_parts(text, script, narrator):
+    """Key clips by the actual performance. Derive every word from the public prose."""
+    if not isinstance(script, list) or len(script) > 64:
+        raise ValueError('Invalid script')
+    parts, cursor = [], 0
+    for span in script:
+        if not isinstance(span, list) or len(span) != 4:
+            raise ValueError('Invalid span')
+        start, end, primary, alternate = span
+        if (type(start) is not int or type(end) is not int or not cursor <= start < end <= len(text)
+                or primary not in VOICES or alternate not in VOICES or primary == alternate
+                or text[start] + text[end-1] not in ('“”', '""') or end-start < 3):
+            raise ValueError('Invalid dialogue')
+        speaker = VOICES[primary][0]
+        if speaker == narrator:
+            speaker = VOICES[alternate][0]
+        if start > cursor:
+            parts.append((narrator, text[cursor:start]))
+        parts.append((speaker, text[start+1:end-1]))
+        cursor = end
+    if cursor < len(text):
+        parts.append((narrator, text[cursor:]))
+    return tuple(parts)
+
+
 def log(message):
     """One line in the service's journal (journalctl -u tableforge-kokoro.service)."""
     print(f'Read Aloud {message}', flush=True)
@@ -133,12 +158,13 @@ class KokoroWriter:
     def __init__(self, tts, speaker, sink):
         self.tts = tts
         self.speaker = speaker
+        self.spoken = False
         self.sink = sink
         self.encoder = None
 
-    def say(self, text):
+    def say(self, text, speaker):
         """Speak one segment and return how many seconds of audio it made."""
-        audio = self.tts.generate(text, sid=self.speaker, speed=1.0)
+        audio = self.tts.generate(text, sid=speaker, speed=1.0)
         if not audio.samples:
             raise ValueError('Kokoro returned no speech.')
         samples = array('f', audio.samples)
@@ -146,6 +172,10 @@ class KokoroWriter:
             samples.byteswap()
         if self.encoder is None:
             self.encoder = Mp3Stream(audio.sample_rate, self.sink)
+        if self.speaker != speaker and self.spoken:
+            self.encoder.write(bytes(int(audio.sample_rate * 0.20) * 4))
+        self.speaker = speaker
+        self.spoken = True
         self.encoder.write(samples.tobytes())
         return len(samples) / audio.sample_rate
 
@@ -187,11 +217,11 @@ class SpeechUnavailable(Exception):
 
 
 class Clip:
-    """One text in one voice. It is made once and read by any number of listeners."""
+    """One performance, made once and read by any number of listeners."""
 
-    def __init__(self, text):
-        self.chars = len(text)
-        self.segments = segments(text)
+    def __init__(self, parts):
+        self.chars = sum(len(text) for _, text in parts)
+        self.segments = ((speaker, segment) for speaker, text in parts for segment in segments(text))
         self.data = bytearray()
         self.writer = None
         self.done = False
@@ -261,10 +291,10 @@ class SpeechServer(ThreadingHTTPServer):
         self.worker = threading.Thread(target=self.work, daemon=True)
         self.worker.start()
 
-    def clip(self, speaker, text, listen):
+    def clip(self, speaker, parts, listen):
         """(clip, 'new', 'joined' or 'cached') for this text and voice, started if needed;
         (None, 'busy') when too many are being made."""
-        key = (speaker, text)
+        key = (speaker, parts)
         with self.clips:
             clip, source = self.active.get(key), 'joined'
             if clip is None:
@@ -274,7 +304,7 @@ class SpeechServer(ThreadingHTTPServer):
             if clip is None:
                 if len(self.active) >= MAX_ACTIVE_CLIPS:
                     return None, 'busy'
-                clip, source = Clip(text), 'new'
+                clip, source = Clip(parts), 'new'
                 self.active[key] = clip
                 self.clips.notify_all()
             if listen:
@@ -324,7 +354,8 @@ class SpeechServer(ThreadingHTTPServer):
                 began = time.monotonic()
                 if clip.started is None:
                     clip.started = began
-                seconds = clip.writer.say(segment)
+                speaker, words = segment
+                seconds = clip.writer.say(words, speaker)
                 clip.made.append((time.monotonic() - began, seconds or 0))
                 return
             clip.writer.close()
@@ -353,6 +384,7 @@ class SpeechHandler(BaseHTTPRequestHandler):
             return self.send_error(404)
         body = json.dumps(list(VOICES)).encode()
         self.send_response(200)
+        self.send_header('X-TableForge-Character-Voices', '1')
         self.send_header('Content-Type', 'application/json')
         self.send_header('Content-Length', str(len(body)))
         self.end_headers()
@@ -379,14 +411,16 @@ class SpeechHandler(BaseHTTPRequestHandler):
         self.connection.settimeout(5)
         try:
             size = int(self.headers.get('Content-Length', '0'))
-            if not 0 < size <= MAX_TEXT * 12 + 256:
+            if not 0 < size <= MAX_TEXT * 12 + 4096:
                 raise ValueError
-            text = json.loads(self.rfile.read(size))['text']
+            payload = json.loads(self.rfile.read(size))
+            text = payload['text']
             if not isinstance(text, str) or len(text) > MAX_TEXT or not any(c.isalnum() for c in text):
                 raise ValueError
-        except (KeyError, OSError, TypeError, ValueError):
+            parts = voiced_parts(text, payload.get('script', []), speaker)
+        except (KeyError, OSError, TypeError, ValueError, RecursionError):
             return self.send_error(400)
-        clip, source = self.server.clip(speaker, text, listen=action == 'speech')
+        clip, source = self.server.clip(speaker, parts, listen=action == 'speech')
         if action == 'prepare':
             log(f'prepare {voice_name(speaker)}: {source}')
         if clip is None:

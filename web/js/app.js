@@ -248,7 +248,7 @@
     const info = await request('runtime');
     $('runtimeProvider').textContent = info.provider === 'openai' ? 'OpenAI' : 'Mock AI';
     $('runtimeModel').textContent = info.model;
-    if($('options').classList.contains('active'))renderReadAloudVoice($('titleReadAloudVoice'),info.readAloudVoices);
+    if($('options').classList.contains('active'))renderReadAloudVoice($('titleReadAloudVoice'),info.readAloudVoices,info.characterVoices);
     return info;
   };
   const showUsage = async () => {
@@ -1795,12 +1795,13 @@
   };
   const voicePreference=TableForgeReadAloud.voicePreference(localStorage);
   const autoNarration=TableForgeReadAloud.autoPreference(localStorage);
+  const characterVoices=TableForgeReadAloud.castPreference(localStorage);
   const device=TableForgeReadAloud.deviceId(sessionStorage,newRequestId);
   const speakingHere=()=>{
     const speaker=state.save?.activity?.tableSpeaker;
     return !!speaker&&speaker.device===device&&speaker.playerId===state.identity;
   };
-  const readAloudUrl=controls=>voicePreference.url(controls.dataset.readAloud);
+  const readAloudUrl=controls=>voicePreference.url(controls.dataset.readAloud)+(characterVoices.get()?'&cast=1':'');
   const voicePreviewUrl=voice=>'/api/read-aloud/preview'+(voice?'?voice='+encodeURIComponent(voice):'');
   const updateVoicePreview=(container)=>{
     const button=container?.querySelector('button');
@@ -1815,27 +1816,40 @@
     if(status.textContent!==text)status.textContent=text;
   };
   const stopTableVoicePreview=()=>{
-    const select=$('tableReadAloudVoice')?.querySelector('select');
-    if(select&&readAloud.status(voicePreviewUrl(select.value))!=='idle')readAloud.stop();
+    for(const id of ['tableReadAloudVoice','castPreview']){
+      const select=$(id)?.querySelector('select');
+      if(select&&readAloud.status(voicePreviewUrl(select.value))!=='idle')readAloud.stop();
+    }
   };
-  const renderReadAloudVoice=(container,voices=[])=>{
-    container.classList.toggle('hidden',!voices.length);
-    if(!voices.length){container.replaceChildren();return;}
-    const selectId=container.id+'Select';
+  const voiceOptions=voices=>{
     const groups=new Map();
     for(const voice of voices){
       if(!groups.has(voice.group))groups.set(voice.group,[]);
       groups.get(voice.group).push(`<option value="${esc(voice.id)}">${esc(voice.label)}</option>`);
     }
-    const options=Array.from(groups,([group,items])=>group
+    return Array.from(groups,([group,items])=>group
       ?`<optgroup label="${esc(group)}">${items.join('')}</optgroup>`:items.join('')).join('');
+  };
+  const renderReadAloudVoice=(container,voices=[],supportsCast=false)=>{
+    container.classList.toggle('hidden',!voices.length);
+    if(!voices.length){container.replaceChildren();return;}
+    const selectId=container.id+'Select';
     container.innerHTML=`<h4 class="options-heading">Narration</h4><div class="options-card">
       <div class="options-row"><label class="options-text" for="${container.id}Auto"><span class="options-name">Read new narration aloud</span><span class="options-hint">Earlier messages play when you tap their speaker icon.</span></label><input class="options-switch" id="${container.id}Auto" type="checkbox" role="switch" aria-label="Read new narration aloud"></div>
-      <div class="options-row"><label class="options-name" for="${selectId}">Voice</label><div class="options-controls"><select id="${selectId}"><option value="">Table default</option>
-      ${options}</select>
-      <button class="options-button icon" type="button"></button></div></div></div>
+      <div class="options-row"><label class="options-name" for="${selectId}">Narrator voice</label><div class="options-controls"><select id="${selectId}"><option value="">Table default</option>
+      ${voiceOptions(voices)}</select>
+      <button class="options-button icon" type="button"></button></div></div>
+      ${supportsCast?`<div class="options-row"><label class="options-text" for="${container.id}Cast"><span class="options-name">Character voices</span><span class="options-hint">Use distinct voices for identified NPC dialogue in this browser. Your narrator reads everything else.</span></label><input class="options-switch" id="${container.id}Cast" type="checkbox" role="switch" data-character-voices></div>`:''}</div>
       <div class="options-note" role="status"></div>`;
     const auto=container.querySelector('input[type="checkbox"]');
+    const cast=container.querySelector('[data-character-voices]');
+    if(cast){
+      cast.checked=characterVoices.get();
+      cast.onchange=()=>{
+        readAloud.stop();
+        characterVoices.set(cast.checked);
+      };
+    }
     if(auto){
       auto.checked=autoNarration.get();
       auto.onchange=()=>autoNarration.set(auto.checked);
@@ -1846,6 +1860,9 @@
       readAloud.stop();
       voicePreference.set(select.value);
     };
+    bindVoicePreview(container,select);
+  };
+  const bindVoicePreview=(container,select)=>{
     container.querySelector('button').onclick=()=>{
       state.narrationPending=null;
       const url=voicePreviewUrl(select.value);
@@ -1855,9 +1872,47 @@
     };
     updateVoicePreview(container);
   };
+  const renderCastOptions=async(container,voices)=>{
+    const path=`saves/${state.save.save.id}/character-voices`,playerId=state.identity;
+    let roster=await request(`${path}?playerId=${encodeURIComponent(playerId)}&pilot=true`);
+    if(!container.isConnected||!state.pilot)return;
+    container.innerHTML=`<h4 class="options-heading">NPC voices · Pilot</h4>`;
+    if(!roster.length){
+      container.innerHTML+='<p class="options-note">Characters appear here after their first identified line of dialogue.</p>';
+      return;
+    }
+    container.innerHTML+=`<div class="options-card">
+      <div class="options-row"><label class="options-name" for="castName">Character</label><select id="castName">${roster.map(item=>`<option value="${esc(item.name)}">${esc(item.name[0].toUpperCase()+item.name.slice(1))}</option>`).join('')}</select></div>
+      <div id="castPreview"><div class="options-row"><label class="options-name" for="castVoice">Voice</label><div class="options-controls"><select id="castVoice">${voiceOptions(voices)}</select><button type="button" class="options-button icon"></button></div></div><div class="options-note" role="status"></div></div>
+      <div class="options-row"><span class="options-hint" id="castHint"></span><button type="button" class="options-button" id="saveCastVoice">Save for table</button></div></div>`;
+    const names=$('castName'),select=$('castVoice'),save=$('saveCastVoice'),hint=$('castHint'),preview=$('castPreview');
+    const current=()=>roster.find(item=>item.name===names.value);
+    const refresh=()=>{
+      const item=current(),alternate=select.value===item.alternate?item.voice:item.alternate;
+      hint.textContent=`If the narrator uses this voice, ${voices.find(v=>v.id===alternate)?.label} reads this character instead.`;
+      save.disabled=select.value===item.voice;
+      updateVoicePreview(preview);
+    };
+    select.value=current().voice;
+    bindVoicePreview(preview,select);
+    refresh();
+    names.onchange=()=>{stopTableVoicePreview();select.value=current().voice;refresh();};
+    select.onchange=()=>{readAloud.stop();refresh();};
+    save.onclick=async()=>{
+      if(!state.pilot||state.identity!==playerId)return;
+      names.disabled=select.disabled=save.disabled=true;
+      try{
+        roster=await request(path,{playerId,pilot:true,name:names.value,voice:select.value,previous:current().voice});
+        refresh();
+        hint.textContent='Saved for the table. '+hint.textContent;
+      }catch(error){hint.textContent=error.message;save.disabled=false;}
+      finally{names.disabled=select.disabled=false;}
+    };
+  };
   const updateReadAloud=()=>{
     updateVoicePreview($('titleReadAloudVoice'));
     updateVoicePreview($('tableReadAloudVoice'));
+    updateVoicePreview($('castPreview'));
     for(const controls of $('feedInner').querySelectorAll('[data-read-aloud]')){
       const mode=readAloud.status(readAloudUrl(controls));
       const button=controls.querySelector('button');
@@ -3074,6 +3129,7 @@
         <div class="options-body">
           <div id="optionsSound" class="options-panel" role="tabpanel" aria-labelledby="optionsSoundTab">
             <section class="options-group hidden" id="tableReadAloudVoice"></section>
+            ${info.characterVoices&&state.pilot&&state.save&&state.identity?'<section class="options-group" id="castOptions"></section>':''}
             <section class="options-group"><h4 class="options-heading">Alerts</h4>
               <div class="options-card notification-setting">
                 <div class="options-row"><div class="options-text"><label for="aiMessageNotifications"><span class="options-name">AI-DM message alerts</span><span class="options-hint">Plays a sound. Shows a browser notification when you’re in another tab or app.</span></label><div data-ai-notification-status class="options-status" role="status" aria-live="polite"></div></div><input class="options-switch" id="aiMessageNotifications" data-ai-notification-toggle type="checkbox" role="switch" aria-label="AI-DM message alerts"></div>
@@ -3101,7 +3157,8 @@
       if(usage)bindOptionsUsage(usage,imageUsage);
       if($('endSession'))$('endSession').onclick=openEndSession;
       if($('aiRequestLog'))$('aiRequestLog').onclick=openAIRequestLog;
-      renderReadAloudVoice($('tableReadAloudVoice'),info.readAloudVoices);
+      renderReadAloudVoice($('tableReadAloudVoice'),info.readAloudVoices,info.characterVoices);
+      if($('castOptions'))renderCastOptions($('castOptions'),info.readAloudVoices).catch(notify);
       renderTableSpeaker();
       renderFollowOption();
       renderAINotificationOption();

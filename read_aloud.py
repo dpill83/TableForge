@@ -56,7 +56,7 @@ def spoken_text(body):
     return re.sub(r'[ \t]*\|[ \t]*', ', ', text).strip()
 
 
-def available_voices():
+def available_voices(runtime):
     service_port = port()
     if service_port is None:
         return []
@@ -69,6 +69,7 @@ def available_voices():
             supported = json.loads(response.read(512))
             if not isinstance(supported, list):
                 return []
+            runtime['characterVoices'] = response.getheader('X-TableForge-Character-Voices') == '1'
             return [{'id': voice, 'label': voice.capitalize(), 'group': group}
                     for voice, (_, group) in VOICES.items()
                     if voice in supported]
@@ -106,12 +107,12 @@ class RecentVoices:
             return sorted(voices, key=voices.get, reverse=True)
 
 
-def prepare(service_port, text, voice=None):
+def prepare(service_port, text, voice=None, script=None):
     """Ask the speech service to make audio ahead of a click. True when it accepted."""
     conn = http.client.HTTPConnection('127.0.0.1', service_port, timeout=2)
     try:
         conn.request('POST', '/prepare' if voice is None else '/prepare/' + voice,
-                     json.dumps({'text': text}).encode(),
+                     json.dumps({'text': text, 'script': script or []}).encode(),
                      {'Content-Type': 'application/json', 'Connection': 'close'})
         with conn.getresponse() as response:
             response.read(512)
@@ -122,13 +123,13 @@ def prepare(service_port, text, voice=None):
         conn.close()
 
 
-def connect(service_port, text, voice=None):
+def connect(service_port, text, voice=None, script=None):
     # The socket timeout covers waits between chunks too, so it must outlast the service's
     # own stall limit. The service sends a response within 12 seconds either way.
     conn = http.client.HTTPConnection('127.0.0.1', service_port, timeout=STALL_TIMEOUT + 5)
     try:
         path = '/speech' if voice is None else '/speech/' + voice
-        conn.request('POST', path, json.dumps({'text': text}).encode(),
+        conn.request('POST', path, json.dumps({'text': text, 'script': script or []}).encode(),
                      {'Content-Type': 'application/json', 'Connection': 'close'})
         return conn, conn.getresponse()
     except BaseException:
