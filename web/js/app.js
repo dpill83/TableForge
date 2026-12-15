@@ -4050,10 +4050,90 @@
     }
     $('endChapter').disabled=blocked||!open;
     $('endChapter').textContent=open?`End Chapter ${open.number}…`:'End chapter…';
+    $('campaignHandoff').classList.toggle('hidden',!s.events.some(e=>e.kind==='adventure_wrapup'));
+    $('campaignHandoff').disabled=!state.identity||!!s.activity?.aiDm;
     $('wrapUpAdventure').disabled=blocked||!s.messages.some(m=>m.kind==='ai');
     const goalMet=adventureGoalMet(s);
     $('adventureGoal').textContent=goalMet?'Main goal met ✓ (undo)':'Mark main goal met';
     $('adventureGoal').disabled=blocked||!s.messages.some(m=>m.kind==='ai');
+  };
+  $('campaignHandoff').onclick=async()=>{
+    const s=state.save,playerId=state.identity;
+    if(!state.pilot||!playerId)return;
+    const current=()=>state.pilot&&playerId===state.identity&&s.save.id===state.save?.save.id;
+    try{
+      const draft=await request('saves/'+s.save.id+'/campaign-handoff',{playerId,pilot:true});
+      if(!current())return;
+      const records=s.adventureRecords;
+      const warning=records.pending||records.failed?'<p>Some records are pending or failed. Check for missing outcomes before exporting.</p>':'';
+      modal('<h3>Campaign handoff</h3><p>Review the latest wrap-up and shared records. Edit the main goal and any failed objectives, confirm where the party ended, and remove anything you want to leave out. Hooks may include unpublished cartridge material. Keep them unresolved.</p>'+
+        warning+'<div id="handoffReview"></div><p>In AdventureForge, open the campaign editor, choose Session patch, paste the downloaded JSON and select Review patch.</p>'+
+        '<div class="actions"><button class="btn" data-close>Cancel</button><button class="btn primary" id="handoffDownload">Download session patch</button></div>','wide');
+      const root=$('handoffReview');
+      const field=(parent,obj,key,label,rows=2,required=false)=>{
+        const wrap=document.createElement('label'),input=document.createElement('textarea');
+        wrap.textContent=label;
+        input.rows=rows;
+        input.value=obj[key]||'';
+        input.required=required;
+        input.oninput=()=>{
+          obj[key]=input.value.trim();
+          input.setCustomValidity(required&&!obj[key]?'Enter a value or remove this entry.':'');
+        };
+        wrap.append(input);
+        parent.append(wrap);
+      };
+      field(root,draft,'adventure','Adventure',1,true);
+      field(root,draft.log,'date','Wrap-up date',1);
+      field(root,draft.log,'endedAt','Final location (leave blank to keep the campaign location)');
+      field(root,draft.log,'summary','Wrap-up and rewards',9);
+      field(root,draft.log,'whoDidWhat','Decisions, objectives and other outcomes',3);
+      const groups={
+        worldFacts:['Facts and outcomes',{fact:'Fact'}],
+        recurringNPCs:['NPCs',{name:'Name',notes:'Relationships and status'}],
+        holdings:['Holdings',{what:'Item',detail:'Details'}],
+        openThreads:['Unresolved hooks',{summary:'Hook',stakes:'Possible lead'}]
+      };
+      for(const [section,[heading,labels]] of Object.entries(groups)){
+        const title=document.createElement('h4');
+        title.textContent=heading;
+        root.append(title);
+        const add=document.createElement('button');
+        add.className='btn small';
+        add.textContent='Add '+Object.values(labels)[0].toLowerCase();
+        root.append(add);
+        const renderRow=change=>{
+          const row=document.createElement('div'),remove=document.createElement('button');
+          for(const [key,label] of Object.entries(labels)){
+            field(row,change.entry,key,label,2,key===Object.keys(labels)[0]);
+          }
+          remove.className='btn small';
+          remove.textContent='Remove';
+          remove.onclick=()=>{
+            draft.changes=draft.changes.filter(c=>c!==change);
+            row.remove();
+          };
+          row.append(remove);
+          add.before(row);
+        };
+        draft.changes.filter(c=>c.section===section).forEach(renderRow);
+        add.onclick=()=>{
+          const change={op:'add',section,entry:{}};
+          draft.changes.push(change);
+          renderRow(change);
+          add.previousElementSibling.querySelector('textarea').focus();
+        };
+      }
+      $('handoffDownload').onclick=()=>{
+        if(!current())return notify(new Error('Reopen the handoff in Pilot Mode for this save.'));
+        for(const input of root.querySelectorAll('textarea'))if(!input.reportValidity())return;
+        const link=document.createElement('a');
+        link.href=URL.createObjectURL(new Blob([JSON.stringify(draft,null,2)],{type:'application/json'}));
+        link.download=(draft.adventure.replace(/[^a-z0-9]+/gi,'-')||'adventure')+'-campaign-patch.json';
+        link.click();
+        setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+      };
+    }catch(error){notify(error);}
   };
   $('wrapUpAdventure').onclick=wrapUpAdventure;
   $('adventureGoal').onclick=toggleAdventureGoal;

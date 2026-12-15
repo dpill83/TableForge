@@ -33,6 +33,21 @@ class AdventureEndTest(unittest.TestCase):
     def events(self, state, kind):
         return [e for e in state['events'] if e['kind'] == kind]
 
+    def test_handoff_requires_pilot_and_wrapup(self):
+        save_id = self.ready_save()
+        player = self.api(f'/api/saves/{save_id}')['players'][0]['id']
+        path = f'/api/saves/{save_id}/campaign-handoff'
+        payload = {'playerId': player, 'pilot': True}
+        self.assertIn('Pilot Mode', self.api_error(path, {'playerId': player})['error'])
+        self.assertIn('Wrap up', self.api_error(path, payload)['error'])
+        self.advance(save_id, 'The party returns.')
+        wrapped = self.wrap_up(save_id, player)
+        draft = self.api(path, payload)
+        self.assertEqual(draft['campaignStatePatch'], 1)
+        self.assertEqual(draft['adventure'], wrapped['cartridge']['title'])
+        self.assertIn('## Rewards', draft['log']['summary'])
+        self.assertEqual(wrapped['events'], self.api(f'/api/saves/{save_id}')['events'])
+
     def test_the_ai_dm_calls_the_ending_and_a_pilot_wraps_up(self):
         save_id = self.ready_save()
         player = self.api(f'/api/saves/{save_id}')['players'][0]['id']

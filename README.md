@@ -703,3 +703,15 @@ TableForge
 ```
 
 not `TableForge v2`.
+
+## Campaign handoff
+
+After **Wrap up adventure**, open **Pilot Mode → Campaign handoff** with the cartridge attached.
+Review the latest wrap-up, fact ledger, records, loot journal and rewards. Confirm the final
+location and any failed objectives. An unmarked main goal means unconfirmed. Check for duplicate
+or outdated entries, especially after corrections. Hooks can include unpublished cartridge leads.
+Keep them separate from discoveries. The download uses no AI and changes no save or campaign.
+
+In AdventureForge's Campaign State Editor select the destination campaign, open **Session patch**,
+paste the downloaded JSON, choose **Review patch**, check matches, then apply and save.
+Use Session patch for this file. Whole-file import would replace campaign history.
