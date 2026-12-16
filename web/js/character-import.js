@@ -25,116 +25,80 @@ function TableForgeCharacterImport(root,player,saveId,request,esc){
       <p>Inventory (${items.length}) &middot; ${items.map(x=>esc(x.name)+' &times; '+x.quantity).join(', ')}</p>
       <p>Feats &middot; ${list(p.feats)}</p><p>Class features &middot; ${list(p.features)}</p></details>`;
   };
-  function sharing(){
-    const options=references().map((x,i)=>`<option value="${i}">${esc(x.label)}</option>`).join('');
-    return `<details class="ddb-sharing"><summary>AI-DM sharing &middot; ${current.sharedStats||current.effects?'On':'Off'}</summary>
-      <p class="hint">Shared information may appear in narration, public answers and Pilot context. Include only known, table-safe effects. Changes apply to future requests.</p>
-      <label><input type="checkbox" data-stats ${current.sharedStats?'checked':''}> Share species, classes and calculated stats, including skills, languages and senses. Shared passive Perception overrides the cartridge score.</label>
-      <label for="ddbEffects">Active effects and abilities</label>
-      <p class="hint">Type a rule or copy one below and review it. Include the trigger, roll and consequences. Clear an effect when it ends. These notes survive updates for the same character.</p>
-      <select aria-label="Copy an effect" data-copy><option value="">Copy from character...</option>${options}</select>
-      <textarea id="ddbEffects" maxlength="4000" rows="6" placeholder="For example, when attempting a Short or Long Rest...">${esc(current.effects||'')}</textarea>
-      <div role="status" data-feedback></div>
-      <button class="btn small" data-share>Save AI-DM sharing</button></details>`;
-  }
-  function references(){
-    return [
-      ...current.inventory.filter(x=>x.equipped||x.attuned).map(x=>({...x,label:x.name+(x.attuned?' (attuned)':' (equipped)')})),
-      ...current.itemSpells.map(x=>({...x,label:x.name+(x.source?' from '+x.source:'')})),
-      ...[...current.feats,...current.features].map(x=>({...x,label:x.name}))
-    ];
-  }
-  function bindSharing(){
-    const effects=root.querySelector('#ddbEffects'),stats=root.querySelector('[data-stats]');
-    const status=root.querySelector('[data-feedback]'),button=root.querySelector('[data-share]');
-    root.querySelector('[data-copy]').onchange=e=>{
-      if(!e.target.value)return;
-      const item=references()[Number(e.target.value)];
-      e.target.value='';
-      // Decode formatting in an inert template. Never insert imported markup into the document.
-      const template=document.createElement('template');
-      template.innerHTML=item.description.replace(/<[^>]+>/g,' ');
-      const text=template.content.textContent.replace(/\s+/g,' ').trim();
-      const next=[effects.value.trim(),item.label+' - '+text].filter(Boolean).join('\n');
-      if(next.length>4000){status.textContent='Too long. Type the relevant rule instead.';return;}
-      effects.value=next;
-      status.textContent='Review before sharing.';
-    };
-    button.onclick=async()=>{
-      const controls=root.querySelectorAll('button,select,input,textarea');
-      controls.forEach(x=>x.disabled=true);
-      try{
-        const data=await call('share',{revision,sharedStats:stats.checked,effects:effects.value});
-        current=data.profile;
-        revision=data.revision;
-        render();
-        root.querySelector('.ddb-sharing').open=true;
-        root.querySelector('[data-feedback]').textContent='Sharing saved.';
-      }catch(e){
-        controls.forEach(x=>x.disabled=false);
-        status.textContent=e.message;
-      }
-    };
+  let removed=false,sharing=false,loading=false;
+  const savedSharing=()=>!!(current?.sharedStats||current?.effects);
+  function change(){
+    if(removed)return {op:'remove',revision};
+    if(preview){
+      const draft={op:'save',revision,export:selected};
+      // A legacy import may share effects alone. Refreshing its file must
+      // not expand that permission to stats without an explicit change.
+      if(preview.characterId!==current?.characterId||sharing!==savedSharing())draft.sharing=sharing;
+      return draft;
+    }
+    if(current&&sharing!==savedSharing())return {op:'toggle',revision,sharing};
+    return null;
   }
   function render(error=''){
+    const profile=removed?null:preview||current;
     const warnings=[];
     if(preview){
-      if(current&&current.characterId!==preview.characterId)warnings.push('This replaces a different D&D Beyond character.');
-      if(player.character.toLowerCase()!==preview.name.toLowerCase())warnings.push('The names differ. Your table name will stay the same.');
-      if(current?.sharedStats&&current.characterId===preview.characterId)warnings.push('Saving updates the stats shared with the AI-DM. Review your active effects separately.');
+      if(current&&current.characterId!==preview.characterId)warnings.push('This replaces a different character.');
+      if(player.character.toLowerCase()!==preview.name.toLowerCase())warnings.push('The import will not rename your character.');
       if(current&&Date.parse(current.exportedAt)>Date.parse(preview.exportedAt))warnings.push('This export is older than your saved copy.');
       if(!preview.exportedAt)warnings.push('This export has no timestamp.');
-      if(Object.keys(preview.stats.abilityScores).length<6)warnings.push('Final ability scores are missing. Export with version 3.6.2 or later to include them.');
-      if(Object.keys(preview.stats.skills).length<18||Object.keys(preview.stats.savingThrows).length<6)
-        warnings.push('Some calculated values are unavailable. Try exporting with the full sheet visible.');
+      if(Object.keys(preview.stats.abilityScores).length<6||Object.keys(preview.stats.skills).length<18||Object.keys(preview.stats.savingThrows).length<6)
+        warnings.push('Some stats are missing. Export with the full sheet visible using version 3.6.2 or later.');
     }
-    root.innerHTML=`<h4>D&amp;D Beyond (optional)</h4>
-      <p class="hint">Import a Character JSON for this save. The host reads the file and keeps selected character details. Only the details you choose below are shared with the AI-DM.</p>
-      ${current?summary(current):''}
-      ${current&&!preview?sharing():''}
-      ${preview?'<h4>Import preview</h4>'+summary(preview):''}
+    const notes=current&&profile?.characterId===current.characterId&&(current.effects||current.inactiveEffects);
+    root.innerHTML=`<h4>D&amp;D Beyond</h4>
+      ${profile?(preview?'<span class="hint">Import preview</span><br>':'')+summary(profile):''}
+      ${removed?'<p>Import will be removed when you save.</p>':''}
       <div role="status" class="binding-issue">${esc(error||warnings.join(' '))}</div>
       <input hidden type="file" accept=".json,application/json">
-      <div class="actions">${preview?'<button class="btn small" data-cancel>Discard preview</button><button class="btn primary" data-save>Save import</button>':
-      (current?'<button class="btn small warn" data-remove>Remove import</button>':'')+
-      '<button class="btn small" data-pick>'+(current?'Update character':'Import character')+'</button>'}</div>`;
+      <div class="actions">
+        ${removed||preview?'<button class="btn small" data-undo>Undo</button>':current?'<button class="btn small warn" data-remove>Remove import</button>':''}
+        <button class="btn small" data-pick>${preview?'Choose another file':profile?'Update character':'Import character'}</button>
+      </div>
+      ${profile?`<label class="options-row ddb-sharing"><span class="options-text"><span class="options-name">AI-DM sharing</span>
+      <span class="options-hint">Share species, classes and stats${notes?' plus saved effects':''} for narration and public answers. Inventory stays private.</span></span>
+      <span data-state>${sharing?'On':'Off'}</span><input class="options-switch" type="checkbox" role="switch" aria-label="AI-DM sharing" data-stats ${sharing?'checked':''}></label>
+      ${notes?`<details><summary>Saved effects</summary><p>${esc(notes)}</p></details>`:''}`:''}`;
     const find=selector=>root.querySelector(selector);
-    if(preview){
-      find('[data-cancel]').onclick=()=>{preview=selected=null;render();};
-      find('[data-save]').onclick=()=>run('save');
-    }else{
-      if(current)bindSharing();
-      const picker=find('input[type=file]');
-      find('[data-pick]').onclick=()=>picker.click();
-      picker.onchange=()=>{if(picker.files[0])run('preview',picker.files[0]);};
-      if(current)find('[data-remove]').onclick=()=>{
-        if(confirm('Remove imported details for '+current.name+' from this save?'))run('remove');
-      };
-    }
+    if(profile)find('[data-stats]').onchange=e=>{
+      sharing=e.target.checked;
+      find('[data-state]').textContent=sharing?'On':'Off';
+    };
+    if(find('[data-remove]'))find('[data-remove]').onclick=()=>{removed=true;render();};
+    if(find('[data-undo]'))find('[data-undo]').onclick=()=>{
+      removed=false;preview=selected=null;sharing=savedSharing();render();
+    };
+    const picker=find('input[type=file]');
+    find('[data-pick]').onclick=()=>picker.click();
+    picker.onchange=()=>{if(picker.files[0])load(picker.files[0]);};
   }
-  async function run(op,file){
+  async function load(file){
+    loading=true;
     root.textContent='Reading character information...';
     try{
       if(file){
         if(file.size>8*1024*1024)throw Error('Choose a character JSON under 8 MB.');
-        selected=JSON.parse(await file.text());
-      }
-      const data=await call(op,{revision,export:selected||undefined});
-      if(op==='preview')preview=data.profile;
-      else{
-        current=data.profile;
-        revision=data.revision;
-        selected=preview=null;
+        const raw=JSON.parse(await file.text());
+        const data=await call('preview',{export:raw});
+        const prior=preview||current;
+        if(prior?.characterId!==data.profile.characterId)
+          sharing=current?.characterId===data.profile.characterId?savedSharing():true;
+        preview=data.profile;selected=raw;removed=false;
+      }else{
+        const data=await call('read');
+        current=data.profile;revision=data.revision;sharing=savedSharing();
       }
       render();
     }catch(e){
-      if(op==='read'){
-        root.textContent=e.message;
-        return;
-      }
-      if(!preview)selected=null;
-      render(e instanceof SyntaxError?'Choose a valid Character JSON file.':e.message);
-    }
+      if(file)render(e instanceof SyntaxError?'Choose a valid Character JSON file.':e.message);
+      else root.textContent=e.message;
+    }finally{loading=false;}
   }
-  run('read');
+  load();
+  return {change,get loading(){return loading;}};
 }

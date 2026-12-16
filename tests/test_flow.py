@@ -1422,6 +1422,38 @@ Flyman block.
         call('remove', revision=saved['revision'])
         self.assertIsNone(call('read')['profile'])
 
+    def test_profile_saves_together_and_rolls_back_stale_import(self):
+        url = '/api/saves/' + self.ready_save()
+        before = self.api(url)
+        pid = before['players'][0]['id']
+        base = url + '/players/' + pid
+        raw = {'data': {'id': 9, 'name': 'Example', 'inventory': [], 'race': {'fullName': 'Human'},
+                        'classes': [{'level': 2, 'definition': {'name': 'Rogue'}}]},
+               'sheetSnapshot': {'passivePerception': 19}}
+        change = {'op': 'save', 'export': raw, 'revision': None, 'sharing': True}
+        payload = {'playerId': pid, 'character': 'New Name', 'import': change}
+        saved = self.api(base + '/profile', payload)
+        self.assertEqual(saved['players'][0]['character'], 'New Name')
+        self.assertEqual(saved['messages'], before['messages'])
+        self.assertNotIn('passivePerception', str(saved['players']))
+        read = lambda: self.api(base + '/ddb', {'playerId': pid, 'op': 'read'})
+        self.assertTrue(read()['profile']['sharedStats'])
+        payload['character'] = 'Stale Name'
+        self.assertIn('changed', self.api_error(base + '/profile', payload)['error'])
+        self.assertEqual(self.api(url)['players'][0]['character'], 'New Name')
+        legacy = self.api(base + '/ddb', dict(playerId=pid, op='share', revision=read()['revision'],
+                                                sharedStats=True, effects='Special effect'))
+        off = {'op': 'toggle', 'sharing': False, 'revision': legacy['revision']}
+        self.api(base + '/profile', {'playerId': pid, 'import': off})
+        self.assertFalse(read()['profile']['sharedStats'])
+        self.assertNotIn('Special effect', str(self.api(url + '/context')))
+        self.api(base + '/profile', {'playerId': pid, 'import': dict(change, sharing=False, revision=read()['revision'])})
+        self.assertFalse(read()['profile']['sharedStats'])
+        self.api(base + '/profile', {'playerId': pid, 'import': dict(off, sharing=True, revision=read()['revision'])})
+        self.assertEqual(read()['profile']['effects'], 'Special effect')
+        self.api(base + '/profile', {'playerId': pid, 'import': dict(op='remove', revision=read()['revision'])})
+        self.assertIsNone(read()['profile'])
+
     def test_player_portrait_upload_persists_without_changing_play(self):
         save_id = self.ready_save()
         before = self.api(f'/api/saves/{save_id}')

@@ -777,6 +777,46 @@ def start_session(conn, save_id):
     conn.execute('UPDATE saves SET updated_at=? WHERE id=?', (utc(), save_id))
 
 
+def save_profile(conn, save_id, player_id, payload):
+    player = require_player(snapshot(conn, save_id), player_id)
+    if payload.get('playerId') != player_id:
+        raise ValueError('You can rename only your own character')
+    if 'character' in payload:
+        name = ' '.join(str(payload.get('character') or '').split())
+        if not name or len(name) > MAX_CHARACTER_NAME:
+            raise ValueError(f'Enter a character name of 1 to {MAX_CHARACTER_NAME} characters')
+        if name != player['character']:
+            session = active_session(conn, save_id)
+            if not session:
+                raise ValueError('Start a session before renaming a character')
+            stamp = utc()
+            conn.execute('UPDATE players SET character=? WHERE id=?', (name, player_id))
+            # Sent messages keep the name they were spoken under; this
+            # shared line records the reveal for the table and the AI-DM.
+            conn.execute('INSERT INTO session_events (save_id,session_id,player_id,kind,body,created_at) VALUES (?,?,?,?,?,?)',
+                         (save_id, session['id'], player_id, 'character_rename',
+                          f"{player['character']} is now known as {name}.", stamp))
+            conn.execute('UPDATE saves SET updated_at=? WHERE id=?', (stamp, save_id))
+    if 'portrait' in payload:
+        portrait = payload['portrait']
+        if not isinstance(portrait, dict):
+            raise ValueError('Choose a portrait image')
+        if portrait.get('remove') is True:
+            conn.execute('DELETE FROM player_portraits WHERE player_id=? AND save_id=?', (player_id, save_id))
+        else:
+            mime, image = uploaded_image(portrait, 'Portrait')
+            conn.execute('''INSERT INTO player_portraits (player_id,save_id,mime,image,updated_at)
+                            VALUES (?,?,?,?,?) ON CONFLICT(player_id) DO UPDATE SET
+                            mime=excluded.mime,image=excluded.image,updated_at=excluded.updated_at''',
+                         (player_id, save_id, mime, image, utc()))
+        conn.execute('UPDATE saves SET updated_at=? WHERE id=?', (utc(), save_id))
+    if 'import' in payload:
+        change = payload['import']
+        if not isinstance(change, dict) or change.get('op') not in ('save', 'toggle', 'remove'):
+            raise ValueError('Choose a character import action')
+        character_imports.handle(conn, save_id, player_id, {**change, 'playerId': player_id}, utc())
+
+
 def require_player(state, player_id):
     player = next((item for item in state['players'] if item['id'] == player_id), None)
     if not player:
@@ -2694,44 +2734,17 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError('Choose a player in this save')
                     mime, image = uploaded_image(payload, 'Token')
                     return self.respond({'id': table_map.add_image(conn, save_id, payload['playerId'], mime, image, utc())})
-                if len(parts) == 6 and parts[:2] == ['api', 'saves'] and parts[3] == 'players' and parts[5] == 'portrait':
-                    save_id, player_id = parts[2], parts[4]
-                    if not conn.execute('SELECT 1 FROM players WHERE id=? AND save_id=?', (player_id, save_id)).fetchone():
-                        raise ValueError('Choose a player in this save')
-                    if payload.get('remove') is True:
-                        conn.execute('DELETE FROM player_portraits WHERE player_id=? AND save_id=?', (player_id, save_id))
-                    else:
-                        mime, image = uploaded_image(payload, 'Portrait')
-                        conn.execute('''INSERT INTO player_portraits (player_id,save_id,mime,image,updated_at)
-                                        VALUES (?,?,?,?,?) ON CONFLICT(player_id) DO UPDATE SET
-                                        mime=excluded.mime,image=excluded.image,updated_at=excluded.updated_at''',
-                                     (player_id, save_id, mime, image, utc()))
-                    conn.execute('UPDATE saves SET updated_at=? WHERE id=?', (utc(), save_id))
-                    return self.respond(snapshot(conn, save_id))
-                if len(parts) == 6 and parts[:2] == ['api', 'saves'] and parts[3] == 'players' and parts[5] == 'ddb':
-                    return self.respond(character_imports.handle(conn, parts[2], parts[4], payload, utc()))
-                if len(parts) == 6 and parts[:2] == ['api', 'saves'] and parts[3] == 'players' and parts[5] == 'character':
-                    save_id, player_id = parts[2], parts[4]
-                    player = require_player(snapshot(conn, save_id), player_id)
-                    # Players rename only their own character, like portraits.
-                    if payload.get('playerId') != player_id:
-                        raise ValueError('You can rename only your own character')
-                    name = ' '.join(str(payload.get('character') or '').split())
-                    if not name or len(name) > MAX_CHARACTER_NAME:
-                        raise ValueError(f'Enter a character name of 1 to {MAX_CHARACTER_NAME} characters')
-                    if name != player['character']:
-                        session = active_session(conn, save_id)
-                        if not session:
-                            raise ValueError('Start a session before renaming a character')
-                        stamp = utc()
-                        conn.execute('UPDATE players SET character=? WHERE id=?', (name, player_id))
-                        # Sent messages keep the name they were spoken under; this
-                        # shared line records the reveal for the table and the AI-DM.
-                        conn.execute('INSERT INTO session_events (save_id,session_id,player_id,kind,body,created_at) VALUES (?,?,?,?,?,?)',
-                                     (save_id, session['id'], player_id, 'character_rename',
-                                      f"{player['character']} is now known as {name}.", stamp))
-                        conn.execute('UPDATE saves SET updated_at=? WHERE id=?', (stamp, save_id))
-                    return self.respond(snapshot(conn, save_id))
+                if len(parts) == 6 and parts[:2] == ['api', 'saves'] and parts[3] == 'players':
+                    save_id, player_id, section = parts[2], parts[4], parts[5]
+                    if section == 'ddb':
+                        return self.respond(character_imports.handle(conn, save_id, player_id, payload, utc()))
+                    if section in ('portrait', 'character', 'profile'):
+                        if section == 'portrait':
+                            payload = {'playerId': player_id, 'portrait': payload}
+                        elif section == 'character':
+                            payload = {'playerId': payload.get('playerId'), 'character': payload.get('character')}
+                        save_profile(conn, save_id, player_id, payload)
+                        return self.respond(snapshot(conn, save_id))
                 if path == '/api/cartridges':
                     files, raw = unpack_payload(payload)
                     info = inspect_cartridge(files)
