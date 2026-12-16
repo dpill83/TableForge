@@ -3510,9 +3510,36 @@
   // Image model and quality, remembered per browser. The model list comes from the server,
   // which asks the provider which image models this API key can use.
   const SCENE_QUALITIES=[['low','Low'],['medium','Medium'],['high','High']];
+  // Use cases from the OpenAI image prompting guide. The provider still determines availability.
+  // https://developers.openai.com/api/docs/guides/image-prompting?model=gpt-image-2.6
+  const SCENE_MODEL_GUIDE=new Map([
+    ['gpt-image-2.6-flare',['Latest generation','Quick scenes','Choose Flare when you want an illustration quickly during play.']],
+    ['gpt-image-2.6-sunburst',['Latest generation','Best for detail','Choose Sunburst for intricate scenes, precise composition, or careful edits to a room image.']],
+    ['gpt-image-2.5-flare',['Earlier generations','Everyday scenes','A good everyday choice with image quality comparable to GPT Image 2.']],
+    ['gpt-image-2.5-sunburst',['Earlier generations','Detailed scenes','The detail-focused 2.5 model for complex scenes or edits that need precision.']],
+    ['gpt-image-2',['Earlier generations','General purpose','An earlier general-purpose model for scene generation and editing.']],
+  ]);
+  const SCENE_MODEL_SNAPSHOT=/-\d{4}-\d{2}-\d{2}$/;
   const sceneOutputKey=name=>'tableforge.sceneImage.'+name;
   const scenePreference=name=>{try{return localStorage.getItem(sceneOutputKey(name));}catch{return null;}};
   const setScenePreference=(name,value)=>{try{localStorage.setItem(sceneOutputKey(name),value);}catch{/* Not remembered. */}};
+  const sceneModelOptions=result=>{
+    const groups=new Map(['Latest generation','Earlier generations','Other models','Dated snapshots'].map(label=>[label,[]]));
+    for(const model of result.models){
+      const snapshot=SCENE_MODEL_SNAPSHOT.test(model);
+      const [group,role]=SCENE_MODEL_GUIDE.get(model)||[];
+      const label=model+(role?` · ${role}`:'')+(model===result.default?' (default)':'');
+      groups.get(snapshot?'Dated snapshots':group||'Other models').push(`<option value="${esc(model)}">${esc(label)}</option>`);
+    }
+    return [...groups].filter(([,options])=>options.length).map(([label,options])=>
+      `<optgroup label="${label}">${options.join('')}</optgroup>`).join('');
+  };
+  const syncSceneModelHint=()=>{
+    const model=$('sceneModel').value;
+    const base=model.replace(SCENE_MODEL_SNAPSHOT,'');
+    const description=SCENE_MODEL_GUIDE.get(base)?.[2]||'';
+    $('sceneModelHint').textContent=base!==model?`Pinned to a specific model version. ${description}`.trim():description;
+  };
   let sceneModelList=null;
   const loadSceneModels=async dialog=>{
     try{
@@ -3660,7 +3687,15 @@
           <div id="sceneDrafts" class="illustrate-drafts hidden"></div>
           <div id="sceneFailures"></div>
           <p id="sceneImageError" class="binding-issue illustrate-hint" role="alert"></p>
-          <footer class="illustrate-foot"><div class="illustrate-output"><label>Model<select id="sceneModel"><option value="">Loading…</option></select></label><label>Quality<select id="sceneQuality">${SCENE_QUALITIES.map(([id,label])=>`<option value="${id}">${label}</option>`).join('')}</select></label><label class="illustrate-autoshare"><input type="checkbox" id="sceneAutoShare">Auto share when ready</label></div><p id="sceneImageStatus" role="status" aria-live="polite"></p><div id="sceneActions" class="illustrate-actions"></div></footer>
+          <footer class="illustrate-foot">
+            <div class="illustrate-output">
+              <label class="illustrate-model">Model<select id="sceneModel" aria-describedby="sceneModelHint"><option value="">Loading…</option></select></label>
+              <span id="sceneModelHint" class="illustrate-meta" aria-live="polite"></span>
+              <label>Quality<select id="sceneQuality">${SCENE_QUALITIES.map(([id,label])=>`<option value="${id}">${label}</option>`).join('')}</select></label>
+              <label class="illustrate-autoshare"><input type="checkbox" id="sceneAutoShare">Auto share when ready</label>
+            </div>
+            <p id="sceneImageStatus" role="status" aria-live="polite"></p><div id="sceneActions" class="illustrate-actions"></div>
+          </footer>
         </div>
       </div></div>`,'illustrate');
     const sourceBox=$('sceneSourceText');
@@ -3698,7 +3733,10 @@
     $('sceneQuality').onchange=()=>{setScenePreference('quality',$('sceneQuality').value);dialog.rendered=null;syncSceneSettings(dialog);};
     $('sceneAutoShare').checked=scenePreference('autoShare')!=='off';
     $('sceneAutoShare').onchange=()=>setScenePreference('autoShare',$('sceneAutoShare').checked?'on':'off');
-    $('sceneModel').onchange=()=>{if($('sceneModel').value)setScenePreference('model',$('sceneModel').value);};
+    $('sceneModel').onchange=()=>{
+      if($('sceneModel').value)setScenePreference('model',$('sceneModel').value);
+      syncSceneModelHint();
+    };
     syncSceneSettings(dialog);
     loadSceneReferences(dialog);
     loadSceneModels(dialog);
