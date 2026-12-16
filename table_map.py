@@ -269,8 +269,8 @@ def _corners(raw, shape):
 
 
 def _drawing(raw, pilot):
-    """Validate a new drawing's shape, corners and color."""
-    if not isinstance(raw, dict) or set(raw) != {'shape', 'points', 'color'} or raw['shape'] not in DRAWINGS:
+    """Validate a new drawing's geometry and style."""
+    if not isinstance(raw, dict) or set(raw) - {'opacity'} != {'shape', 'points', 'color'} or raw['shape'] not in DRAWINGS:
         raise ValueError('Choose a rectangle or a polygon')
     if raw['color'] not in (*COLORS, FOG):
         raise ValueError('Choose a color from the list')
@@ -285,7 +285,7 @@ def _drawing(raw, pilot):
         points = [[min(left, right), min(top, bottom)], [max(left, right), max(top, bottom)]]
     elif abs(sum(x1 * y2 - x2 * y1 for (x1, y1), (x2, y2) in zip(points, points[1:] + points[:1]))) < 1e-6:
         raise ValueError('That outline is too small to see')
-    return {'shape': raw['shape'], 'points': points, 'color': raw['color'], 'locked': False}
+    return {'shape': raw['shape'], 'points': points, 'color': raw['color'], 'locked': False, **_fill_opacity(raw)}
 
 
 def _middle(points):
@@ -370,6 +370,12 @@ def _within(value, low, high, message):
     return value
 
 
+def _fill_opacity(props):
+    if 'opacity' not in props:
+        return {}
+    return {'opacity': _within(props['opacity'], 0, 1, 'Choose a fill opacity from 0% to 100%')}
+
+
 def _calibrate(conn, save_id, asset_id, payload):
     """Record, or forget, where a map's squares fall and how many feet one covers."""
     grid = payload.get('grid')
@@ -435,13 +441,14 @@ def _shape(conn, save_id, asset_id, player_id, payload, stamp):
         raise ValueError('Set the grid on this map first')
     x, y = _coordinate(payload.get('x')), _coordinate(payload.get('y'))
     raw = payload.get('props')
-    if not isinstance(raw, dict) or set(raw) != {'shape', 'feet', 'angle', 'color'} or raw['shape'] not in SHAPES:
+    if not isinstance(raw, dict) or set(raw) - {'opacity'} != {'shape', 'feet', 'angle', 'color'} or raw['shape'] not in SHAPES:
         raise ValueError('Choose a circle, cone, line or square')
     if raw['color'] not in COLORS:
         raise ValueError('Choose a color from the list')
     props = {'shape': raw['shape'], 'color': raw['color'],
              'feet': _within(raw['feet'], SHORTEST_FEET, LONGEST_FEET, 'A shape runs 1 to 1000 feet'),
-             'angle': _within(raw['angle'], -360, 360, 'Choose a direction for the shape'), 'locked': False}
+             'angle': _within(raw['angle'], -360, 360, 'Choose a direction for the shape'), 'locked': False,
+             **_fill_opacity(raw)}
     _require_room(conn, save_id, asset_id)
     _insert(conn, save_id, asset_id, object_id, SHAPE, x, y, props, player_id, stamp)
     touch(conn, save_id)
@@ -563,13 +570,17 @@ def mark_token(conn, row, changes, player_id, stamp):
         touch(conn, row['save_id'])
 
 
-def _reshape(conn, row, player_id, payload, stamp):
-    """Resize, turn, recolor, attach or detach a placed area. Its start moves like any other object."""
+def _reshape(conn, row, player_id, payload, stamp, pilot):
+    """Edit a placed area or a drawing's fill opacity."""
     if row['removed_at']:
         raise ValueError('That area was removed from the map')
+    _require_pilot_for(row, pilot, 'edit')
     raw = payload.get('props')
-    if not isinstance(raw, dict) or not raw or set(raw) - {'feet', 'angle', 'color', 'attachedTo'}:
-        raise ValueError('An area changes in size, direction, color or attachment')
+    allowed = {'opacity'} if row['kind'] == DRAWING else {'feet', 'angle', 'color', 'attachedTo', 'opacity'}
+    if not isinstance(raw, dict) or not raw or set(raw) - allowed:
+        raise ValueError('A drawing changes in fill opacity' if row['kind'] == DRAWING else
+                         'An area changes in size, direction, color, fill opacity or attachment')
+    _fill_opacity(raw)
     if raw.get('attachedTo') is not None:
         # An area rides along with a creature or character on the same map.
         token = isinstance(raw['attachedTo'], str) and _find(conn, row['save_id'], row['asset_id'], raw['attachedTo'])
@@ -594,10 +605,10 @@ def _reshape(conn, row, player_id, payload, stamp):
     mark_token(conn, row, raw, player_id, stamp)
 
 
-def _edit(conn, save_id, asset_id, player_id, payload, stamp):
+def _edit(conn, save_id, asset_id, player_id, payload, stamp, pilot):
     row = _find(conn, save_id, asset_id, payload.get('objectId'))
-    if row and row['kind'] == SHAPE:
-        return _reshape(conn, row, player_id, payload, stamp)
+    if row and row['kind'] in (SHAPE, DRAWING):
+        return _reshape(conn, row, player_id, payload, stamp, pilot)
     if not row or row['kind'] != CHARACTER or row['removed_at']:
         row = _marker(conn, save_id, asset_id, payload.get('objectId'))
     changes = _props(payload.get('props'))
@@ -866,7 +877,7 @@ def update(conn, save_id, player_id, session_id, payload, stamp, pilot=False):
     elif op == 'create':
         _create(conn, save_id, asset_id, player_id, payload, stamp)
     elif op == 'update':
-        _edit(conn, save_id, asset_id, player_id, payload, stamp)
+        _edit(conn, save_id, asset_id, player_id, payload, stamp, pilot)
     elif op == 'duplicate':
         _duplicate(conn, save_id, asset_id, player_id, payload, stamp)
     elif op in ('remove', 'restore'):
