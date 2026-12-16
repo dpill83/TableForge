@@ -131,6 +131,7 @@ class SceneImageFlowTest(unittest.TestCase):
 
     def test_in_flight_request_does_not_block_play_and_keeps_source(self):
         before = self.prepare()
+        self.assertFalse(before['sceneImageGenerating'])
         started, release = threading.Event(), threading.Event()
         results = []
         def slow(prompt, model, quality=None):
@@ -143,6 +144,9 @@ class SceneImageFlowTest(unittest.TestCase):
             thread.start()
             try:
                 self.assertTrue(started.wait(3))
+                during = self.api(f'/api/saves/{self.save_id}')
+                self.assertTrue(during['sceneImageGenerating'])
+                self.assertEqual(during['images'], before['images'])
                 duplicate = dict(self.payload, requestId=str(uuid.uuid4()))
                 self.assertIn('already generating', self.api_error(self.image_path, duplicate)['error'])
                 self.api(f'/api/saves/{self.save_id}/messages', {'playerId': self.player, 'text': 'I step inside.'})
@@ -153,6 +157,7 @@ class SceneImageFlowTest(unittest.TestCase):
                 release.set()
                 thread.join(5)
         self.assertFalse(thread.is_alive())
+        self.assertFalse(self.api(f'/api/saves/{self.save_id}')['sceneImageGenerating'])
         image = results[0]['images'][0]
         self.assertEqual(image['source_message_id'], self.payload['sourceMessageId'])
         self.api(self.image_path+'/'+image['id']+'/share', self.payload)

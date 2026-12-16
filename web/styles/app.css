@@ -433,6 +433,7 @@ body.sidebar-dragging iframe{pointer-events:none}
 }
 .typing-indicator strong{font-style:normal;color:var(--text)}
 .typing-indicator.ai strong{color:#d8c19d}
+#sceneImageIndicator:empty{min-height:0;padding:0}
 .typing-dots{display:inline-block;min-width:1.5em}
 .message{
   display:grid;grid-template-columns:42px minmax(0,1fr);gap:12px;

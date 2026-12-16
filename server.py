@@ -914,6 +914,9 @@ def snapshot(conn, save_id, pilot_player_id=None):
             'SELECT id,category,title,body,created_by,created_at,updated_by,updated_at,revision,client_key FROM party_notes '
             'WHERE save_id=? AND removed_at IS NULL ORDER BY category, title COLLATE NOCASE, id', (save_id,))],
         'activity': activity(save_id),
+        'sceneImageGenerating': conn.execute(
+            "SELECT 1 FROM scene_images WHERE save_id=? AND status='generating'", (save_id,)
+        ).fetchone() is not None,
         'mapAdditions': True,
         'attachments': [{'id': row['id'], 'messageId': row['message_id'], 'mime': row['mime'], 'position': row['position'],
                          'inMaps': row['id'] in shared_maps}

@@ -670,6 +670,12 @@
   const renderActivity=()=>{
     refreshChoiceButtons();
     const s=state.save,el=$('typingIndicator');if(!s||!el)return;
+    const sceneImageIndicator=$('sceneImageIndicator');
+    const sceneImageText=s.sceneImageGenerating?'Scene image incoming':'';
+    if(sceneImageIndicator&&sceneImageIndicator.dataset.text!==sceneImageText){
+      sceneImageIndicator.dataset.text=sceneImageText;
+      sceneImageIndicator.innerHTML=sceneImageText?`<strong>${esc(sceneImageText)}</strong> ${dots()}`:'';
+    }
     const names=s.players.filter(p=>p.id!==state.identity&&s.activity?.typing?.includes(p.id)).map(p=>p.character);
     const live=currentNarration();
     // An Advance past the normal context cap waits for an automatic summary first.
@@ -4600,7 +4606,9 @@
       const reactionsChanged=JSON.stringify(next.reactions)!==JSON.stringify(state.save.reactions);
       if(next.save.updated_at!==state.save.save.updated_at){state.save=next;render();}
       else if(reactionsChanged){state.save.reactions=next.reactions;state.save.activity=next.activity;render();}
-      else if(JSON.stringify(next.activity)!==JSON.stringify(state.save.activity)){state.save.activity=next.activity;render();}
+      else if(next.sceneImageGenerating!==state.save.sceneImageGenerating||JSON.stringify(next.activity)!==JSON.stringify(state.save.activity)){
+        state.save.sceneImageGenerating=next.sceneImageGenerating;state.save.activity=next.activity;render();
+      }
       syncCombatDialog();
     }catch(error){
       if(error.code==='save_unavailable'&&state.save?.save.id===saveId){
