@@ -64,6 +64,28 @@ def normalize(raw):
         raise ValueError('Choose a valid D&D Beyond Character JSON export.') from None
 
 
+def sharing_enabled(profile):
+    return bool(profile.get('sharedStats') or profile.get('effects'))
+
+
+def portrait_status(profile):
+    """Summarize a saved import for the shared player snapshot."""
+    status = {'imported': True, 'sharingEnabled': sharing_enabled(profile),
+              'exportedAt': profile.get('exportedAt')}
+    if profile.get('sharedStats'):
+        species = profile.get('species')
+        if species:
+            status['species'] = species
+        classes = [
+            {'name': cls['name'], 'level': cls['level']}
+            for cls in (profile.get('classes') or [])
+            if cls.get('name') and type(cls.get('level')) is int
+        ]
+        if classes:
+            status['classes'] = classes
+    return status
+
+
 def shared(conn, state):
     """Use the saved assignment, even when the sheet and table names differ."""
     profiles = {row['player_id']: json.loads(row['profile']) for row in conn.execute(
@@ -71,7 +93,7 @@ def shared(conn, state):
     result = {}
     for player in state['players']:
         profile = profiles.get(player['id'], {})
-        if not (profile.get('sharedStats') or profile.get('effects')):
+        if not sharing_enabled(profile):
             continue
         info = {'character': player['character']}
         if profile.get('sharedStats'):

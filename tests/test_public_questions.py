@@ -103,7 +103,9 @@ class PublicQuestionsTest(unittest.TestCase):
                 self.assertNotIn(private, str(messages))
         self.assertIn('never triggers', str(ooc))
         self.assertIn('wait for the human result', str(preview))
-        self.assertEqual(before['players'], after['players'])
+        approved = {'imported': True, 'sharingEnabled': True, 'exportedAt': None, 'species': 'Human',
+                    'classes': [{'name': 'Rogue', 'level': 4}]}
+        self.assertEqual(after['players'], [before['players'][0], {**before['players'][1], 'characterImport': approved}])
         self.assertEqual(before['save']['beat'], after['save']['beat'])
         raw['data']['inventory'] = []
         saved = self.api(route, dict(playerId=second, op='save', export=raw, revision=shared['revision']))

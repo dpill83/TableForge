@@ -570,8 +570,31 @@ body.sidebar-dragging iframe{pointer-events:none}
 .party-avatar{width:34px;height:34px;border-radius:8px;background:#1c2128;border:1px solid var(--border);display:grid;place-items:center;font-weight:800}
 .portrait-button{position:relative;padding:0;border:0;background:none;color:inherit;cursor:pointer;border-radius:8px}
 .portrait-button::after{content:'✎';position:absolute;right:-4px;bottom:-4px;width:16px;height:16px;border:1px solid var(--border2);border-radius:50%;background:#1b2530;color:var(--blue);display:grid;place-items:center;font-size:11px;line-height:1}
-.portrait-button:hover .party-avatar,.portrait-button:focus-visible .party-avatar{border-color:var(--accent2)}
+.portrait-button:is(:hover,:focus-visible) .party-avatar:not(.imported-portrait){border-color:var(--accent2)}
 .portrait-button:focus-visible{outline:2px solid var(--accent2);outline-offset:3px}
+.imported-portrait{
+  --sheet-shine:#f0f4f7;--sheet-metal:#a4b0bd;--sheet-shadow:#535e6c;--sheet-ink:#232b35;
+  --portrait-inner-radius:9px;--portrait-bg:#1a1e25;
+  overflow:visible;border-color:transparent;
+  background:linear-gradient(var(--portrait-bg),var(--portrait-bg)) padding-box,
+    linear-gradient(140deg,var(--sheet-shine),var(--sheet-shadow) 44%,var(--sheet-metal) 75%,var(--sheet-shine)) border-box;
+}
+.party-avatar.imported-portrait{--portrait-inner-radius:7px;--portrait-bg:#1c2128}
+.imported-portrait.shared-sheet{
+  --sheet-shine:#ffe7a4;--sheet-metal:#d5a753;--sheet-shadow:#805424;--sheet-ink:#3e2917;
+}
+.imported-portrait img{clip-path:inset(0 round var(--portrait-inner-radius))}
+.sheet-badge{
+  position:absolute;right:-4px;bottom:-4px;z-index:1;
+  display:grid;place-items:center;width:18px;height:18px;border-radius:5px;
+  border:1px solid var(--sheet-metal);background:#19191d;box-shadow:0 1px 3px #000a;
+}
+.sheet-badge svg{
+  width:14px;height:14px;fill:none;stroke:var(--sheet-ink);
+  stroke-width:1;stroke-linecap:round;stroke-linejoin:round;
+}
+.sheet-badge .sheet-scroll{fill:var(--sheet-shine)}
+.portrait-button:has(.imported-portrait)::after{top:-4px;bottom:auto}
 .party-name{min-width:0;flex:1}
 .party-name strong{display:block;font-size:13px}.party-name span{display:block;font-size:11px;color:var(--muted)}
 .party-name strong,.party-name span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
