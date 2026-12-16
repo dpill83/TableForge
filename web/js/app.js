@@ -11,7 +11,35 @@
       : date.toLocaleString([], {month:'short', day:'numeric', ...(date.getFullYear() !== now.getFullYear() ? {year:'numeric'} : {}), hour:'numeric', minute:'2-digit'});
     return `<time class="time" datetime="${esc(value)}" title="${esc(date.toLocaleString([], {dateStyle:'full', timeStyle:'short'}))}">${esc(label)}</time>`;
   };
-  const avatar = (player, className, fallback) => `<div class="${className}">${esc(fallback ?? player?.character?.[0] ?? '?')}${player?.portraitUrl?`<img src="${esc(player.portraitUrl)}" alt="">`:''}</div>`;
+  const importTooltip = info => {
+    const classes = info.classes || [];
+    const level = classes.reduce((sum, cls) => sum + cls.level, 0);
+    const classLine = classes.map(cls => classes.length > 1 ? cls.name + ' ' + cls.level : cls.name).join(' / ');
+    const character = [level ? 'Level ' + level : '', info.species, classLine].filter(Boolean).join(' ');
+    const date = info.exportedAt && new Date(info.exportedAt);
+    const exported = date && !Number.isNaN(date.getTime())
+      ? 'Exported ' + date.toLocaleDateString([], {dateStyle:'long'}) : 'Export date unavailable';
+    return ['Character Sheet Imported', character, exported,
+      'AI-DM sharing ' + (info.sharingEnabled ? 'enabled' : 'disabled')].filter(Boolean);
+  };
+  const avatar = (player, className, fallback, showImport = false) => {
+    const info = showImport && player?.characterImport?.imported ? player.characterImport : null;
+    const appearance = info ? ' imported-portrait' + (info.sharingEnabled ? ' shared-sheet' : '') : '';
+    const lines = info ? importTooltip(info) : [];
+    const badge = info ? `<span class="sheet-badge" role="img" aria-label="${esc(lines.join('. '))}" title="${esc(lines.join('\n'))}"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+      <path class="sheet-scroll" d="M4.5 2h7.8a1.7 1.7 0 0 1 0 3.4h-1v6.1A2.5 2.5 0 0 1 8.8 14H3.9a1.9 1.9 0 0 1 0-3.8h.6V2z"/>
+      <path d="M4.5 10.2h4.3a1.9 1.9 0 0 0 0 3.8M11.3 5.4V3.6c0-.8.4-1.6 1-1.6M6.1 5.6h3.1m-3.1 2h3.1"/>
+    </svg></span>` : '';
+    return `<div class="${className}${appearance}">${esc(fallback ?? player?.character?.[0] ?? '?')}${player?.portraitUrl?`<img src="${esc(player.portraitUrl)}" alt="">`:''}${badge}</div>`;
+  };
+  const partyPortrait = player => {
+    const portrait = avatar(player, 'party-avatar', undefined, true);
+    if (player.id !== state.identity) return portrait;
+    const label = esc('Edit ' + player.character + ' name and portrait');
+    const info = player.characterImport;
+    const description = info?.imported ? ` aria-description="${esc(importTooltip(info).join('. '))}"` : '';
+    return `<button class="portrait-button" type="button" title="${label}" aria-label="${label}"${description}>${portrait}</button>`;
+  };
   const screens = [...document.querySelectorAll('.screen')];
   const state = {cartridge:null, save:null, identity:sessionStorage.getItem('tableforge-player'), pilot:false, draft:null, pendingImages:[], locations:[], generating:false, asking:false, updating:false, bindingRequest:0,composerMode:'ic',publicSending:false};
   const combatPending=()=>state.save?.save.mode==='combat'||!!(state.save?.combat&&state.save.combat.phase!=='complete');
@@ -2127,7 +2155,7 @@
     renderNarration();
     restoreTableMap();syncCombatLayout();syncTableMap();renderTurns();
     $('play').querySelector('.top-title strong').textContent=s.cartridge.title;
-    $('partyList').innerHTML=s.players.map(p=>`<div class="party-card" style="${p.id===state.identity?'border-color:var(--accent2)':''}"><div class="party-top">${p.id===state.identity?`<button class="portrait-button" type="button" title="Edit ${esc(p.character)} name and portrait" aria-label="Edit ${esc(p.character)} name and portrait">${avatar(p,'party-avatar')}</button>`:avatar(p,'party-avatar')}<div class="party-name"><strong>${esc(p.character)}</strong><span>${esc(p.name)}</span></div>${s.activity?.tableSpeaker?.playerId===p.id?`<span class="table-speaker-badge" title="Table speaker: plays new narration for the room" role="img" aria-label="Table speaker">${TableForgeReadAloud.icons.speaker}</span>`:''}<span class="ready-badge ${p.ready?'ready':''}">${combatPending()?'Combat':(p.ready?'Ready':'Not Ready')}</span></div></div>`).join('');
+    $('partyList').innerHTML=s.players.map(p=>`<div class="party-card" style="${p.id===state.identity?'border-color:var(--accent2)':''}"><div class="party-top">${partyPortrait(p)}<div class="party-name"><strong>${esc(p.character)}</strong><span>${esc(p.name)}</span></div>${s.activity?.tableSpeaker?.playerId===p.id?`<span class="table-speaker-badge" title="Table speaker: plays new narration for the room" role="img" aria-label="Table speaker">${TableForgeReadAloud.icons.speaker}</span>`:''}<span class="ready-badge ${p.ready?'ready':''}">${combatPending()?'Combat':(p.ready?'Ready':'Not Ready')}</span></div></div>`).join('');
     renderTableSpeaker();
     $('partyList').querySelector('.portrait-button')?.addEventListener('click',openPortraitEditor);
     // Keep a copy of your own portrait in this browser for your next adventure.
@@ -2139,7 +2167,7 @@
     }
     $('illustrateScene').disabled=!state.identity||!s.messages.some(m=>m.kind==='ai');
     // Rebuild the feed only when its content changes, so Ready/typing updates keep the reading position.
-    const feed=$('feed'),feedKey=JSON.stringify([s.save.id,state.identity,canRead,s.messages.map(m=>[m.id,m.body.length,m.edited_at,m.ooc,m.choices,m.image_id,!!s.images?.some(i=>i.id===m.image_id),s.attachments?.filter(a=>a.messageId===m.id).map(a=>`${a.id}:${!!a.inMaps}`).join()]),state.pilot,s.players.map(p=>[p.id,p.character,p.portraitUrl]),s.events.filter(e=>['adventure_start','combat_outcome','combat_skipped','combat_override','combat_correction','character_rename','asset_shared','adventure_wrapup'].includes(e.kind)),pendingTravelOffer(s),pendingEnding(s),TableForgeMessageActions.revisable(s,state.identity)]);
+    const feed=$('feed'),feedKey=JSON.stringify([s.save.id,state.identity,canRead,s.messages.map(m=>[m.id,m.body.length,m.edited_at,m.ooc,m.choices,m.image_id,!!s.images?.some(i=>i.id===m.image_id),s.attachments?.filter(a=>a.messageId===m.id).map(a=>`${a.id}:${!!a.inMaps}`).join()]),state.pilot,s.players.map(p=>[p.id,p.character,p.portraitUrl,p.characterImport]),s.events.filter(e=>['adventure_start','combat_outcome','combat_skipped','combat_override','combat_correction','character_rename','asset_shared','adventure_wrapup'].includes(e.kind)),pendingTravelOffer(s),pendingEnding(s),TableForgeMessageActions.revisable(s,state.identity)]);
     const feedChanged=feedKey!==state.feedKey,sameSave=state.feedSaveId===s.save.id,previousIds=new Set(state.feedKey?[...$('feedInner').children].map(el=>el.id):[]);
     const followLatest=state.followLatest!==false;
     if(feedChanged){
@@ -2196,7 +2224,7 @@
     for(const m of s.messages){
       while(combatEventIndex<combatEvents.length&&combatEvents[combatEventIndex].created_at<=m.created_at)appendCombatEvent(combatEvents[combatEventIndex++]);
       const row=document.createElement('div');row.className='message '+(m.kind==='ai'?'ai':'player');
-      row.innerHTML=`${avatar(s.players.find(p=>p.id===m.player_id),'avatar',m.kind==='ai'?'AI':m.name[0])}<div><div class="message-head"><strong>${esc(m.name)}</strong>${chatTime(m.created_at)}</div><div class="message-body"></div><div class="reactions"></div><div class="message-actions"><button class="copy-message" type="button" title="Copy message" aria-label="Copy message">${TableForgeMessageActions.copyIcon}</button>${canReact()?`<button class="react-message" type="button" title="Add reaction" aria-label="Add reaction" aria-expanded="false">${TableForgeReactions.icon}</button>`:''}</div></div>`;
+      row.innerHTML=`${avatar(s.players.find(p=>p.id===m.player_id),'avatar',m.kind==='ai'?'AI':m.name[0],true)}<div><div class="message-head"><strong>${esc(m.name)}</strong>${chatTime(m.created_at)}</div><div class="message-body"></div><div class="reactions"></div><div class="message-actions"><button class="copy-message" type="button" title="Copy message" aria-label="Copy message">${TableForgeMessageActions.copyIcon}</button>${canReact()?`<button class="react-message" type="button" title="Add reaction" aria-label="Add reaction" aria-expanded="false">${TableForgeReactions.icon}</button>`:''}</div></div>`;
       row.querySelector('.message-body').innerHTML=TableForgeMarkdown.render(m.body);
       row.querySelector('.message-body').classList.add('markdown-body');
       if(m.edited_at){

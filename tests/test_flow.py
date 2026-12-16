@@ -1404,7 +1404,8 @@ Flyman block.
             return self.api(route, dict(playerId=pid, op=op, **extra))
         raw = {'metadata': {'exportedAt': '2026-12-15T12:00:00Z'}, 'data': {
             'id': 1, 'name': 'Example', 'notes': 'secret marker', 'race': {'fullName': 'Human'},
-            'classes': [{'definition': {'name': 'Rogue'}, 'level': 2}],
+            'classes': [{'definition': {'name': 'Rogue'}, 'level': 9, 'subclassDefinition': {'name': 'Thief'}},
+                        {'definition': {'name': 'Fighter'}, 'level': 3}],
             'inventory': [{'id': 2, 'definition': {'id': 3, 'name': 'Hat'}, 'quantity': 1}],
             'spells': {'item': [{'componentId': 3, 'definition': {'name': 'Disguise Self'}}]}}}
         preview = call('preview', export=raw)
@@ -1414,13 +1415,30 @@ Flyman block.
         self.assertEqual(saved, call('read'))
         self.assertNotIn('secret marker', json.dumps(saved))
         self.assertNotIn('Disguise Self', json.dumps(self.api(url)))
-        self.assertEqual(before['players'], self.api(url)['players'])
+        silver = {'imported': True, 'sharingEnabled': False, 'exportedAt': raw['metadata']['exportedAt']}
+        roster = lambda: self.api(url)['players']
+        self.assertNotIn('characterImport', before['players'][0])
+        self.assertEqual(roster(), [{**before['players'][0], 'characterImport': silver}, before['players'][1]])
         self.api_error(route, dict(playerId=pid, op='save', export=raw))
         self.api_error(route, dict(playerId='other', op='read'))
         self.api_error(route, dict(playerId=pid, op='save', revision=saved['revision'], export={'items': []}))
         self.assertEqual(saved, call('read'))
-        call('remove', revision=saved['revision'])
+
+        stats_only = call('share', revision=saved['revision'], sharedStats=True)
+        gold = {**silver, 'sharingEnabled': True}
+        self.assertEqual(roster()[0]['characterImport'], {
+            **gold, 'species': 'Human', 'classes': [{'name': 'Rogue', 'level': 9}, {'name': 'Fighter', 'level': 3}],
+        })
+        effects_only = call('share', revision=stats_only['revision'], sharedStats=False, effects='Private effect')
+        self.assertEqual(roster()[0]['characterImport'], gold)
+        self.assertNotIn('Private effect', json.dumps(self.api(url)))
+        server.initialize()
+        self.assertEqual(roster()[0]['characterImport'], gold)
+        disabled = call('toggle', revision=effects_only['revision'], sharing=False)
+        self.assertEqual(roster()[0]['characterImport'], silver)
+        call('remove', revision=disabled['revision'])
         self.assertIsNone(call('read')['profile'])
+        self.assertEqual(roster(), before['players'])
 
     def test_profile_saves_together_and_rolls_back_stale_import(self):
         url = '/api/saves/' + self.ready_save()
@@ -1463,7 +1481,12 @@ Flyman block.
         png = (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', 1, 1, 8, 2, 0, 0, 0))
                + chunk(b'IDAT', zlib.compress(b'\x00\xff\x00\x00')) + chunk(b'IEND', b''))
         path = f'/api/saves/{save_id}/players/{first}/portrait'
+        export = {'data': {'id': 3, 'name': 'George', 'inventory': [], 'race': {'fullName': 'Human'},
+                           'classes': [{'definition': {'name': 'Rogue'}, 'level': 2}]}}
+        self.api(f'/api/saves/{save_id}/players/{first}/ddb', {'playerId': first, 'op': 'save', 'export': export})
+        indicator = {'imported': True, 'sharingEnabled': False, 'exportedAt': None}
         uploaded = self.api(path, {'mime': 'image/png', 'data': base64.b64encode(png).decode()})
+        self.assertEqual(uploaded['players'][0]['characterImport'], indicator)
         self.assertTrue(uploaded['players'][0]['portraitUrl'].startswith(path))
         self.assertIsNone(uploaded['players'][1]['portraitUrl'])
         self.assertEqual(uploaded['save']['beat'], before['save']['beat'])
@@ -1472,12 +1495,20 @@ Flyman block.
         with urllib.request.urlopen(self.base + uploaded['players'][0]['portraitUrl']) as response:
             self.assertEqual(response.headers['Content-Type'], 'image/png')
             self.assertEqual(response.read(), png)
+        source = {'mime': 'image/png', 'data': base64.b64encode(png).decode()}
+        crop = {'x': 0.4, 'y': 0.6, 'zoom': 2}
+        cropped = self.api(path, {**source, 'source': source, 'crop': crop})['players'][0]
+        self.assertEqual(cropped['characterImport'], indicator)
+        self.assertEqual(cropped['portraitCrop'], crop)
+        with urllib.request.urlopen(self.base + cropped['portraitSourceUrl']) as response:
+            self.assertEqual(response.read(), png)
         server.initialize()
         restored = self.api(f'/api/saves/{save_id}')
-        self.assertEqual(restored['players'][0]['portraitUrl'], uploaded['players'][0]['portraitUrl'])
+        self.assertEqual(restored['players'][0], cropped)
         self.assertIn('invalid', self.api_error(path, {'mime': 'image/png', 'data': base64.b64encode(b'not an image').decode()})['error'])
         removed = self.api(path, {'remove': True})
         self.assertIsNone(removed['players'][0]['portraitUrl'])
+        self.assertEqual(removed['players'][0]['characterImport'], indicator)
         with self.assertRaises(urllib.error.HTTPError) as caught:
             urllib.request.urlopen(self.base + path)
         self.assertEqual(caught.exception.code, 404)

@@ -858,13 +858,18 @@ def snapshot(conn, save_id, pilot_player_id=None):
     checkpoint = dict(checkpoint) if checkpoint else None
     if checkpoint:
         checkpoint['ready'] = json.loads(checkpoint['ready'])
-    players = [dict(row) for row in conn.execute('SELECT * FROM players WHERE save_id=? ORDER BY rowid', (save_id,))]
+    players = [dict(row) for row in conn.execute(
+        'SELECT p.*, ci.profile AS import_profile FROM players p LEFT JOIN character_imports ci '
+        'ON ci.player_id=p.id AND ci.save_id=p.save_id WHERE p.save_id=? ORDER BY p.rowid', (save_id,))]
     summary = conn.execute(
         'SELECT s.*, p.character AS player_character FROM summaries s LEFT JOIN players p ON p.id=s.player_id '
         'WHERE s.save_id=? ORDER BY s.id DESC LIMIT 1', (save_id,)).fetchone()
     portraits = {row['player_id']: row for row in conn.execute(
         'SELECT player_id,updated_at,crop_json FROM player_portraits WHERE save_id=?', (save_id,))}
     for player in players:
+        import_profile = player.pop('import_profile')
+        if import_profile is not None:
+            player['characterImport'] = character_imports.portrait_status(json.loads(import_profile))
         portrait = portraits.get(player['id'])
         path = f'/api/saves/{save_id}/players/{player["id"]}'
         version = quote(portrait['updated_at'], safe='') if portrait else None
