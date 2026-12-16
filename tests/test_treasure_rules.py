@@ -195,7 +195,7 @@ class CloakCurseTest(unittest.TestCase):
             act(CLOAK, 'attuned', 3, method='shortRest', attempt=rest()),
         ], {3: 'bram'}, {3: 'I hold the cloak through a Short Rest and attune to it.'})
         self.assertEqual([r['key'] for r in reveals], ['identified'])
-        self.assertIn('already used this Short Rest', refused[0]['reason'])
+        self.assertIn('overlaps another attempt', refused[0]['reason'])
 
     def test_prose_leak_check_catches_sentences_and_paraphrases(self):
         items = list(self.items.values())

@@ -182,15 +182,17 @@ Clarify an ambiguous actor or item before spending time or consuming anything.
 For identification use stage "identified", sourceMessageId, accessible:true, and method "identify" or "shortRest".
 For a completed Short Rest include attempt:{"startMinute":0,"elapsedMinutes":60,"interrupted":false,
 "contactThroughout":true,"duringLongRest":false}. Count one item per participant during a completed 60-minute Short
-Rest. Participants can work in parallel. For Identify include attempt:{"startMinute":0,"elapsedMinutes":1,
+Rest. Participants can work in parallel. When a character declares separate Short Rests and completes them in
+the same beat, report each with its own non-overlapping time window, even if they cite the same contribution.
+For Identify include attempt:{"startMinute":0,"elapsedMinutes":1,
 "interrupted":false,"contactThroughout":true,"casting":"spell","eligible":true}. Use casting:"ritual" and exactly
 11 minutes for a ritual. Confirm the caster's access to the spell and its components and either a spell slot or ritual
 eligibility. Use one item per casting with contact throughout. Count startMinute from the same beat timeline to
 avoid overlapping castings and rests for one character. Separate Short Rest identification from Long Rest time.
 Reveal nothing from an interrupted or unfinished attempt. A declared action can resolve when the fiction allows the
 full time to elapse. Describe that elapsed time or interruption in the fiction. Identification does not attune or equip.
-The runtime publishes the authored properties itself. You may name an item in prose once you report its accepted
-identification in the same response.
+Use the visible name in prose for items being identified in this response. The runtime publishes their identity
+and authored properties after validating the reveal.
 
 Attuning takes its own Short Rest focused on that one item, never the rest used to identify something. Report it as
 stage "attuned" with sourceMessageId, accessible:true, method "shortRest", and the same Short Rest attempt fields.
@@ -1041,7 +1043,7 @@ def resolve(records, items, events, locations, contributions, combat_outcome=Fal
     numbers = item_numbers(events)
     next_number = max(numbers.values(), default=0) + 1
     reveals = []
-    short_rests, identified, windows, attuned_now = set(), set(), [], set()
+    identified, windows, attuned_now = set(), [], set()
     rejected = rejected if rejected is not None else []
     audits = audits if audits is not None else []
     texts = texts or {}
@@ -1061,8 +1063,6 @@ def resolve(records, items, events, locations, contributions, combat_outcome=Fal
         window, problem = attempt_window(record, method)
         if problem:
             return None, problem
-        if method == 'shortRest' and actor in short_rests:
-            return None, 'this character already used this Short Rest for another item'
         if method == 'shortRest' and (actor, record.get('sourceMessageId')) in rests:
             return None, 'this declaration already backed a recorded Short Rest'
         start, end = window
@@ -1187,6 +1187,8 @@ def resolve(records, items, events, locations, contributions, combat_outcome=Fal
                     refuse(record, 'only a potion can be identified by taste')
                     continue
             elif method in IDENTIFY_METHODS:
+                if (item_id, method, message_id) in identified:
+                    continue
                 if method in item.get('excludedMethods', ()):
                     refuse(record, f'the authored condition excludes {method} identification')
                     continue
@@ -1196,7 +1198,6 @@ def resolve(records, items, events, locations, contributions, combat_outcome=Fal
                     continue
                 windows.append((actor, *window))
                 if method == 'shortRest':
-                    short_rests.add(actor)
                     extra['rest'] = {'playerId': actor, 'messageId': message_id}
             else:
                 refuse(record, 'identification needs method identify, shortRest, or taste')
@@ -1226,7 +1227,6 @@ def resolve(records, items, events, locations, contributions, combat_outcome=Fal
                 refuse(record, problem)
                 continue
             windows.append((actor, *window))
-            short_rests.add(actor)
             extra.update(rest={'playerId': actor, 'messageId': message_id}, attunedBy=actor)
             attuned_now.add(item_id)
             detail, key = f'{name}. Attuned.', next_key('attuned', previous)
