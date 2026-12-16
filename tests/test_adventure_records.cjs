@@ -22,7 +22,7 @@ test('links a Location note only to a tracked location of the same name', () => 
 
 test('shows distinct matching loot, its published state, and shared narration links', () => {
   const escape = value => String(value).replaceAll('<', '&lt;');
-  const known = renderLootItem({status:'Identified',details:[
+  const known = renderLootItem({status:'Identified',number:1,identifiedName:'Potion of Healing',details:[
     {text:'Red vial (item 1).',messageId:10},
     {text:'Potion of Healing. <Recover> Hit Points.',messageId:12},
     {text:'Sale value 20 gp.',messageId:12},
@@ -31,7 +31,8 @@ test('shows distinct matching loot, its published state, and shared narration li
     {text:'Red vial (item 2).',messageId:10},
     {text:'Your wounds close.',messageId:14},
   ]}, escape);
-  assert.match(known, /Red vial \(item 1\).*Identified/s);
+  assert.match(known, /<strong>Potion of Healing \(item 1\)<\/strong>.*Identified/s);
+  assert.match(known, /<p class="record-details">Red vial \(item 1\)\.<\/p>/);
   assert.match(known, /Potion of Healing\. &lt;Recover>/);
   assert.match(known, /Sources \(2\)/);
   assert.equal((known.match(/data-source="message-12"/g)||[]).length, 1);

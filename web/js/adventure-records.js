@@ -15,10 +15,13 @@
   const title=entry=>entry.fields.title||'Combat encounter';
   const renderLootItem=(item,esc)=>{
     const [sighting,...updates]=item.details;
+    const number=item.number==null?'':` (item ${item.number})`;
+    const heading=item.identifiedName?`${item.identifiedName}${number}`:sighting.text;
+    const details=item.identifiedName?item.details:updates;
     const sources=[...new Set(item.details.map(detail=>detail.messageId).filter(Boolean))];
     return `<article class="note-card adventure-record">
-      <strong>${esc(sighting.text)}</strong><p class="record-status">${esc(item.status)}</p>
-      ${updates.map(detail=>`<p class="record-details">${esc(detail.text)}</p>`).join('')}
+      <strong>${esc(heading)}</strong><p class="record-status">${esc(item.status)}</p>
+      ${details.map(detail=>`<p class="record-details">${esc(detail.text)}</p>`).join('')}
       ${sources.length?`<details class="record-sources"><summary>Sources (${sources.length})</summary><ul>${sources.map((id,index)=>
         `<li><button class="btn small" type="button" data-source="message-${esc(id)}">${sources.length===1?'View narration':`Narration ${index+1}`}</button></li>`).join('')}</ul></details>`:''}
     </article>`;
