@@ -16,6 +16,36 @@ test('a crop covers the square and stays inside the picture',()=>{
   assert.deepEqual(framed(100,{width:200,height:200},2,{x:0,y:200}),{scale:1,x:50,y:150});
 });
 
+test('the portrait wheel updates the same zoom as the slider without scrolling the page',()=>{
+  let wheel,redraws=0,prevented=0;
+  const context={clearRect(){},fillText(){},drawImage(){}};
+  const canvas={width:320,getContext:()=>context,addEventListener(type,listener,options){
+    assert.equal(type,'wheel');
+    assert.equal(options.passive,false);
+    wheel=listener;
+  }};
+  const zoom={value:'1',stepUp(steps){
+    const value=Math.round(Number(this.value)*100)+steps;
+    this.value=String(Math.max(100,Math.min(400,value))/100);
+  }};
+  const crop=new SquareCrop({canvas,zoom,wheelZoom:true,onDraw:()=>redraws++});
+  const scroll=(deltaY,ctrlKey=false)=>wheel({deltaY,ctrlKey,deltaMode:0,preventDefault:()=>prevented++});
+  scroll(-120);
+  assert.equal(prevented,0);
+  crop.image={width:400,height:800};
+  crop.center={x:200,y:400};
+  scroll(-120,true);
+  assert.equal(prevented,0);
+  scroll(-120);
+  assert.equal(crop.zoom,1.15);
+  assert.equal(zoom.value,'1.15');
+  scroll(120);
+  assert.equal(crop.zoom,1);
+  assert.equal(zoom.value,'1');
+  assert.equal(redraws,2);
+  assert.equal(prevented,2);
+});
+
 test('reopening a tall portrait restores its zoom, position and preview',async t=>{
   const source=new Blob(['portrait'],{type:'image/webp'});
   t.mock.method(globalThis,'fetch',async()=>({ok:true,blob:async()=>source}));

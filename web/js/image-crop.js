@@ -36,13 +36,13 @@
   };
 
   class SquareCrop {
-    constructor({canvas,zoom,onChoose,onLoad=()=>{},onDraw=()=>{},label='Crop preview'}){
+    constructor({canvas,zoom,onChoose,onLoad=()=>{},onDraw=()=>{},label='Crop preview',wheelZoom=false}){
       Object.assign(this,{canvas,zoomInput:zoom,onChoose,onLoad,onDraw,label});
       this.context=canvas.getContext('2d');
       this.image=null;this.center={x:0,y:0};this.zoom=1;this.pointer=null;this.dragged=false;this.version=0;
-      this.listen();this.draw();
+      this.listen(wheelZoom);this.draw();
     }
-    listen(){
+    listen(wheelZoom){
       const {canvas}=this;
       canvas.onclick=()=>{if(!this.dragged)this.onChoose();this.dragged=false;};
       canvas.onkeydown=event=>{
@@ -53,7 +53,16 @@
         const step=event.shiftKey?32:8;
         this.shift(way[0]*step,way[1]*step);
       };
-      this.zoomInput.oninput=()=>{this.zoom=Number(this.zoomInput.value);this.draw();};
+      const updateZoom=()=>{this.zoom=Number(this.zoomInput.value);this.draw();};
+      this.zoomInput.oninput=updateZoom;
+      if(wheelZoom)canvas.addEventListener('wheel',event=>{
+        if(!this.image||!event.deltaY||event.ctrlKey||event.metaKey)return;
+        event.preventDefault();
+        const units=event.deltaMode===1?16:event.deltaMode===2?canvas.clientHeight:1;
+        const steps=Math.max(1,Math.round(Math.abs(event.deltaY)*units/8));
+        this.zoomInput.stepUp(event.deltaY<0?steps:-steps);
+        updateZoom();
+      },{passive:false});
       canvas.onpointerdown=event=>{
         if(!this.image)return;
         this.pointer={id:event.pointerId,x:event.clientX,y:event.clientY,startX:event.clientX,startY:event.clientY};
