@@ -21,6 +21,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
 import ai
+import character_voices
 import adventure_records
 import combat
 import build_info
@@ -405,6 +406,7 @@ def initialize():
                      'WHERE request_id IS NOT NULL')
         pending_messages.initialize(conn)
         message_reactions.initialize(conn)
+        character_voices.initialize(conn)
         scene_images.initialize(conn)
         columns = {row['name'] for row in conn.execute('PRAGMA table_info(cartridges)')}
         if 'content_hash' not in columns:
@@ -1844,7 +1846,9 @@ def publish_advance(conn, save_id, text, override=None, accepted_combat_outcome=
     repeated_combat = ending_combat and combat_started
     if repeated_combat:
         combat_started = False
-    text, choices = narration_choices.extract(text, state['players'], state['save']['beat'] + 1)
+    speakers = []
+    text, choices = narration_choices.extract(text, state['players'], state['save']['beat'] + 1, speakers=speakers)
+    dialogue_source = text
     if combat_started:
         choices = None
     arrival_marked, arrival = module_context.take_arrival(text)
@@ -1946,6 +1950,13 @@ def publish_advance(conn, save_id, text, override=None, accepted_combat_outcome=
         'INSERT INTO messages (save_id,session_id,kind,name,body,created_at,choices_json) VALUES (?,?,?,?,?,?,?)',
         (save_id, session['id'], 'ai', 'AI-DM', text, stamp, json.dumps(choices) if choices else None),
     ).lastrowid
+    if speakers:
+        try:
+            cast = ai.cast_identity(adventure_for(state).optional_resources.get('cast.json'))
+        except (OSError, KeyError, ValueError, zipfile.BadZipFile):
+            cast = []
+        spoken = read_aloud_text({'body': text, 'choices_json': json.dumps(choices)})
+        character_voices.save(conn, save_id, message_id, spoken, dialogue_source, speakers, state['players'], cast)
     if reveals:
         conn.execute('INSERT INTO session_events (save_id,session_id,kind,body,created_at) VALUES (?,?,?,?,?)',
                      (save_id, session['id'], treasure.EVENT,
@@ -2025,16 +2036,18 @@ def prepare_read_aloud(save_id):
     with LOCK, db() as conn:
         message = conn.execute("SELECT id,body,choices_json FROM messages WHERE save_id=? AND kind='ai' "
                                "ORDER BY id DESC LIMIT 1", (save_id,)).fetchone()
-    if not message:
-        return
-    voices = READ_ALOUD_VOICES.claim(save_id, message['id'])
-    text = read_aloud_text(message) if voices else None
+        if not message:
+            return
+        voices = READ_ALOUD_VOICES.claim(save_id, message['id'])
+        text = read_aloud_text(message) if voices else None
+        script = (character_voices.script(conn, save_id, message['id'], text)
+                  if text and any(full for _, full in voices) else [])
     if text is None:
         return
 
     def request():
-        for voice in voices:
-            read_aloud.prepare(port, text, voice)
+        for voice, full in voices:
+            read_aloud.prepare(port, text, voice, script if full else [])
 
     threading.Thread(target=request, daemon=True).start()
 
@@ -2307,7 +2320,7 @@ class Handler(BaseHTTPRequestHandler):
             except OSError:
                 pass
 
-    def stream_read_aloud(self, save_id, message_id, player_id, voice=None):
+    def stream_read_aloud(self, save_id, message_id, player_id, voice=None, full=False):
         port = read_aloud.port()
         if port is None:
             return self.respond({'error': 'Read Aloud is disabled.'}, 404)
@@ -2320,13 +2333,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond({'error': 'Join this table to use Read Aloud.'}, 403)
             message = conn.execute("SELECT body,choices_json FROM messages WHERE save_id=? AND id=? AND kind='ai'",
                                    (save_id, message_id)).fetchone()
+            text = read_aloud_text(message) if message else None
+            script = character_voices.script(conn, save_id, message_id, text) if full and text else []
         if not message:
             return self.respond({'error': 'Choose a saved AI-DM message.'}, 404)
-        text = read_aloud_text(message)
         if text is None:
             return self.respond({'error': 'This narration cannot be read aloud.'}, 422)
-        READ_ALOUD_VOICES.record(save_id, voice)
-        return self.stream_read_aloud_text(port, text, voice)
+        READ_ALOUD_VOICES.record(save_id, (voice, full))
+        return self.stream_read_aloud_text(port, text, voice, script)
 
     def preview_read_aloud(self, voice):
         port = read_aloud.port()
@@ -2336,9 +2350,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond({'error': 'Choose an available Read Aloud voice.'}, 400)
         return self.stream_read_aloud_text(port, read_aloud.PREVIEW_TEXT, voice)
 
-    def stream_read_aloud_text(self, port, text, voice):
+    def stream_read_aloud_text(self, port, text, voice, script=None):
         try:
-            upstream, audio = read_aloud.connect(port, text, voice)
+            upstream, audio = read_aloud.connect(port, text, voice, script)
         except (OSError, http.client.HTTPException):
             return self.respond({'error': 'Read Aloud is unavailable. Try again in a moment.'}, 503)
         try:
@@ -2371,7 +2385,7 @@ class Handler(BaseHTTPRequestHandler):
             if len(parts) == 5 and parts[:2] == ['api', 'saves'] and parts[3] == 'read-aloud':
                 query = parse_qs(url.query)
                 return self.stream_read_aloud(parts[2], parts[4], query.get('playerId', [None])[0],
-                                              query.get('voice', [None])[0])
+                                              query.get('voice', [None])[0], query.get('cast') == ['1'])
             if len(parts) == 4 and parts[:2] == ['api', 'saves'] and parts[3] == 'chat.md':
                 with LOCK, db() as conn:
                     filename, content = chat_export.export_chat(conn, parts[2])
@@ -2444,7 +2458,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.get_attachment(parts[2], parts[4])
             if path == '/api/runtime':
                 info = ai.runtime_status()
-                voices = read_aloud.available_voices()
+                voices = read_aloud.available_voices(info)
                 if voices:
                     info['readAloudVoices'] = voices
                 sounds = notification_sounds()
@@ -2523,6 +2537,13 @@ class Handler(BaseHTTPRequestHandler):
                             raise ValueError('Unsupported viewer artifact')
                         return self.respond(bound_artifacts(state, ('music-cues.json',)))
                     return self.respond(bound_artifacts(state))
+            if len(parts) == 4 and parts[:2] == ['api', 'saves'] and parts[3] == 'character-voices':
+                query = parse_qs(url.query)
+                with LOCK, db() as conn:
+                    require_player(snapshot(conn, parts[2]), query.get('playerId', [None])[0])
+                    if query.get('pilot') != ['true']:
+                        raise ValueError('Enable Pilot Mode to manage character voices')
+                    return self.respond(character_voices.roster(conn, parts[2]))
             if len(parts) == 4 and parts[:2] == ['api', 'saves'] and parts[3] == 'cast':
                 query = parse_qs(urlparse(self.path).query)
                 with LOCK, db() as conn:
@@ -2899,6 +2920,12 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError('Choose a location from the list')
                     set_location(conn, state, location, player['id'], 'pilot')
                     return self.respond(snapshot(conn, save_id))
+                if action == 'character-voices':
+                    player = require_player(state, payload.get('playerId'))
+                    if payload.get('pilot') is not True:
+                        raise ValueError('Enable Pilot Mode to manage character voices')
+                    character_voices.change(conn, save_id, payload, player['id'])
+                    return self.respond(character_voices.roster(conn, save_id))
                 if action == 'action-lead-in':
                     player = require_player(state, payload.get('playerId'))
                     enabled = payload.get('enabled')
@@ -3464,7 +3491,7 @@ class Handler(BaseHTTPRequestHandler):
                              'ai_requests', 'party_notes', 'revealed_assets', 'scene_images', 'combat_handoffs',
                              'map_tokens', 'map_objects', 'turn_orders', 'character_status', 'token_images', 'public_questions', 'facts', 'fact_changes', 'chapters',
                              'rewards', 'reward_changes', 'added_maps', 'adventure_records', 'adventure_record_changes', 'adventure_record_jobs',
-                             'message_revisions', 'message_reactions'}
+                             'message_revisions', 'message_reactions', 'character_voices', 'speech_scripts'}
                     for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").fetchall():
                         table = row['name']
                         quoted = '"' + table.replace('"', '""') + '"'

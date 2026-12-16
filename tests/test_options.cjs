@@ -124,11 +124,11 @@ test('voice preview plays the current selection, can stop while loading, and ret
 });
 
 test('auto narration plays only narration that arrives while the save is open, never over other audio',()=>{
-  const devices=[],saved=new Map([['tableforge-read-aloud-voice','heart']]),state={};
+  const devices=[],saved=new Map([['tableforge-read-aloud-voice','heart']]),state={},cast={};
   const select={value:''},button={setAttribute(name,value){this[name]=value;}},status={textContent:''},auto={checked:false};
   const container={
     id:'tableReadAloudVoice',classList:{toggle(){}},
-    querySelector(selector){return {'select':select,'button':button,'[role="status"]':status,'input[type="checkbox"]':auto}[selector];},
+    querySelector(selector){return {'select':select,'button':button,'[role="status"]':status,'input[type="checkbox"]':auto,'[data-character-voices]':cast}[selector];},
   };
   const controls=id=>({dataset:{readAloud:`/api/saves/s/read-aloud/${id}?playerId=p`},
     querySelector:()=>({classList:{toggle(){}},setAttribute(){},textContent:''})});
@@ -146,7 +146,13 @@ test('auto narration plays only narration that arrives while the save is open, n
       {id:'emma',label:'Emma',group:'British English · Female'},
       {id:'lily',label:'Lily',group:'British English · Female'},
       {id:'george',label:'George',group:'British English · Male'}
-    ]);`,context);
+    ],true);`,context);
+  assert.match(container.innerHTML,/Character voices/);
+  assert.equal(cast.checked,false);
+  cast.checked=true;cast.onchange();
+  assert.equal(TableForgeReadAloud.castPreference(context.localStorage).get(),true);
+  assert.equal(vm.runInContext("readAloudUrl({dataset:{readAloud:'/listen?playerId=p'}})",context),'/listen?playerId=p&voice=heart&cast=1');
+  cast.checked=false;cast.onchange();
   assert.equal(select.value,'heart');
   assert.equal(container.innerHTML.match(/<optgroup /g).length,3);
   assert.ok(container.innerHTML.includes('<optgroup label="British English · Female"><option value="emma">Emma</option><option value="lily">Lily</option></optgroup>'));

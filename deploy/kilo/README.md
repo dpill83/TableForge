@@ -118,6 +118,8 @@ Once the journal shows that Kokoro is listening, set `TABLEFORGE_KOKORO_PORT=877
 
 For an existing Kokoro v1.0 installation, run `sudo systemctl restart tableforge-kokoro.service` once after deploying the expanded voice list. Until the restart, the picker continues to show only the voices the running service advertises. No new model download is needed.
 
+After deploying character voices, restart the Kokoro service again if it is still running the earlier build. The **Character voices** switch appears only when the speech service advertises script support. To verify it on Kilo, run `curl -si http://127.0.0.1:8770/voices` and look for `X-TableForge-Character-Voices: 1`.
+
 Reopen **Options → Sound** and check for 28 English voices grouped by American or British English and gender. Preview a new voice such as Emma, then restore your preferred voice. The existing service-level `--speaker` setting still controls **Table default**.
 
 ### See how long narration takes

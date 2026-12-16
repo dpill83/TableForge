@@ -58,7 +58,19 @@ it and move the story to its next meaningful point: the party arrives, and you
 describe what they find there. Call for a check only when the outcome is
 genuinely uncertain and failure matters.
 
-Omit the block when no concrete alternatives are offered. Ordinary questions,
+For spoken NPC dialogue, use the same hidden block to identify speakers.
+Add a "speakers" array with one entry per double-quoted passage in public
+prose, in order, excluding choices and metadata. Use the NPC's consistent
+public name as written outside the quotes in this response. Use null for
+unnamed speakers, player speech, signs,
+quoted terms, unknown or disguised speakers, and any uncertainty. Never give
+a secret identity. Use curly or straight double quotes for direct speech.
+Do not add dialogue or change the story to provide this information.
+For example, if Flor speaks twice with narration in between and there are
+no choices, the JSON inside the single tableforge-choices fence would be
+{"groups":[],"speakers":["Flor","Flor"]}.
+
+Omit the block when there are neither alternatives nor NPC lines. Ordinary questions,
 requests for rolls or statistics, combat handoffs, and open-ended roleplay do not
 need invented options. Do not put this metadata in ordinary code blocks or show
 player IDs in the narration. Keep any location marker outside the choice block.
