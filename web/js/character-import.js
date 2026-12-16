@@ -104,8 +104,9 @@ function TableForgeCharacterImport(root,player,saveId,request,esc){
       find('[data-save]').onclick=()=>run('save');
     }else{
       if(current)bindSharing();
-      find('[data-pick]').onclick=()=>find('input').click();
-      find('input').onchange=e=>{if(e.target.files[0])run('preview',e.target.files[0]);};
+      const picker=find('input[type=file]');
+      find('[data-pick]').onclick=()=>picker.click();
+      picker.onchange=()=>{if(picker.files[0])run('preview',picker.files[0]);};
       if(current)find('[data-remove]').onclick=()=>{
         if(confirm('Remove imported details for '+current.name+' from this save?'))run('remove');
       };
