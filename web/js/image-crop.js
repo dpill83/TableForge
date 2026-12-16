@@ -11,6 +11,29 @@
     const held=(value,length)=>Math.max(half,Math.min(length-half,value));
     return {scale,x:held(center.x,image.width),y:held(center.y,image.height)};
   };
+  const webp=async(canvas,quality)=>{
+    const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/webp',quality));
+    if(!blob)throw Error('Could not prepare the image.');
+    return blob;
+  };
+  // Keep the whole frame in a browser-friendly copy without the upload's metadata.
+  const portraitSource=async file=>{
+    const limit=1.5*1024*1024;
+    const image=await createImageBitmap(file);
+    try{
+      const canvas=document.createElement('canvas');
+      const context=canvas.getContext('2d');
+      for(const size of [1600,1024,640]){
+        const scale=Math.min(1,size/Math.max(image.width,image.height));
+        canvas.width=Math.max(1,Math.round(image.width*scale));
+        canvas.height=Math.max(1,Math.round(image.height*scale));
+        context.drawImage(image,0,0,canvas.width,canvas.height);
+        const blob=await webp(canvas,0.88);
+        if(blob.size<=limit)return blob;
+      }
+      throw Error('Could not prepare the full portrait.');
+    }finally{image.close();}
+  };
 
   class SquareCrop {
     constructor({canvas,zoom,onChoose,onLoad=()=>{},onDraw=()=>{},label='Crop preview'}){
@@ -67,7 +90,7 @@
       this.onDraw();
     }
     // Show a file or an address. A later choice, or leaving the form, wins.
-    async load(source){
+    async load(source,{x=0.5,y=0.5,zoom=1}={}){
       const version=++this.version;
       const blob=source instanceof Blob?source:await fetch(source).then(response=>{
         if(!response.ok)throw Error('Could not load the current image.');
@@ -76,10 +99,14 @@
       const loaded=await createImageBitmap(blob);
       if(version!==this.version||!this.canvas.isConnected){loaded.close();return;}
       this.image?.close();this.image=loaded;
-      this.center={x:loaded.width/2,y:loaded.height/2};this.zoom=1;this.zoomInput.value='1';
+      this.center={x:x*loaded.width,y:y*loaded.height};this.zoom=zoom;this.zoomInput.value=String(zoom);
       this.canvas.classList.remove('empty');
       this.canvas.setAttribute('aria-label',`${this.label}. Click or press Enter to choose another image; drag or use arrow keys to position it.`);
       this.draw();this.onLoad();
+      return blob;
+    }
+    framing(){
+      return {x:this.center.x/this.image.width,y:this.center.y/this.image.height,zoom:this.zoom};
     }
     // With `round`, solid art is cut to a circle; art with its own outline is left alone.
     async blob({round=false}={}){
@@ -92,13 +119,11 @@
         context.beginPath();context.arc(width/2,height/2,width/2,0,Math.PI*2);context.clip();
         context.drawImage(this.canvas,0,0);
       }
-      const made=await new Promise(resolve=>source.toBlob(resolve,'image/webp',0.9));
-      if(!made)throw Error('Could not prepare the image.');
-      return made;
+      return webp(source,0.9);
     }
     close(){this.version++;this.image?.close();this.image=null;}
   }
 
-  const api={TYPES,cornersSolid,framed,SquareCrop};
+  const api={TYPES,cornersSolid,framed,portraitSource,SquareCrop};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.TableForgeCrop=api;
 })(typeof window==='undefined'?globalThis:window);

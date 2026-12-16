@@ -183,7 +183,8 @@ class SceneImageFlowTest(unittest.TestCase):
             self.assertIn('portrait', self.api_error(self.image_path, self.payload)['error'])
             unused.assert_not_called()
         with server.db() as conn:
-            conn.execute("INSERT INTO player_portraits VALUES (?,?,'image/jpeg',?,'today')",
+            conn.execute("INSERT INTO player_portraits (player_id,save_id,mime,image,updated_at) "
+                         "VALUES (?,?,'image/jpeg',?,'today')",
                          (self.player, self.save_id, JPEG))
         image, provider = self.generate()
         prompt, model, references = provider.call_args.args
@@ -196,6 +197,32 @@ class SceneImageFlowTest(unittest.TestCase):
         restored = self.api(f'/api/saves/{self.save_id}')
         self.assertEqual(restored['messages'], before['messages'])
         self.assertEqual(restored['save']['beat'], before['save']['beat'])
+
+    def test_scene_reference_uses_full_portrait_while_chat_uses_the_crop(self):
+        self.prepare()
+        path = f'/api/saves/{self.save_id}/players/{self.player}/profile'
+        full = JPEG.replace(b'test-image', b'full-body-image')
+        framing = {'x': 0.5, 'y': 0.25, 'zoom': 2.5}
+        portrait = {'mime': 'image/jpeg', 'data': base64.b64encode(JPEG).decode(),
+                    'source': {'mime': 'image/jpeg', 'data': base64.b64encode(full).decode()},
+                    'crop': framing}
+        self.api(path, {'playerId': self.player, 'portrait': portrait})
+        # Invalid settings must leave both the previous crop and its source intact.
+        invalid = {**portrait, 'crop': {**framing, 'zoom': 5}}
+        self.assertIn('crop', self.api_error(path, {'playerId': self.player, 'portrait': invalid})['error'])
+        server.initialize()
+        player = self.api(f'/api/saves/{self.save_id}')['players'][0]
+        self.assertEqual(player['portraitCrop'], framing)
+        for field, expected in (('portraitUrl', JPEG), ('portraitSourceUrl', full)):
+            with urllib.request.urlopen(self.base + player[field]) as response:
+                self.assertEqual(response.read(), expected)
+        self.payload.update(camera='wide', characterIds=[self.player])
+        _, provider = self.generate()
+        self.assertEqual(provider.call_args.args[2], [{'label': 'George', 'mime': 'image/jpeg', 'data': full}])
+        self.api(path, {'playerId': self.player, 'portrait': {'remove': True}})
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            urllib.request.urlopen(self.base + player['portraitSourceUrl'])
+        self.assertEqual(caught.exception.code, 404)
 
     def test_any_player_illustrates_and_drafts_stay_with_their_author(self):
         before = self.prepare()
@@ -233,7 +260,8 @@ class SceneImageFlowTest(unittest.TestCase):
     def test_camera_frames_the_selected_characters(self):
         self.prepare()
         with server.db() as conn:
-            conn.execute("INSERT INTO player_portraits VALUES (?,?,'image/jpeg',?,'today')",
+            conn.execute("INSERT INTO player_portraits (player_id,save_id,mime,image,updated_at) "
+                         "VALUES (?,?,'image/jpeg',?,'today')",
                          (self.player, self.save_id, JPEG))
         self.payload.update(camera='shoulder', characterIds=[self.player])
         _, provider = self.generate()

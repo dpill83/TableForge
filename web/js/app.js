@@ -2131,7 +2131,12 @@
     renderTableSpeaker();
     $('partyList').querySelector('.portrait-button')?.addEventListener('click',openPortraitEditor);
     // Keep a copy of your own portrait in this browser for your next adventure.
-    try{TableForgeSavedPortrait.remember(localStorage,s.players.find(p=>p.id===state.identity)?.portraitUrl);}catch{/* Not remembered. */}
+    const ownPortrait=s.players.find(p=>p.id===state.identity);
+    if(ownPortrait?.portraitUrl){
+      try{TableForgeSavedPortrait.remember(localStorage,ownPortrait.portraitUrl,fetch,{
+        sourceUrl:ownPortrait.portraitSourceUrl||ownPortrait.portraitUrl,crop:ownPortrait.portraitCrop
+      });}catch{/* Not remembered. */}
+    }
     $('illustrateScene').disabled=!state.identity||!s.messages.some(m=>m.kind==='ai');
     // Rebuild the feed only when its content changes, so Ready/typing updates keep the reading position.
     const feed=$('feed'),feedKey=JSON.stringify([s.save.id,state.identity,canRead,s.messages.map(m=>[m.id,m.body.length,m.edited_at,m.ooc,m.choices,m.image_id,!!s.images?.some(i=>i.id===m.image_id),s.attachments?.filter(a=>a.messageId===m.id).map(a=>`${a.id}:${!!a.inMaps}`).join()]),state.pilot,s.players.map(p=>[p.id,p.character,p.portraitUrl]),s.events.filter(e=>['adventure_start','combat_outcome','combat_skipped','combat_override','combat_correction','character_rename','asset_shared','adventure_wrapup'].includes(e.kind)),pendingTravelOffer(s),pendingEnding(s),TableForgeMessageActions.revisable(s,state.identity)]);
@@ -3043,6 +3048,7 @@
             <div id="portraitCropTools" class="hidden">
               <div class="profile-row"><label for="portraitZoom">Zoom</label><input id="portraitZoom" type="range" min="1" max="4" step="0.01" value="1"><output for="portraitZoom" id="portraitPercent"></output></div>
               <div class="profile-row"><p id="cropHint"></p><button class="quiet" id="resetCrop">Reset crop</button></div>
+              <p>Scene illustrations use the full uploaded image.</p>
             </div>
           </div>
           <div class="profile-chat"><canvas width="88" height="88" id="chatCrop"></canvas><div><strong id="chatName"></strong><p>How you will appear in chat</p></div></div>
@@ -3056,9 +3062,13 @@
     const root=$('modalRoot'),canvas=$('portraitCrop'),playerId=player.id,saveId=state.save.save.id;
     const editor=$('profileFields'),saveButton=$('saveProfile'),nameInput=$('characterNameInput');
     const imported=TableForgeCharacterImport($('ddbProfile'),player,saveId,request,esc,refresh);
-    let saving=false,loading=false,removed=false,initialImage=null;
-    const changedPortrait=()=>crop.image&&(crop.image!==initialImage||crop.zoom!==1||
-      crop.center.x!==crop.image.width/2||crop.center.y!==crop.image.height/2);
+    let saving=false,loading=false,removed=false,portraitSource=null,initialSource=null,initialCrop=null;
+    const changedPortrait=()=>{
+      if(!portraitSource)return false;
+      if(portraitSource!==initialSource)return true;
+      const {x,y,zoom}=crop.framing();
+      return x!==initialCrop.x||y!==initialCrop.y||zoom!==initialCrop.zoom;
+    };
     const crop=new TableForgeCrop.SquareCrop({canvas,zoom:$('portraitZoom'),label:'Portrait crop preview',
       onChoose:()=>{if(!supported||saving||loading)return;$('portraitInput').value='';$('portraitInput').click();},
       onDraw:refresh,onLoad:()=>$('portraitCropTools').classList.remove('hidden')});
@@ -3112,24 +3122,28 @@
       const dirty=nameInput.value!==player.character||removed||changedPortrait()||imported.change();
       if(!dirty||confirm('Discard unsaved character changes?'))close();
     };
-    const loadPortrait=async(source,initial=false)=>{
+    const loadPortrait=async(source,{initial=false,framing,upload=false}={})=>{
       if(loading||saving)return;
       loading=true;
       try{
-        await crop.load(source);
-        if(initial)initialImage=crop.image;
+        const blob=await crop.load(upload?await TableForgeCrop.portraitSource(source):source,framing);
+        if(!blob||!editor.isConnected)return;
+        portraitSource=blob;
+        if(initial){initialSource=blob;initialCrop=crop.framing();}
         if(removed)$('removePortrait').click();
       }catch(error){notify(error);}
       finally{loading=false;refresh();}
     };
-    if(player.portraitUrl)loadPortrait(player.portraitUrl,true);
+    if(player.portraitUrl)loadPortrait(player.portraitSourceUrl||player.portraitUrl,{
+      initial:true,framing:player.portraitCrop||undefined
+    });
     $('portraitInput').onchange=event=>{
       const file=event.target.files[0];
       if(!file)return;
       if(!TableForgeCrop.TYPES.includes(file.type)||file.size>20*1024*1024)return notify(Error('Choose a PNG, JPEG, or WebP image up to 20 MB.'));
-      loadPortrait(file);
+      loadPortrait(file,{upload:true});
     };
-    if($('useSavedPortrait'))$('useSavedPortrait').onclick=()=>loadPortrait(saved.data);
+    if($('useSavedPortrait'))$('useSavedPortrait').onclick=()=>loadPortrait(saved.data,{framing:saved.crop||undefined});
     if($('removePortrait'))$('removePortrait').onclick=event=>{
       removed=!removed;
       $('portraitFields').hidden=removed;
@@ -3151,7 +3165,8 @@
         if(removed)payload.portrait={remove:true};
         else if(changedPortrait()){
           const blob=await crop.blob();
-          payload.portrait={mime:blob.type,data:await bytes64(blob)};
+          const [data,sourceData]=await Promise.all([bytes64(blob),bytes64(portraitSource)]);
+          payload.portrait={mime:blob.type,data,source:{mime:portraitSource.type,data:sourceData},crop:crop.framing()};
         }
         if(state.save?.save.id!==saveId||state.identity!==playerId||!editor.isConnected)return;
         if(Object.keys(payload).length===1||await update('players/'+playerId+'/profile',payload,e=>{error.textContent=e.message;return true;})){
@@ -3369,7 +3384,7 @@
     const portraits=state.save.players.some(p=>p.portraitUrl);
     $('sceneCameraHint').textContent=pov?'Party view shows what the party sees, so the party stays off-camera.'
       :!portraits?'Upload a portrait from the party list to put a character in the frame.'
-      :!selection.characterIds.length?'Pick who the camera includes.':'Portraits guide appearance; add clothing or gear in visual direction.';
+      :!selection.characterIds.length?'Pick who the camera includes.':'Character images guide appearance, including visible clothing and gear.';
     renderScenePreview(dialog);
   };
   const resolveSceneImage=async(dialog,id,action)=>{

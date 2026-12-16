@@ -9,8 +9,8 @@
     }catch{return null;}
   };
   // `source` is the portrait address it came from, so the same picture is not copied twice.
-  const write=(storage,data,source='')=>{
-    try{storage.setItem(KEY,JSON.stringify({data,source}));return true;}
+  const write=(storage,data,source='',crop=null)=>{
+    try{storage.setItem(KEY,JSON.stringify(crop?{data,source,crop}:{data,source}));return true;}
     catch{return false;}
   };
   const dataUrl=async blob=>{
@@ -21,16 +21,19 @@
     return `data:${blob.type};base64,${btoa(text)}`;
   };
   // Copy a playthrough portrait into this browser unless it is already the saved one.
-  const pending=new Set();
-  const remember=async(storage,url,fetcher=fetch)=>{
-    if(!url||read(storage)?.source===url||pending.has(url))return false;
-    pending.add(url);
+  const pending=new WeakMap();
+  const remember=async(storage,url,fetcher=fetch,{sourceUrl=url,crop=null}={})=>{
+    if(!url||pending.get(storage)?.url===url)return false;
+    const copy={url};
+    pending.set(storage,copy);
     try{
-      const response=await fetcher(url);
+      if(read(storage)?.source===url)return false;
+      const response=await fetcher(sourceUrl);
       if(!response.ok)return false;
-      return write(storage,await dataUrl(await response.blob()),url);
+      const data=await dataUrl(await response.blob());
+      return pending.get(storage)===copy&&write(storage,data,url,crop);
     }catch{return false;}
-    finally{pending.delete(url);}
+    finally{if(pending.get(storage)===copy)pending.delete(storage);}
   };
   const api={KEY,read,write,remember};
   if(typeof module==='object'&&module.exports)module.exports=api;

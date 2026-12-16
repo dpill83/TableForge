@@ -418,6 +418,10 @@ def initialize():
         message_reactions.initialize(conn)
         character_voices.initialize(conn)
         scene_images.initialize(conn)
+        columns = {row['name'] for row in conn.execute('PRAGMA table_info(player_portraits)')}
+        for name, kind in (('source_mime', 'TEXT'), ('source_image', 'BLOB'), ('crop_json', 'TEXT')):
+            if name not in columns:
+                conn.execute(f'ALTER TABLE player_portraits ADD COLUMN {name} {kind}')
         columns = {row['name'] for row in conn.execute('PRAGMA table_info(cartridges)')}
         if 'content_hash' not in columns:
             conn.execute('ALTER TABLE cartridges ADD COLUMN content_hash TEXT')
@@ -446,7 +450,8 @@ def initialize():
 def uploaded_image(payload, noun):
     """The type and bytes of a small PNG, JPEG or WebP sent as base64."""
     mime, encoded = payload.get('mime'), payload.get('data')
-    if mime not in PORTRAIT_SIGNATURES or not isinstance(encoded, str) or len(encoded) > ((MAX_PORTRAIT_BYTES + 2) // 3) * 4:
+    if (not isinstance(mime, str) or mime not in PORTRAIT_SIGNATURES or not isinstance(encoded, str)
+            or len(encoded) > ((MAX_PORTRAIT_BYTES + 2) // 3) * 4):
         raise ValueError('Choose a PNG, JPEG, or WebP image up to 5 MB')
     try:
         image = base64.b64decode(encoded, validate=True)
@@ -805,10 +810,24 @@ def save_profile(conn, save_id, player_id, payload):
             conn.execute('DELETE FROM player_portraits WHERE player_id=? AND save_id=?', (player_id, save_id))
         else:
             mime, image = uploaded_image(portrait, 'Portrait')
-            conn.execute('''INSERT INTO player_portraits (player_id,save_id,mime,image,updated_at)
-                            VALUES (?,?,?,?,?) ON CONFLICT(player_id) DO UPDATE SET
-                            mime=excluded.mime,image=excluded.image,updated_at=excluded.updated_at''',
-                         (player_id, save_id, mime, image, utc()))
+            source_mime = source_image = crop_json = None
+            if 'source' in portrait or 'crop' in portrait:
+                source, crop = portrait.get('source'), portrait.get('crop')
+                limits = {'x': (0, 1), 'y': (0, 1), 'zoom': (1, 4)}
+                if not isinstance(source, dict) or not isinstance(crop, dict) or any(
+                    type(crop.get(key)) not in (int, float) or not low <= crop[key] <= high
+                    for key, (low, high) in limits.items()
+                ):
+                    raise ValueError('Choose a valid portrait image and crop')
+                source_mime, source_image = uploaded_image(source, 'Full portrait')
+                crop_json = json.dumps({key: crop[key] for key in limits})
+            conn.execute('''INSERT INTO player_portraits
+                            (player_id,save_id,mime,image,updated_at,source_mime,source_image,crop_json)
+                            VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(player_id) DO UPDATE SET
+                            mime=excluded.mime,image=excluded.image,updated_at=excluded.updated_at,
+                            source_mime=excluded.source_mime,source_image=excluded.source_image,
+                            crop_json=excluded.crop_json''',
+                         (player_id, save_id, mime, image, utc(), source_mime, source_image, crop_json))
         conn.execute('UPDATE saves SET updated_at=? WHERE id=?', (utc(), save_id))
     if 'import' in payload:
         change = payload['import']
@@ -843,11 +862,15 @@ def snapshot(conn, save_id, pilot_player_id=None):
     summary = conn.execute(
         'SELECT s.*, p.character AS player_character FROM summaries s LEFT JOIN players p ON p.id=s.player_id '
         'WHERE s.save_id=? ORDER BY s.id DESC LIMIT 1', (save_id,)).fetchone()
-    portraits = {row['player_id']: row['updated_at'] for row in conn.execute(
-        'SELECT player_id,updated_at FROM player_portraits WHERE save_id=?', (save_id,))}
+    portraits = {row['player_id']: row for row in conn.execute(
+        'SELECT player_id,updated_at,crop_json FROM player_portraits WHERE save_id=?', (save_id,))}
     for player in players:
-        player['portraitUrl'] = (f'/api/saves/{save_id}/players/{player["id"]}/portrait?v={quote(portraits[player["id"]], safe="")}'
-                                 if player['id'] in portraits else None)
+        portrait = portraits.get(player['id'])
+        path = f'/api/saves/{save_id}/players/{player["id"]}'
+        version = quote(portrait['updated_at'], safe='') if portrait else None
+        player['portraitUrl'] = f'{path}/portrait?v={version}' if portrait else None
+        player['portraitCrop'] = json.loads(portrait['crop_json']) if portrait and portrait['crop_json'] else None
+        player['portraitSourceUrl'] = f'{path}/portrait-source?v={version}' if player['portraitCrop'] else None
     # A deleted pending message stays in the save but is gone from play and from the AI-DM.
     messages = [dict(row) for row in conn.execute('SELECT * FROM messages WHERE save_id=? AND deleted_at IS NULL '
                                                   'ORDER BY id', (save_id,))]
@@ -2483,20 +2506,25 @@ class Handler(BaseHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(image)
                 return
-            if len(parts) == 6 and parts[:2] == ['api', 'saves'] and parts[3] == 'players' and parts[5] == 'portrait':
+            if (len(parts) == 6 and parts[:2] == ['api', 'saves'] and parts[3] == 'players'
+                    and parts[5] in ('portrait', 'portrait-source')):
+                source = parts[5] == 'portrait-source'
+                fields = 'source_mime AS mime,source_image AS image' if source else 'mime,image'
                 with LOCK, db() as conn:
-                    portrait = conn.execute('SELECT mime,image FROM player_portraits WHERE save_id=? AND player_id=?',
+                    portrait = conn.execute(f'SELECT {fields},updated_at FROM player_portraits WHERE save_id=? AND player_id=?',
                                             (parts[2], parts[4])).fetchone()
-                    if not portrait:
-                        return self.send_error(404)
-                    image = portrait['image']
-                    self.send_response(200)
-                    self.send_header('Content-Type', portrait['mime'])
-                    self.send_header('Content-Length', str(len(image)))
-                    self.send_header('Cache-Control', 'no-store')
-                    self.send_header('X-Content-Type-Options', 'nosniff')
-                    self.end_headers()
-                    return self.wfile.write(image)
+                if not portrait or portrait['image'] is None:
+                    return self.send_error(404)
+                if source and parse_qs(url.query).get('v', [portrait['updated_at']])[0] != portrait['updated_at']:
+                    return self.send_error(404)
+                image = portrait['image']
+                self.send_response(200)
+                self.send_header('Content-Type', portrait['mime'])
+                self.send_header('Content-Length', str(len(image)))
+                self.send_header('Cache-Control', 'no-store')
+                self.send_header('X-Content-Type-Options', 'nosniff')
+                self.end_headers()
+                return self.wfile.write(image)
             if len(parts) == 4 and parts[:2] == ['api', 'saves'] and parts[3] == 'token-images':
                 with LOCK, db() as conn:
                     return self.respond({'images': table_map.image_ids(conn, parts[2])})
@@ -3202,7 +3230,9 @@ class Handler(BaseHTTPRequestHandler):
             references, characters = [], []
             for character_id in character_ids:
                 character = require_player(state, character_id)
-                portrait = conn.execute('SELECT mime,image FROM player_portraits WHERE save_id=? AND player_id=?',
+                portrait = conn.execute('''SELECT COALESCE(source_mime,mime) AS mime,
+                                                  COALESCE(source_image,image) AS image
+                                           FROM player_portraits WHERE save_id=? AND player_id=?''',
                                         (save_id, character_id)).fetchone()
                 if not portrait:
                     raise ValueError('Upload a portrait for each selected player character first.')
