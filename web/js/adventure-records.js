@@ -13,14 +13,31 @@
   const empty={loot:'Loot will appear here when it comes up in play.',npc:'NPCs the party meets will appear here.',encounter:'Encounters will appear here as the party faces them.',location:'Places the party visits will appear here.'};
   const normalize=text=>String(text??'').trim().toLowerCase().replace(/\s+/g,' ');
   const title=entry=>entry.fields.title||'Combat encounter';
+  const lootTitle=item=>item.identifiedName?
+    `${item.identifiedName}${item.number==null?'':` (item ${item.number})`}`:item.details[0]?.text||'Item';
+  const lootGroups=['Magic to identify','Identified','Other loot','Declined or no longer held'];
+  const lootRows=(tracked,entries)=>[
+    ...tracked.map(item=>{
+      const departed=['Consumed','Gone','Left behind'].includes(item.status);
+      // Use the explicit published handling reveal.
+      const pending=item.status==='Handled'&&!item.identifiedName&&item.details.some(detail=>
+        detail.text.endsWith('. It feels magical.')||detail.text.includes('. It feels magical. Cast Identify'));
+      return {key:`item:${item.id}`,name:lootTitle(item),status:item.status,holder:'',item,
+        group:departed?3:pending?0:item.identifiedName?1:2,
+        search:item.details.map(detail=>detail.text).join(' ')};
+    }),
+    ...entries.filter(entry=>entry.category==='loot').map(entry=>{
+      const {status='',holder='',location='',details='',quantity=''}=entry.fields;
+      return {key:`record:${entry.id}`,name:title(entry),status,holder,entry,
+        group:['declined','given away','sold','used','lost'].includes(status)?3:2,
+        search:`${location} ${details} ${quantity}`};
+    }),
+  ];
   const renderLootItem=(item,esc)=>{
-    const [sighting,...updates]=item.details;
-    const number=item.number==null?'':` (item ${item.number})`;
-    const heading=item.identifiedName?`${item.identifiedName}${number}`:sighting.text;
-    const details=item.identifiedName?item.details:updates;
+    const details=item.identifiedName?item.details:item.details.slice(1);
     const sources=[...new Set(item.details.map(detail=>detail.messageId).filter(Boolean))];
     return `<article class="note-card adventure-record">
-      <strong>${esc(heading)}</strong><p class="record-status">${esc(item.status)}</p>
+      <strong>${esc(lootTitle(item))}</strong><p class="record-status">${esc(item.status)}</p>
       ${details.map(detail=>`<p class="record-details">${esc(detail.text)}</p>`).join('')}
       ${sources.length?`<details class="record-sources"><summary>Sources (${sources.length})</summary><ul>${sources.map((id,index)=>
         `<li><button class="btn small" type="button" data-source="message-${esc(id)}">${sources.length===1?'View narration':`Narration ${index+1}`}</button></li>`).join('')}</ul></details>`:''}
@@ -49,7 +66,7 @@
   };
 
   const mount=({panel,editor,progress,save,canEdit,canScan,send,viewSource,notify,esc,confirmAction,
-    renderNote,bindNotes})=>{
+    renderNote,bindNotes,lootBrowser,onLootOpen})=>{
     let active=null,listKey='',progressKey='',busy=false;
     let lastNotes=[];
     const entries=()=>save()?.adventureRecords?.entries||[];
@@ -86,6 +103,7 @@
     const closeEditor=()=>{active=null;editor.replaceChildren();};
     const openEditor=entry=>{
       const labels=fields[entry.category];
+      if(lootBrowser)panel.querySelector(`[data-record-editor-for="${entry.category}"]`).append(editor);
       active={entry,base:{...entry.fields},revision:entry.revision};
       editor.innerHTML=`<form class="note-form record-editor"><h4>Correct ${esc(title(entry))}</h4>
         ${Object.entries(labels).map(([key,[label,max]])=>`<label>${esc(label)}${key==='status'?
@@ -137,6 +155,103 @@
       form.elements.namedItem('title').focus();
     };
 
+    const bindRecords=container=>{
+      const selected=button=>getEntry(button.closest('[data-record]').dataset.record);
+      container.querySelectorAll('[data-record-edit]').forEach(button=>button.onclick=()=>{
+        const entry=selected(button);
+        if(entry&&!busy&&(!active||confirmAction('Discard the unsaved correction?')))openEditor(entry);
+      });
+      container.querySelectorAll('[data-record-remove]').forEach(button=>button.onclick=async()=>{
+        const entry=selected(button);
+        if(!entry||busy||!confirmAction(`Remove “${title(entry)}” from the shared record?`))return;
+        try{
+          if(await execute({action:'remove',entryId:entry.id,revision:entry.revision})){
+            if(active?.entry.id===entry.id)closeEditor();
+            refresh();
+          }
+        }catch(error){notify(error);}
+      });
+      container.querySelectorAll('[data-source]').forEach(button=>button.onclick=()=>{
+        if(!active||confirmAction('Discard the unsaved correction?'))viewSource(button.dataset.source);
+      });
+    };
+
+    let browseLoot;
+    if(lootBrowser){
+      const search=lootBrowser.querySelector('input[type="search"]');
+      const holder=lootBrowser.querySelector('select');
+      const list=lootBrowser.querySelector('[data-loot-list]');
+      const detail=lootBrowser.querySelector('[data-loot-detail]');
+      const overview=panel.querySelector('[data-loot-overview]');
+      let rows=[],selected='',detailMarkup='';
+      const renderList=()=>{
+        const terms=normalize(search.value).split(' ');
+        const filtered=rows.filter(row=>(!holder.value||row.holder===holder.value)&&
+          terms.every(term=>normalize(`${row.name} ${row.status} ${row.holder} ${row.search}`).includes(term)));
+        list.innerHTML=lootGroups.map((label,index)=>{
+          const group=filtered.filter(row=>row.group===index);
+          return group.length?`<section><h3>${label} <span>(${group.length})</span></h3>
+            ${group.map(row=>`<button class="journal-loot-row" type="button" data-loot-pick="${esc(row.key)}" aria-pressed="${row.key===selected}">
+              <strong>${esc(row.name)}</strong><span>${esc([index===0?'Feels magical':row.status,row.holder].filter(Boolean).join(' · '))}</span></button>`).join('')}</section>`:'';
+        }).join('')||(rows.length?'<p>No items match these filters.</p><button class="btn small" type="button" data-loot-clear>Clear filters</button>':`<p>${empty.loot}</p>`);
+      };
+      const renderDetail=()=>{
+        const row=rows.find(row=>row.key===selected);
+        const markup=row?(row.item?renderLootItem(row.item,esc):renderEntry(row.entry)):
+          `<p>${selected?'This item is no longer in Loot.':'Select an item to see its details and sources.'}</p>`;
+        if(detailMarkup!==markup){
+          detailMarkup=markup;
+          detail.innerHTML=markup;
+          bindRecords(detail);
+        }
+      };
+      const clearFilters=()=>{search.value='';holder.value='';renderList();};
+      const pick=(key,fromOverview=false)=>{
+        if(busy)return;
+        if(key!==selected&&active?.entry.category==='loot'){
+          if(!confirmAction('Discard the unsaved correction?'))return;
+          closeEditor();
+        }
+        selected=key;
+        if(fromOverview){clearFilters();onLootOpen();}
+        lootBrowser.classList.add('show-loot-detail');
+        renderList();
+        renderDetail();
+        detail.focus();
+      };
+      search.oninput=renderList;
+      holder.onchange=renderList;
+      list.onclick=event=>{
+        const button=event.target.closest('[data-loot-pick],[data-loot-clear]');
+        if(!button)return;
+        if(button.hasAttribute('data-loot-clear')){clearFilters();search.focus();}
+        else pick(button.dataset.lootPick);
+      };
+      overview.onclick=event=>{
+        const button=event.target.closest('[data-loot-pick]');
+        if(button)pick(button.dataset.lootPick,true);
+      };
+      lootBrowser.querySelector('[data-loot-back]').onclick=()=>{
+        lootBrowser.classList.remove('show-loot-detail');
+        const button=[...list.querySelectorAll('[data-loot-pick]')].find(row=>row.dataset.lootPick===selected);
+        (button||search).focus();
+      };
+      browseLoot=(tracked,all)=>{
+        rows=lootRows(tracked,all);
+        const holders=[...new Set(rows.map(row=>row.holder).filter(Boolean))].sort((a,b)=>a.localeCompare(b));
+        const previous=holder.value;
+        holder.innerHTML='<option value="">All items</option>'+holders.map(name=>`<option>${esc(name)}</option>`).join('');
+        if(holders.includes(previous))holder.value=previous;
+        holder.closest('label').hidden=!holders.length;
+        const pending=rows.filter(row=>row.group===0);
+        overview.hidden=!pending.length;
+        overview.innerHTML=pending.length?`<h3>Magic items to identify</h3>${pending.map(row=>
+          `<button class="journal-loot-row" type="button" data-loot-pick="${esc(row.key)}"><strong>${esc(row.name)}</strong><span>View</span></button>`).join('')}`:'';
+        renderList();
+        renderDetail();
+      };
+    }
+
     const refresh=(notes=lastNotes)=>{
       if(!panel.isConnected)return new Set();
       lastNotes=notes;
@@ -154,23 +269,8 @@
           const records=all.filter(entry=>entry.category===category).map(entry=>renderEntry(entry,matches.get(entry.id)));
           list.innerHTML=[...tracked,...records].join('')||`<p class="muted">${esc(empty[category])}</p>`;
         }
-        const selected=button=>getEntry(button.closest('[data-record]').dataset.record);
-        panel.querySelectorAll('[data-record-edit]').forEach(button=>button.onclick=()=>{
-          if(!busy&&(!active||confirmAction('Discard the unsaved correction?')))openEditor(selected(button));
-        });
-        panel.querySelectorAll('[data-record-remove]').forEach(button=>button.onclick=async()=>{
-          const entry=selected(button);
-          if(busy||!confirmAction(`Remove “${title(entry)}” from the shared record?`))return;
-          try{
-            if(await execute({action:'remove',entryId:entry.id,revision:entry.revision})){
-              if(active?.entry.id===entry.id)closeEditor();
-              refresh(notes);
-            }
-          }catch(error){notify(error);}
-        });
-        panel.querySelectorAll('[data-source]').forEach(button=>button.onclick=()=>{
-          if(!active||confirmAction('Discard the unsaved correction?'))viewSource(button.dataset.source);
-        });
+        browseLoot?.(loot,all);
+        for(const category of categories)bindRecords(panel.querySelector(`[data-record-category="${category}"]`));
         bindNotes?.(panel);
       }
       if(progress){
@@ -178,9 +278,12 @@
         const nextProgress=JSON.stringify([pending,failed,historyTotal,historyDone,canEdit(),canScan()]);
         if(nextProgress!==progressKey){
           progressKey=nextProgress;
-          progress.innerHTML=`<div class="record-progress-text" role="status">${pending?'Updating adventure records. ':''}
-            ${historyTotal?`Earlier play scanned · ${historyDone} of ${historyTotal} sources. `:''}
-            ${failed?'Some sources could not be recorded.':''}</div>
+          const status=[
+            pending?'Updating adventure records.':'',
+            historyTotal?`Earlier play scanned · ${historyDone} of ${historyTotal} sources.`:'',
+            failed?'Some sources could not be recorded.':'',
+          ].filter(Boolean).join(' ');
+          progress.innerHTML=`<div class="record-progress-text" role="status">${status}</div>
             ${failed&&canEdit()?'<button class="btn small" type="button" data-record-retry>Retry records</button>':''}
             ${canScan()?'<button class="btn small" type="button" data-record-scan>Scan earlier play…</button>':''}`;
           const retry=progress.querySelector('[data-record-retry]');
@@ -197,5 +300,5 @@
     return {refresh};
   };
 
-  return {mount,noteMatches,renderLootItem};
+  return {mount,noteMatches,renderLootItem,lootRows};
 });

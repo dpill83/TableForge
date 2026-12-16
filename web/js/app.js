@@ -4188,10 +4188,94 @@
     const s=state.save;if(!s)return;
     const saveId=s.save.id;
     let editing=null,markup='';
-    modal(`<h3>Journal</h3><div id="journal"><div class="section-title">Story so far</div><div id="journalStory" class="journal-story"></div><div class="section-title">Facts</div><div id="journalFacts" class="journal-facts"></div><div id="journalAdd"></div><div class="section-title">Rewards</div><div id="journalRewards" class="journal-facts"></div><div id="journalRewardAdd"></div><div id="journalRecordEditor"></div><div id="journalRecords"><details class="journal-records"><summary>Loot</summary><div class="note-list" data-record-category="loot"></div></details><details class="journal-records"><summary>Encounters</summary><div class="note-list" data-record-category="encounter"></div></details></div><div id="journalRecordProgress" class="record-progress"></div><div class="actions"><button class="btn" data-close>Close</button></div></div>`,'wide');
+    const tabs=['Overview','Loot','Story'];
+    modal(`<div id="journal" role="dialog" aria-modal="true" aria-labelledby="journalTitle">
+      <header class="journal-header">
+        <h2 id="journalTitle">Journal</h2>
+        <div class="journal-tabs" role="tablist" aria-label="Journal sections">${tabs.map((label,index)=>
+          `<button type="button" id="journalTab${index}" role="tab" aria-controls="journalPane${index}">${label}</button>`).join('')}</div>
+        <button class="btn" type="button" data-close>Close</button>
+      </header>
+      <div class="journal-scroll" id="journalRecords">
+        <div id="journalRecordProgress" class="record-progress"></div>
+        <div id="journalPane0" role="tabpanel" aria-labelledby="journalTab0" tabindex="0">
+          <div class="journal-columns journal-overview">
+            <div class="journal-column">
+              <div id="journalFacts"></div>
+              <div id="journalAdd"></div>
+              <details class="journal-resolved" id="journalResolved" hidden></details>
+            </div>
+            <div class="journal-column">
+              <div id="journalPartyFacts"></div>
+              <section data-loot-overview hidden></section>
+              <section><h3>Rewards</h3><div id="journalRewards"></div><div id="journalRewardAdd"></div></section>
+            </div>
+          </div>
+        </div>
+        <div id="journalPane1" role="tabpanel" aria-labelledby="journalTab1" tabindex="0" hidden>
+          <div class="journal-columns journal-loot" id="journalLoot">
+            <div class="journal-loot-index">
+              <div class="journal-loot-filters">
+                <label>Find an item<input type="search" placeholder="Name, rule or place"></label>
+                <label hidden>Last confirmed holder<select></select></label>
+              </div>
+              <div class="journal-loot-list" data-loot-list></div>
+            </div>
+            <div class="journal-loot-entry">
+              <button class="btn journal-loot-back" type="button" data-loot-back>← Back to loot</button>
+              <div data-loot-detail tabindex="-1"></div>
+              <div data-record-editor-for="loot"></div>
+            </div>
+          </div>
+        </div>
+        <div id="journalPane2" role="tabpanel" aria-labelledby="journalTab2" tabindex="0" hidden>
+          <div class="journal-columns journal-story-layout">
+            <section><h3>Story so far</h3><div id="journalStory" class="journal-story"></div></section>
+            <section><h3>Encounters</h3><div data-record-editor-for="encounter"><div id="journalRecordEditor"></div></div>
+              <div class="note-list" data-record-category="encounter"></div></section>
+          </div>
+        </div>
+      </div>
+    </div>`,'journal-modal');
     const root=$('journal');
+    const scroll=$('journalRecords');
+    const tabButtons=[...root.querySelectorAll('[role="tab"]')];
+    const scrollPositions=[0,0,0];
+    let currentTab=0;
+    const showTab=index=>{
+      scrollPositions[currentTab]=scroll.scrollTop;
+      currentTab=index;
+      tabButtons.forEach((button,i)=>{
+        button.setAttribute('aria-selected',i===index);
+        button.tabIndex=i===index?0:-1;
+        $(button.getAttribute('aria-controls')).hidden=i!==index;
+      });
+      scroll.scrollTop=scrollPositions[index];
+    };
+    tabButtons.forEach((button,index)=>button.onclick=()=>showTab(index));
+    const close=root.querySelector('[data-close]');
+    const launcher=$('showJournal');
+    close.addEventListener('click',()=>launcher.focus());
+    root.closest('.overlay').addEventListener('click',event=>{if(event.target===event.currentTarget)launcher.focus();});
+    root.onkeydown=event=>{
+      if(event.key==='Escape'){event.preventDefault();close.click();return;}
+      if(event.key==='Tab'){
+        const stops=[...root.querySelectorAll('button,input,select,textarea,a[href],summary,[tabindex]')]
+          .filter(el=>el.tabIndex>=0&&!el.disabled&&el.getClientRects().length);
+        const first=stops[0],last=stops.at(-1);
+        if(event.shiftKey&&event.target===first){event.preventDefault();last.focus();}
+        if(!event.shiftKey&&event.target===last){event.preventDefault();first.focus();}
+        return;
+      }
+      if(!tabButtons.includes(event.target))return;
+      const next={ArrowLeft:(currentTab+2)%3,ArrowRight:(currentTab+1)%3,Home:0,End:2}[event.key];
+      if(next===undefined)return;
+      event.preventDefault();showTab(next);tabButtons[next].focus();
+    };
+    showTab(0);tabButtons[0].focus();
     const records=mountAdventureRecords(saveId,{
-      panel:$('journalRecords'),editor:$('journalRecordEditor'),progress:$('journalRecordProgress'),
+      panel:scroll,editor:$('journalRecordEditor'),progress:$('journalRecordProgress'),
+      lootBrowser:$('journalLoot'),onLootOpen:()=>showTab(1),
     });
     const name=id=>state.save?.players.find(p=>p.id===id)?.character||'a Pilot';
     const send=async body=>{
@@ -4210,6 +4294,7 @@
     };
     let storyKey='',editingRecap=null;
     const renderStory=()=>{
+      if(!root.isConnected)return;
       const listed=state.save?.save.id===saveId?state.save.chapters||[]:[];
       const key=JSON.stringify([listed,state.save?.summary?.body,state.pilot,editingRecap]);
       if(key===storyKey)return;
@@ -4245,15 +4330,20 @@
       if(editing!==null&&!force)return;  // Never clobber a fact being edited.
       const all=state.save?.save.id===saveId?state.save.facts||[]:[];
       const open=all.filter(f=>f.status==='open'),resolved=all.filter(f=>f.status==='resolved');
-      const groups=Object.entries(factCategories).map(([key,label])=>{
-        const list=open.filter(f=>f.category===key);
-        return list.length?`<section class="journal-group"><h4>${esc(label)}</h4><ul>${list.map(item).join('')}</ul></section>`:'';
-      }).join('');
       const key=JSON.stringify([all,state.pilot,editing]);
       if(key!==markup){
         markup=key;
-        $('journalFacts').innerHTML=(groups||'<p>No facts recorded yet. TableForge adds them as it condenses older chat.</p>')
-          +(resolved.length?`<details class="journal-resolved"><summary>Resolved (${resolved.length})</summary><ul>${resolved.map(item).join('')}</ul></details>`:'');
+        const groups=categories=>categories.map(category=>{
+          const list=open.filter(f=>f.category===category);
+          const label=category==='hook'?'Still ahead':factCategories[category];
+          return list.length?`<section class="journal-group"><h3>${esc(label)}</h3><ul>${list.map(item).join('')}</ul></section>`:'';
+        }).join('');
+        $('journalFacts').innerHTML=groups(['hook','promise','clue'])||
+          (open.length?'':'<p>No current facts recorded yet. TableForge adds them as it condenses older chat.</p>');
+        $('journalPartyFacts').innerHTML=groups(['location','condition','item']);
+        const resolvedList=$('journalResolved');
+        resolvedList.hidden=!resolved.length;
+        resolvedList.innerHTML=resolved.length?`<summary>Resolved (${resolved.length})</summary><ul>${resolved.map(item).join('')}</ul>`:'';
         const fact=el=>all.find(f=>f.id===Number(el.closest('[data-fact]').dataset.fact));
         root.querySelectorAll('.fact-edit').forEach(b=>b.onclick=()=>{editing=fact(b).id;refresh(true);const f=fact(b);const el=root.querySelector(`[data-fact="${f.id}"] .fact-body`);el.value=f.body;el.focus();});
         root.querySelectorAll('.fact-cancel').forEach(b=>b.onclick=()=>{editing=null;refresh(true);});
@@ -4287,6 +4377,7 @@
       return `<li class="journal-fact" data-reward="${r.id}"><div class="row"><span><strong>${esc(r.giver)}</strong>: ${esc(r.reward)}</span>${actions}</div><div class="muted note-meta">${r.condition?`For: ${esc(r.condition)} · `:''}${r.note?`${esc(r.note)} · `:''}${rewardBy(r)}</div></li>`;
     };
     const renderRewards=(force=false)=>{
+      if(!root.isConnected)return;
       if(editingReward!==null&&!force)return;  // Never clobber a reward being edited.
       const all=state.save?.save.id===saveId?state.save.rewards||[]:[];
       const pilot=!!(state.pilot&&state.identity);
