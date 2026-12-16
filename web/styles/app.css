@@ -604,6 +604,10 @@ body.sidebar-dragging iframe{pointer-events:none}
 .portrait-button:has(.imported-portrait)::after{top:-4px;bottom:auto}
 .party-name{min-width:0;flex:1}
 .party-name strong{display:block;font-size:13px}.party-name span{display:block;font-size:11px;color:var(--muted)}
+.party-top:has(.party-avatar > img) > .party-name strong,
+.message.player:has(> .avatar > img) .message-head strong{color:#abc7df}
+.party-top:has(.party-avatar.imported-portrait > img) > .party-name strong,
+.message.player:has(> .avatar.imported-portrait > img) .message-head strong{color:#e7bc75}
 .party-name strong,.party-name span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ready-badge{flex:none}
 .table-speaker-badge{flex:none;display:inline-flex;color:var(--accent2)}
