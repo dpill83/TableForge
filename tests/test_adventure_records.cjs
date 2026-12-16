@@ -1,6 +1,6 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
-const {noteMatches,renderLootItem} = require('../web/js/adventure-records.js');
+const {noteMatches,renderLootItem,lootRows} = require('../web/js/adventure-records.js');
 
 test('links a legacy NPC note only when its title identifies one tracked NPC', () => {
   const npc = {id:'npc-a',category:'npc',fields:{title:'Masked Courier'}};
@@ -18,6 +18,24 @@ test('links a Location note only to a tracked location of the same name', () => 
   const note = {id:201,category:'location',title:'silent  MILL'};
   assert.equal(noteMatches([place,npc],[note]).get(place.id),note);
   assert.equal(noteMatches([npc],[{...note,title:'Hollow Wheel'}]).size,0);
+});
+
+test('only current, explicitly revealed magic appears in the identification list', () => {
+  const magical = {id:'magic',status:'Handled',details:[{text:'A belt.'},{text:'A belt. It feels magical.'}]};
+  const rows = lootRows([
+    magical,
+    {...magical,id:'gone',status:'Consumed'},
+    {...magical,id:'known',status:'Identified',identifiedName:'Belt of Giant Strength',number:2},
+    {id:'ordinary',status:'Handled',details:[{text:'A feather.'}]},
+  ], [
+    {id:'magic',category:'loot',fields:{title:'Key',holder:'Aria',location:'The bridge'}},
+    {id:'fight',category:'encounter',fields:{title:'Patrol'}},
+  ]);
+  assert.deepEqual(rows.map(row=>[row.key,row.group]),[
+    ['item:magic',0],['item:gone',3],['item:known',1],['item:ordinary',2],['record:magic',2],
+  ]);
+  assert.equal(rows[2].name,'Belt of Giant Strength (item 2)');
+  assert.equal(rows[4].holder,'Aria');
 });
 
 test('shows distinct matching loot, its published state, and shared narration links', () => {
