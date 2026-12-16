@@ -178,6 +178,8 @@ class TreasureFlowTest(unittest.TestCase):
         ], 'Alice finishes after one minute. Bor completes the ritual after eleven minutes.')
         self.assertEqual([row['status'] for row in identified['lootJournal']],
                          ['Identified', 'Identified', 'Handled', 'Identified', 'Identified'])
+        self.assertEqual(identified['lootJournal'][1]['identifiedName'], 'Potion of Healing')
+        self.assertNotIn('identifiedName', identified['lootJournal'][2])
         self.assertIn('Requires attunement (Spellcaster)', identified['messages'][-1]['body'])
         detail = next(r['identification'] for r, _ in treasure.history(identified['events'])
                       if r['itemId'] == first_vial and r['key'] == 'identified')

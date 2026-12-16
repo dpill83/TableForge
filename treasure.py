@@ -648,6 +648,8 @@ def journal(events):
             'id': reveal['itemId'], 'number': reveal.get('number'), 'details': [], 'status': 'Seen',
         })
         row['details'].append({'text': reveal['text'], 'messageId': message_id})
+        if name := (reveal.get('identification') or {}).get('name'):
+            row['identifiedName'] = name
         status = STATUSES.get(stage_name(reveal['key']))
         if stage_name(reveal['key']) == 'taken' and row['status'] == 'Left behind':
             status = 'Handled'
