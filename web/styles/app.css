@@ -1277,6 +1277,9 @@ a.btn{text-decoration:none;display:inline-flex;align-items:center}
 .map-options button:disabled,.map-selection button:disabled,.map-scale input:disabled{opacity:.45;cursor:default}
 #mapSnap[aria-pressed="true"],#mapLinesButton[aria-expanded="true"]{border-color:var(--accent);background:#3a2e1a;color:#f1d9b4}
 #mapShapeColor{text-transform:capitalize}
+.map-fill-opacity{display:flex;gap:6px;align-items:center;margin:0;font-size:12px;color:var(--muted)}
+.map-fill-opacity input{width:80px;margin:0}
+.map-fill-opacity output{min-width:4ch;text-align:right;font-variant-numeric:tabular-nums}
 /* Floats over the map's upper right, so opening it never shifts the map. */
 .map-lines{
   grid-row:1;grid-column:1;align-self:start;justify-self:end;z-index:7;width:240px;max-width:calc(100% - 20px);max-height:calc(100% - 20px);
@@ -1302,15 +1305,14 @@ a.btn{text-decoration:none;display:inline-flex;align-items:center}
 .map-overlay{position:absolute;inset:0;width:100%;height:100%;overflow:hidden;pointer-events:none}
 /* The ruler and the grid box read over the tokens; areas stay under them. */
 .map-overlay.over-tokens{z-index:5}
-.map-overlay .area{fill-opacity:.28;stroke-width:2;stroke-linejoin:round}
+.map-overlay .area{stroke-width:2;stroke-linejoin:round}
 .map-overlay .area.sketch{stroke-dasharray:7 5}
 .map-overlay .area.selected{stroke-width:4}
 .map-area-hit{fill:none;stroke:transparent;stroke-width:12}
 /* Fog hides the map from players. Pilot Mode sees through it to the map below. */
 .map-overlay .fog{fill:#000;stroke:none}
-.map-overlay .fog.see-through{fill-opacity:.55;stroke:#fff3dc;stroke-width:2;stroke-dasharray:6 4;stroke-linejoin:round}
+.map-overlay .fog.see-through,.map-overlay .fog.sketch{stroke:#fff3dc;stroke-width:2;stroke-dasharray:6 4;stroke-linejoin:round}
 .map-overlay .fog.see-through.selected{stroke-width:4}
-.map-overlay .fog.sketch{fill-opacity:.55;stroke:#fff3dc;stroke-width:2;stroke-dasharray:6 4}
 .map-overlay .outline-draft{fill:none;stroke:#fff3dc;stroke-width:2;stroke-dasharray:6 4;filter:drop-shadow(0 0 2px #000)}
 .map-overlay .outline-corner{fill:#fff3dc;stroke:#000}
 .map-overlay .outline-corner.first{r:7;fill:#a87b3d}

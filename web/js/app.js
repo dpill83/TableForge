@@ -862,13 +862,24 @@
     clearTimeout(mapUi.timer);mapUi.timer=setTimeout(sendTokenMoves,150);
   };
   const mapView=new TableForgeMap.TableMapView({stage:$('mapStage'),layer:$('mapLayer'),image:$('mapImage'),token:$('mapToken'),markers:$('mapMarkers'),
-    onMove:(id,point,before)=>id.endsWith(END)?resizeShape(id.slice(0,-END.length),point):moveToken(id,snappedMove(id,point),before),onSelect:()=>{mapUi.status='';renderTableMap();},
+    onMove:(id,point,before)=>id.endsWith(END)?resizeShape(id.slice(0,-END.length),point):moveToken(id,snappedMove(id,point),before),onSelect:()=>{mapUi.status='';mapUi.opacityPreview=null;renderTableMap();},
     onPaint:()=>paintOverlay(),onSketch:(sketch,done)=>sketched(sketch,done)});
   const mapPieces=()=>{const shared=sharedMap();return (shared.objects?.[shared.assetId]||[]).filter(object=>object.kind==='marker'||object.kind==='character');};
   const mapShapes=()=>{const shared=sharedMap();return (shared.objects?.[shared.assetId]||[]).filter(object=>object.kind==='shape');};
   // Boxes and outlines drawn by hand, fog among them.
   const mapDrawings=()=>{const shared=sharedMap();return (shared.objects?.[shared.assetId]||[]).filter(object=>object.kind==='drawing');};
   const isFog=drawing=>drawing.props.color===TableForgeShapes.FOG;
+  const defaultOpacity=color=>color===TableForgeShapes.FOG ? .75 : .28;
+  const newOpacity={area:defaultOpacity('red'),fog:defaultOpacity(TableForgeShapes.FOG)};
+  const newOpacityKey=()=>$('mapShapeColor').value===TableForgeShapes.FOG?'fog':'area';
+  const fillOpacity=props=>props.opacity??defaultOpacity(props.color);
+  const drawingStyle=()=>({color:$('mapShapeColor').value,opacity:newOpacity[newOpacityKey()]});
+  const opacitySliderValue=id=>Number($(id).value)/100;
+  const displayOpacity=(id,opacity)=>{
+    const slider=$(id);
+    if(opacity!==undefined)slider.value=String(Math.round(opacity*100));
+    slider.nextElementSibling.value=`${slider.value}%`;
+  };
   const fogAmong=ids=>mapDrawings().some(drawing=>isFog(drawing)&&ids.includes(drawing.id));
   // Players never select or move fog; Pilot Mode does.
   const handledDrawings=()=>mapDrawings().filter(drawing=>state.pilot||!isFog(drawing));
@@ -879,6 +890,7 @@
   const shownShape=shape=>({...shape,props:{...shape.props,
     ...(mapUi.editing?.id===shape.id?mapUi.editing.changes:{}),...mapUi.edits.get(shape.id)?.changes}});
   const shapeNow=id=>{const shape=mapShapes().find(item=>item.id===id);return shape?shownShape(shape):null;};
+  const drawingNow=id=>{const drawing=handledDrawings().find(item=>item.id===id);return drawing?shownShape(drawing):null;};
   // An area attached to a token is shown beside it while that token is dragged or its move is on the way.
   const carried=shape=>{
     const id=shape.props.attachedTo,token=id&&mapPieces().find(piece=>piece.id===id);
@@ -896,14 +908,15 @@
       hint:'Drag, or use the arrow keys, to resize and turn it for everyone.',props:{color:'gold'}};
   };
   const editShape=(id,changes)=>{
-    const saveId=state.save?.save.id,assetId=sharedMap().assetId,shape=shapeNow(id);
+    const saveId=state.save?.save.id,assetId=sharedMap().assetId,shape=shapeNow(id)||drawingNow(id);
     if(!saveId||!assetId||!state.identity||!shape)return;
-    const differing=Object.entries(changes).filter(([key,value])=>shape.props[key]!==value);
+    const before=key=>key==='opacity'?fillOpacity(shape.props):shape.props[key]??null;
+    const differing=Object.entries(changes).filter(([key,value])=>before(key)!==value);
     if(differing.length){
       // Quick presses are batched: the last value wins, and undo returns to the first.
-      const queued=mapUi.edits.get(id),job=queued||{saveId,assetId,id,playerId:state.identity,changes:{},before:{}};
+      const queued=mapUi.edits.get(id),job=queued||{saveId,assetId,id,playerId:state.identity,fog:isFog(shape),changes:{},before:{}};
       // Undo puts back null for a detail that was unset, such as an area that was not attached.
-      for(const [key,value] of differing){if(!(key in job.before))job.before[key]=shape.props[key]??null;job.changes[key]=value;}
+      for(const [key,value] of differing){if(!(key in job.before))job.before[key]=before(key);job.changes[key]=value;}
       mapUi.edits.set(id,job);
       clearTimeout(mapUi.editTimer);mapUi.editTimer=setTimeout(sendShapeEdits,150);
     }
@@ -915,10 +928,10 @@
     const job=mapUi.edits.values().next().value;if(!job)return;
     mapUi.edits.delete(job.id);mapUi.editing=job;
     try{
-      const next=await request(`saves/${job.saveId}/table-map`,{playerId:job.playerId,op:'update',objectId:job.id,reply:'map',assetId:job.assetId,props:job.changes});
+      const next=await request(`saves/${job.saveId}/table-map`,{playerId:job.playerId,op:'update',objectId:job.id,reply:'map',assetId:job.assetId,props:job.changes,pilot:state.pilot===true});
       if(state.save?.save.id===job.saveId){
         applyMap(job.saveId,next);mapUi.status='';mapUi.error=false;
-        mapUi.undo={type:'edit',saveId:job.saveId,assetId:job.assetId,id:job.id,before:job.before,after:job.changes};
+        mapUi.undo={type:'edit',saveId:job.saveId,assetId:job.assetId,id:job.id,before:job.before,after:job.changes,fog:job.fog};
       }
     }catch(error){
       mapUi.status=`Couldn’t change the area: ${error.message}`;mapUi.error=true;mapUi.edits.delete(job.id);
@@ -995,9 +1008,14 @@
     const at=p=>({x:view.x+p.x*view.scale,y:view.y+p.y*view.scale});
     const onScreen=point=>at({x:point.x*size.w,y:point.y*size.h});
     const label=(point,text)=>`<text x="${point.x}" y="${point.y}">${esc(text)}</text>`;
+    const opacityAttr=(props,id)=>{
+      const preview=mapUi.opacityPreview;
+      const value=preview&&preview.id===id?preview.value:fillOpacity(props);
+      return `fill-opacity="${value}"`;
+    };
     const area=(shape,classes)=>{
       const drawn=TableForgeShapes.outline(shape,grid,size),color=TableForgeMap.COLORS[shape.props.color]||TableForgeMap.COLORS.red;
-      const style=`class="area${classes}" fill="${color}" stroke="${color}"`;
+      const style=`class="area${classes}" fill="${color}" stroke="${color}" ${opacityAttr(shape.props,shape.id)}`;
       let tag,geometry,middle;
       if(drawn.circle){
         middle=at(drawn.circle);tag='circle';geometry=`cx="${middle.x}" cy="${middle.y}" r="${drawn.circle.r*view.scale}"`;
@@ -1014,22 +1032,23 @@
     const corners=points=>points.map(point=>{const p=onScreen(point);return `${p.x},${p.y}`;}).join(' ');
     // A drawing follows its handle while that is dragged or its move is on the way.
     const drawing=item=>{
+      item=shownShape(item);
       const handle=mapView.item(item.id),live=(handle&&mapView.dragging(handle)?handle.position:null)||heldMove(item.id,sharedMap().assetId)?.point;
       const points=corners(TableForgeShapes.drawingCorners(item.props,live?live.x-item.x:0,live?live.y-item.y:0));
       const selected=mapView.selected===item.id?' selected':'';
       if(isFog(item)){
         if(!state.pilot)return `<polygon class="fog" points="${points}"/>`;
-        return `<polygon class="fog see-through${selected}" points="${points}"/><polygon class="map-area-hit" data-map-area="${esc(item.id)}" points="${points}"/>`;
+        return `<polygon class="fog see-through${selected}" ${opacityAttr(item.props,item.id)} points="${points}"/><polygon class="map-area-hit" data-map-area="${esc(item.id)}" points="${points}"/>`;
       }
       const color=TableForgeMap.COLORS[item.props.color]||TableForgeMap.COLORS.red;
-      return `<polygon class="area${selected}" fill="${color}" stroke="${color}" points="${points}"/><polygon class="map-area-hit" data-map-area="${esc(item.id)}" points="${points}"/>`;
+      return `<polygon class="area${selected}" fill="${color}" stroke="${color}" ${opacityAttr(item.props,item.id)} points="${points}"/><polygon class="map-area-hit" data-map-area="${esc(item.id)}" points="${points}"/>`;
     };
     // What a box or outline being drawn will look like.
     const draft=props=>{
       const points=corners(TableForgeShapes.drawingCorners(props));
-      if(props.color===TableForgeShapes.FOG)return `<polygon class="fog sketch" points="${points}"/>`;
+      if(props.color===TableForgeShapes.FOG)return state.pilot?`<polygon class="fog sketch" ${opacityAttr(props)} points="${points}"/>`:'';
       const color=TableForgeMap.COLORS[props.color]||TableForgeMap.COLORS.red;
-      return `<polygon class="area sketch" fill="${color}" stroke="${color}" points="${points}"/>`;
+      return `<polygon class="area sketch" fill="${color}" stroke="${color}" ${opacityAttr(props)} points="${points}"/>`;
     };
     let html='',over='';
     if(grid)html+=gridPaths(grid,size,view);
@@ -1059,10 +1078,10 @@
         label({x:b.x,y:b.y-12},TableForgeShapes.measureText(TableForgeShapes.measure(from,to,grid,size)));
     }else if(sketch&&mapUi.tool==='rect'){
       const box=TableForgeShapes.boxFromDrag(sketch.from,sketch.to);
-      if(box)html+=draft({...box,color:$('mapShapeColor').value});
+      if(box)html+=draft({...box,...drawingStyle()});
     }else if(sketch&&grid&&TableForgeShapes.KINDS.includes(mapUi.tool)){
       const shape=TableForgeShapes.shapeFromDrag(mapUi.tool,sketch.from,sketch.to,grid,size,mapUi.snap);
-      if(shape)html+=area({...shape,props:{...shape.props,color:$('mapShapeColor').value}},' sketch');
+      if(shape)html+=area({...shape,props:{...shape.props,...drawingStyle()}},' sketch');
     }
     if(mapUi.tool==='polygon'&&mapUi.outline.length){
       // The outline so far, to where the pointer is pressed now. The first corner closes it.
@@ -1083,6 +1102,7 @@
     const option=select.querySelector('option[value="fog"]');
     if(offer&&!option){select.insertAdjacentHTML('afterbegin','<option value="fog">fog</option>');}
     if(!offer&&option){const fog=select.value==='fog';option.remove();if(fog)select.value=mapUi.lastColor||'red';}
+    displayOpacity('mapNewOpacity',newOpacity[newOpacityKey()]);
   };
   const toolHint=()=>(TOOL_HINTS[mapUi.tool]||'')+(DRAW_TOOLS.includes(mapUi.tool)&&$('mapShapeColor').value==='fog'?' Players see fog as solid black; in Pilot Mode you see through it.':'');
   function setMapTool(tool){
@@ -1114,13 +1134,15 @@
     const shape=TableForgeShapes.shapeFromDrag(tool,sketch.from,sketch.to,grid,imageSize(),mapUi.snap);
     if(!shape)return;
     // One shape per choice of tool, so a stray drag afterwards pans the map.
+    const props={...shape.props,...drawingStyle()};
     setMapTool(null);
-    mapAction(saveId,{op:'shape',assetId,objectId:newRequestId(),x:shape.x,y:shape.y,props:{...shape.props,color:$('mapShapeColor').value}},'Couldn’t add the area');
+    mapAction(saveId,{op:'shape',assetId,objectId:newRequestId(),x:shape.x,y:shape.y,props},'Couldn’t add the area');
   };
   const drawOnMap=async shape=>{
     const saveId=state.save?.save.id,assetId=sharedMap().assetId,objectId=newRequestId();if(!saveId||!assetId)return;
-    if(await mapAction(saveId,{op:'draw',assetId,objectId,props:{...shape,color:$('mapShapeColor').value}},'Couldn’t draw that')){
-      mapUi.undo={type:'draw',saveId,assetId,ids:[objectId],fog:$('mapShapeColor').value==='fog'};renderTableMap();
+    const props={...shape,...drawingStyle()};
+    if(await mapAction(saveId,{op:'draw',assetId,objectId,props},'Couldn’t draw that')){
+      mapUi.undo={type:'draw',saveId,assetId,ids:[objectId],fog:props.color===TableForgeShapes.FOG};renderTableMap();
     }
   };
   // A press near the first corner closes the outline. "Near" is on screen, so it works at any zoom.
@@ -1195,8 +1217,22 @@
   $('mapShapeColor').innerHTML=$('mapShapeRecolor').innerHTML=Object.keys(TableForgeMap.COLORS).map(name=>`<option value="${name}"${name==='red'?' selected':''}>${name}</option>`).join('');
   $('mapShapeColor').onchange=()=>{
     if($('mapShapeColor').value!=='fog')mapUi.lastColor=$('mapShapeColor').value;
+    displayOpacity('mapNewOpacity',newOpacity[newOpacityKey()]);
     if(mapUi.tool)$('mapDrawHint').textContent=toolHint();
     paintOverlay();
+  };
+  $('mapNewOpacity').oninput=()=>{
+    newOpacity[newOpacityKey()]=opacitySliderValue('mapNewOpacity');
+    displayOpacity('mapNewOpacity');paintOverlay();
+  };
+  $('mapSelectedOpacity').oninput=()=>{
+    mapUi.opacityPreview={id:mapView.selected,value:opacitySliderValue('mapSelectedOpacity')};
+    displayOpacity('mapSelectedOpacity');paintOverlay();
+  };
+  $('mapSelectedOpacity').onchange=()=>{
+    const preview=mapUi.opacityPreview;
+    mapUi.opacityPreview=null;
+    if(preview?.id&&preview.id===mapView.selected)editShape(preview.id,{opacity:preview.value});
   };
   $('mapShapeRecolor').onchange=()=>editShape(mapView.selected,{color:$('mapShapeRecolor').value});
   // The area then moves along whenever that token moves, for everyone.
@@ -1278,7 +1314,7 @@
         assets.map(asset=>`<option value="${esc(asset.id)}"${asset.id===current?.id?' selected':''}>${esc(mapAssetName(asset))}</option>`).join('');
     }
     $('mapSelect').disabled=!assets.length;
-    if(mapUi.assetShown!==(current?.id||null)){mapUi.assetShown=current?.id||null;setMapTool(null);}
+    if(mapUi.assetShown!==(current?.id||null)){mapUi.assetShown=current?.id||null;mapUi.opacityPreview=null;setMapTool(null);}
     mapView.setImage(current?.url||null);
     // Loose shapes have dots above tokens. Attached shapes can also be selected by their outlines.
     const areas=current&&mapGridNow()?mapShapes().map(shownShape).map(carried):[];
@@ -1336,7 +1372,16 @@
     const selected=markers.find(marker=>marker.id===mapView.selected)||null;
     $('mapSelection').classList.toggle('hidden',!selected);
     const selectedShape=selected?.kind==='shape'?shapeNow(selected.id):null;
-    const selectedDrawing=selected?mapDrawings().find(item=>item.id===selected.id)||null:null;
+    const selectedDrawing=selected?drawingNow(selected.id):null;
+    const selectedArea=selectedShape||selectedDrawing;
+    $('mapSelectedOpacityControl').classList.toggle('hidden',!selectedArea);
+    if(selectedArea){
+      const preview=mapUi.opacityPreview;
+      const fog=isFog(selectedArea);
+      $('mapSelectedOpacity').setAttribute('aria-label',fog?'Fog fill opacity in Pilot Mode':'Selected shape fill opacity');
+      $('mapSelectedOpacityControl').title=fog?'Players always see solid black fog.':'';
+      displayOpacity('mapSelectedOpacity',preview?.id===selectedArea.id?preview.value:fillOpacity(selectedArea.props));
+    }
     $('mapShapeDetach').classList.toggle('hidden',!selectedShape?.props.attachedTo);
     if(selected){
       const area=!!selectedShape,plain=area||!!selectedDrawing;

@@ -314,6 +314,7 @@
           <button class="btn small" type="button" data-map-tool="rect" aria-pressed="false" title="Draw a box by dragging corner to corner. No grid needed.">Rectangle</button>
           <button class="btn small" type="button" data-map-tool="polygon" aria-pressed="false" title="Draw an outline by clicking its corners. No grid needed.">Polygon</button>
           <select id="mapShapeColor" aria-label="Area color"></select>
+          <label class="map-fill-opacity">Fill opacity<input id="mapNewOpacity" type="range" min="0" max="100" value="28" aria-label="New shape fill opacity"><output for="mapNewOpacity">28%</output></label>
         </div>
         <div id="mapSetup" class="map-options map-setup hidden" role="group" aria-labelledby="mapSetupTitle">
           <strong id="mapSetupTitle">Set up map</strong>
@@ -363,6 +364,7 @@
           <strong id="mapSelectionName"></strong>
           <label class="map-shape-size hidden" id="mapShapeSize">Size<input id="mapShapeFeet" type="number" min="0" max="1000" step="5" aria-label="Size of this area in feet">ft</label>
           <select id="mapShapeRecolor" class="hidden" aria-label="Color of this area"></select>
+          <label class="map-fill-opacity hidden" id="mapSelectedOpacityControl">Fill opacity<input id="mapSelectedOpacity" type="range" min="0" max="100" aria-label="Selected shape fill opacity"><output for="mapSelectedOpacity"></output></label>
           <label class="map-shape-attach hidden" id="mapShapeAttachBox" title="The area moves along with this token">Attached to<select id="mapShapeAttach" aria-label="Token this area moves with"></select></label>
           <button class="btn small hidden" id="mapShapeDetach" type="button">Detach</button>
           <button class="btn small" id="mapEdit" type="button">Edit</button>

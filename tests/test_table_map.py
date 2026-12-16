@@ -382,6 +382,15 @@ class AreaTest(unittest.TestCase):
     def shapes(self, state):
         return [item for item in state['objects'].get(self.upper, []) if item['kind'] == 'shape']
 
+    def test_area_fill_opacity_can_be_set_at_creation_and_changed(self):
+        self.prepare()
+        self.act('grid', grid={'size': 0.05, 'x': 0, 'y': 0, 'feet': 5})
+        created = self.shapes(self.area(opacity=0))[0]
+        self.assertEqual(created['props']['opacity'], 0)
+        edited = self.shapes(self.act('update', objectId=created['id'], props={'opacity': 1}))[0]
+        self.assertEqual(edited['props'], {**created['props'], 'opacity': 1})
+        self.assertIn('fill opacity', self.refused('update', objectId=created['id'], props={'opacity': 1.1}))
+
     def test_a_grid_is_shared_per_map_and_sizes_the_tokens(self):
         self.prepare()
         self.assertEqual(self.act('select')['grids'], {})
@@ -922,6 +931,27 @@ class MapDrawingTest(unittest.TestCase):
         restored = self.api(path, {'playerId': first, 'assetId': upper, 'op': 'restore', 'objectIds': ['fog-00001'],
                                    'pilot': True, 'reply': 'map'})
         self.assertIn('fog-00001', self.drawings(restored, upper))
+
+    def test_drawing_opacity_edits_preserve_geometry_and_respect_fog_permissions(self):
+        save_id, first, second, upper, path = self.drawn_map()
+        common = {'playerId': second, 'assetId': upper, 'reply': 'map'}
+        rect = {'shape': 'rect', 'points': [[0.2, 0.2], [0.6, 0.6]]}
+        drawing = self.api(path, {**common, 'op': 'draw', 'objectId': 'box-0001',
+                                  'props': {**rect, 'color': 'red', 'opacity': 0.4}})
+        self.assertEqual(self.drawings(drawing, upper)['box-0001']['props']['opacity'], 0.4)
+        updated = self.api(path, {**common, 'op': 'update', 'objectId': 'box-0001', 'props': {'opacity': 0}})
+        self.assertEqual(self.drawings(updated, upper)['box-0001']['props'],
+                         {**rect, 'color': 'red', 'opacity': 0, 'locked': False})
+
+        pilot = {**common, 'playerId': first, 'pilot': True, 'objectId': 'fog-00001'}
+        self.api(path, {**pilot, 'op': 'draw', 'props': {**rect, 'color': 'fog'}})
+        change = {'op': 'update', 'objectId': 'fog-00001', 'props': {'opacity': 0.85}}
+        self.assertIn('Pilot Mode to edit fog', self.api_error(path, {**common, **change})['error'])
+        self.api(path, {**pilot, **change})
+        self.assertIn('has changed', self.api_error(path, {**pilot, **change, 'expect': {'opacity': 0.75}})['error'])
+        restored = self.api(path, {**pilot, **change, 'expect': {'opacity': 0.85}, 'props': {'opacity': 0.75}})
+        self.assertEqual(self.drawings(restored, upper)['fog-00001']['props'],
+                         {**rect, 'color': 'fog', 'opacity': 0.75, 'locked': False})
 
     def test_moving_a_drawing_carries_its_corners_and_stops_whole_at_the_edge(self):
         save_id, first, second, upper, path = self.drawn_map()
