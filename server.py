@@ -46,6 +46,8 @@ import adventure_end
 import treasure
 import passive_discovery
 import public_questions
+import character_imports
+import party_inventory
 import read_aloud
 import table_speaker
 import facts
@@ -235,6 +237,14 @@ def initialize():
                 id TEXT PRIMARY KEY, save_id TEXT NOT NULL, name TEXT NOT NULL,
                 character TEXT NOT NULL, ready INTEGER NOT NULL DEFAULT 0,
                 FOREIGN KEY(save_id) REFERENCES saves(id)
+            );
+            CREATE TABLE IF NOT EXISTS party_inventory (
+                save_id TEXT PRIMARY KEY REFERENCES saves(id), body TEXT NOT NULL, revision TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS character_imports (
+                player_id TEXT PRIMARY KEY REFERENCES players(id),
+                save_id TEXT NOT NULL REFERENCES saves(id),
+                profile TEXT NOT NULL, revision TEXT NOT NULL
             );
             CREATE TABLE IF NOT EXISTS player_portraits (
                 player_id TEXT PRIMARY KEY, save_id TEXT NOT NULL,
@@ -1074,11 +1084,20 @@ def check_advance(conn, save_id, state, payload):
     return initiator
 
 
+def character_context(conn, state, data_dir, **options):
+    shared = character_imports.shared(conn, state)
+    context = ai.build_context(dict(state, sharedCharacters=shared), data_dir, **options)
+    if context['purpose'] == 'ask':
+        pilot = context.get('pilot') or []
+        party_inventory.attach(conn, state['save']['id'], context, pilot[-1]['body'] if pilot else '')
+    return context
+
+
 def begin_advance(conn, save_id, payload):
     state = snapshot(conn, save_id)
     initiator = check_advance(conn, save_id, state, payload)
     beat = state['save']['beat']
-    context = ai.build_context(state, DATA)
+    context = character_context(conn, state, DATA)
     GENERATING[save_id] = 'advance'
     if payload.get('override'):
         # Kept outside the provider context and saved only if the advance is published.
@@ -1109,7 +1128,7 @@ def begin_start(conn, save_id, payload):
         raise ValueError('This beat has already advanced')
     if save_id in GENERATING:
         raise ValueError('The AI-DM is already responding')
-    context = ai.build_context(state, DATA, start_notes=notes)
+    context = character_context(conn, state, DATA, start_notes=notes)
     GENERATING[save_id] = 'advance'
     return context, {'playerId': player['id'], 'notes': notes}
 
@@ -1133,7 +1152,7 @@ def begin_ask(conn, save_id, payload):
         (save_id, player['id'], player['id'], 'pilot', player['name'], body, utc()),
     )
     conn.execute('UPDATE saves SET updated_at=? WHERE id=?', (utc(), save_id))
-    context = ai.build_context(snapshot(conn, save_id, player['id']), DATA, purpose='ask')
+    context = character_context(conn, snapshot(conn, save_id, player['id']), DATA, purpose='ask')
     GENERATING[save_id] = 'ask'
     return context
 
@@ -1248,7 +1267,7 @@ def context_preview(conn, save_id, player_id=None, pilot=False):
     state = snapshot(conn, save_id)
     if not state['cartridge']['available']:
         raise ValueError('Locate the cartridge to review AI context')
-    context = ai.build_context(state, DATA)
+    context = character_context(conn, state, DATA)
     report = context['report']
     if report['treasureRecordCount']:
         if not pilot:
@@ -2663,6 +2682,10 @@ class Handler(BaseHTTPRequestHandler):
             if len(parts) == 4 and parts[:2] == ['api', 'backups'] and parts[3] == 'restore':
                 return self.handle_restore(parts[2])
             with LOCK, db() as conn:
+                if len(parts) == 4 and parts[:2] == ['api', 'saves'] and parts[3] == 'party-inventory':
+                    state = snapshot(conn, parts[2])
+                    player = require_player(state, payload.get('playerId'))
+                    return self.respond(party_inventory.handle(conn, state, player, payload, utc(), adventure_for))
                 if len(parts) == 4 and parts[:2] == ['api', 'saves'] and parts[3] == 'token-images':
                     # Art for creature tokens: like the map, any player's, at any time.
                     save_id = parts[2]
@@ -2685,6 +2708,8 @@ class Handler(BaseHTTPRequestHandler):
                                      (player_id, save_id, mime, image, utc()))
                     conn.execute('UPDATE saves SET updated_at=? WHERE id=?', (utc(), save_id))
                     return self.respond(snapshot(conn, save_id))
+                if len(parts) == 6 and parts[:2] == ['api', 'saves'] and parts[3] == 'players' and parts[5] == 'ddb':
+                    return self.respond(character_imports.handle(conn, parts[2], parts[4], payload, utc()))
                 if len(parts) == 6 and parts[:2] == ['api', 'saves'] and parts[3] == 'players' and parts[5] == 'character':
                     save_id, player_id = parts[2], parts[4]
                     player = require_player(snapshot(conn, save_id), player_id)
@@ -3486,7 +3511,7 @@ class Handler(BaseHTTPRequestHandler):
                     conn.execute('BEGIN IMMEDIATE')
                     conn.execute('PRAGMA defer_foreign_keys=ON')
                     # All save-owned tables use save_id. Unknown future tables fail closed.
-                    known = {'players', 'player_portraits', 'messages', 'chat_images', 'pilot_messages',
+                    known = {'players', 'player_portraits', 'character_imports', 'party_inventory', 'messages', 'chat_images', 'pilot_messages',
                              'sessions', 'session_events', 'checkpoints', 'summaries', 'ai_usage',
                              'ai_requests', 'party_notes', 'revealed_assets', 'scene_images', 'combat_handoffs',
                              'map_tokens', 'map_objects', 'turn_orders', 'character_status', 'token_images', 'public_questions', 'facts', 'fact_changes', 'chapters',
@@ -3633,7 +3658,7 @@ class Handler(BaseHTTPRequestHandler):
         def begin(conn, save_id, payload):
             state = snapshot(conn, save_id)
             still_claimed(conn, state)
-            context = ai.build_context(state, DATA)
+            context = character_context(conn, state, DATA)
             treasure_items.extend(context.get('treasureItems', []))
             passive_entry.update(context.get('passiveEntry', {}))
             resume = context.get('combatResume') or {}
@@ -3680,7 +3705,7 @@ class Handler(BaseHTTPRequestHandler):
             # The worker takes LOCK after this request commits the shared correction.
             schedule_adventure_records(save_id)
             # Rebuild after recording so this correction is also in operational context.
-            return ai.build_context(snapshot(conn, save_id, payload['playerId']), DATA, purpose='ask')
+            return character_context(conn, snapshot(conn, save_id, payload['playerId']), DATA, purpose='ask')
         def publish(conn, save_id, text):
             return publish_ask(conn, save_id, text, payload['playerId'])
         return self.run_generation(save_id, begin, publish, payload)
@@ -3722,6 +3747,8 @@ class Handler(BaseHTTPRequestHandler):
                 source = next((m['id'] for m in reversed(state['messages']) if m['kind'] == 'ai'), None)
                 question_context = public_questions.context(
                     state, body, chat_image_payloads(payload), character=player['character'])
+                party_inventory.attach(conn, save_id, question_context, body)
+                question_context['sharedCharacters'] = list(character_imports.shared(conn, state).values())
                 inserted = conn.execute('INSERT INTO messages (save_id,session_id,player_id,kind,name,body,created_at,request_id) VALUES (?,?,?,?,?,?,?,?)',
                     (save_id, session['id'], player['id'], 'ooc', player['character'], body, utc(), request_id))
                 insert_chat_images(conn, save_id, inserted.lastrowid, player['id'], images)

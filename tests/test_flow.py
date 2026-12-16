@@ -1394,6 +1394,34 @@ Flyman block.
         self.assertIn('operational', result['pilot'][-1]['body'].lower())
         self.assertNotIn('Mock AI-DM, beat', result['pilot'][-1]['body'])
 
+    def test_character_import(self):
+        save = self.ready_save()
+        url = f'/api/saves/{save}'
+        before = self.api(url)
+        pid = before['players'][0]['id']
+        route = url + '/players/' + pid + '/ddb'
+        def call(op, **extra):
+            return self.api(route, dict(playerId=pid, op=op, **extra))
+        raw = {'metadata': {'exportedAt': '2026-12-15T12:00:00Z'}, 'data': {
+            'id': 1, 'name': 'Example', 'notes': 'secret marker', 'race': {'fullName': 'Human'},
+            'classes': [{'definition': {'name': 'Rogue'}, 'level': 2}],
+            'inventory': [{'id': 2, 'definition': {'id': 3, 'name': 'Hat'}, 'quantity': 1}],
+            'spells': {'item': [{'componentId': 3, 'definition': {'name': 'Disguise Self'}}]}}}
+        preview = call('preview', export=raw)
+        self.assertIsNone(call('read')['profile'])
+        self.assertEqual(preview['profile']['itemSpells'][0]['source'], 'Hat')
+        saved = call('save', export=raw)
+        self.assertEqual(saved, call('read'))
+        self.assertNotIn('secret marker', json.dumps(saved))
+        self.assertNotIn('Disguise Self', json.dumps(self.api(url)))
+        self.assertEqual(before['players'], self.api(url)['players'])
+        self.api_error(route, dict(playerId=pid, op='save', export=raw))
+        self.api_error(route, dict(playerId='other', op='read'))
+        self.api_error(route, dict(playerId=pid, op='save', revision=saved['revision'], export={'items': []}))
+        self.assertEqual(saved, call('read'))
+        call('remove', revision=saved['revision'])
+        self.assertIsNone(call('read')['profile'])
+
     def test_player_portrait_upload_persists_without_changing_play(self):
         save_id = self.ready_save()
         before = self.api(f'/api/saves/{save_id}')
