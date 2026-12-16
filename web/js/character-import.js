@@ -1,32 +1,39 @@
-function TableForgeCharacterImport(root,player,saveId,request,esc){
+function TableForgeCharacterImport(root,player,saveId,request,esc,refresh=()=>{}){
   const path='saves/'+saveId+'/players/'+player.id+'/ddb';
   const call=(op,extra={})=>request(path,{op,playerId:player.id,...extra});
   let current=null,revision=null,selected=null,preview=null;
-  const date=p=>p.exportedAt?new Date(p.exportedAt).toLocaleString():'Date unavailable';
+  const date=p=>p.exportedAt?new Date(p.exportedAt).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'}):'Date unavailable';
   const summary=p=>{
     const s=p.stats,items=p.inventory,attuned=items.filter(x=>x.attuned);
     const list=rows=>rows.map(x=>esc(x.name)).join(', ')||'None';
     const stats=entries=>Object.entries(entries).map(([key,n])=>esc(key)+' '+(n>=0?'+':'')+n).join(', ')||'Unavailable';
     const classes=p.classes.map(c=>[c.name,c.level,c.subclass].filter(Boolean).join(' ')).join(' / ');
-    return `<strong>${esc(p.name)}</strong> &middot; ${esc(p.species)} &middot; ${esc(classes)}
-      <div class="hint">Exported ${esc(date(p))}</div>
+    return `<div class="sheet-heading"><div><strong>${esc(p.name)}, ${esc(p.species)} ${esc(classes)}</strong>
+        <div>Exported ${esc(date(p))}</div></div>
+        ${preview?'<span class="sheet-pending">Not saved yet</span>':''}</div>
       <details><summary>View character information</summary>
-      <p>AC ${s.armorClass??'-'} &middot; Initiative ${s.initiative??'-'} &middot; Proficiency ${s.proficiencyBonus??'-'}</p>
-      <p>Passive Perception ${s.passivePerception??'-'}, Investigation ${s.passiveInvestigation??'-'}, Insight ${s.passiveInsight??'-'}</p>
-      ${Object.keys(s.abilityScores).length?'<p>'+Object.entries(s.abilityScores).map(([k,n])=>esc(k)+' '+n).join(', ')+'</p>':''}
-      ${s.maxHitPoints!=null?'<p>Maximum HP '+s.maxHitPoints+'</p>':''}
-      ${s.speeds?.length?'<p>Speed &middot; '+esc(s.speeds.join(', '))+'</p>':''}
-      ${s.tools?.length?'<p>Tools &middot; '+esc(s.tools.join(', '))+'</p>':''}
-      <p>Saves &middot; ${stats(s.savingThrows)}</p><p>Skills &middot; ${stats(s.skills)}</p>
-      <p>Languages &middot; ${esc(s.languages?.join(', ')||'Unavailable')}</p>
-      <p>Senses &middot; ${esc(s.senses?.join(', ')||'None listed')}</p>
-      <p>Attuned &middot; ${list(attuned)}</p>
-      <p>Item spells &middot; ${p.itemSpells.map(x=>esc(x.name)+(x.source?' ('+esc(x.source)+')':'')).join(', ')||'None'}</p>
-      <p>Inventory (${items.length}) &middot; ${items.map(x=>esc(x.name)+' &times; '+x.quantity).join(', ')}</p>
-      <p>Feats &middot; ${list(p.feats)}</p><p>Class features &middot; ${list(p.features)}</p></details>`;
+      <dl>
+        <dt>Species</dt><dd>${esc(p.species)}</dd>
+        <dt>Class</dt><dd>${esc(classes)}</dd>
+        <dt>Stats</dt><dd>AC ${s.armorClass??'-'} &middot; Initiative ${s.initiative??'-'} &middot; Proficiency ${s.proficiencyBonus??'-'}</dd>
+        <dt>Passive</dt><dd>Perception ${s.passivePerception??'-'}, Investigation ${s.passiveInvestigation??'-'}, Insight ${s.passiveInsight??'-'}</dd>
+        ${Object.keys(s.abilityScores).length?'<dt>Abilities</dt><dd>'+Object.entries(s.abilityScores).map(([k,n])=>esc(k)+' '+n).join(', ')+'</dd>':''}
+        ${s.maxHitPoints!=null?'<dt>Maximum HP</dt><dd>'+s.maxHitPoints+'</dd>':''}
+        ${s.speeds?.length?'<dt>Speed</dt><dd>'+esc(s.speeds.join(', '))+'</dd>':''}
+        ${s.tools?.length?'<dt>Tools</dt><dd>'+esc(s.tools.join(', '))+'</dd>':''}
+        <dt>Saves</dt><dd>${stats(s.savingThrows)}</dd>
+        <dt>Skills</dt><dd>${stats(s.skills)}</dd>
+        <dt>Languages</dt><dd>${esc(s.languages?.join(', ')||'Unavailable')}</dd>
+        <dt>Senses</dt><dd>${esc(s.senses?.join(', ')||'None listed')}</dd>
+        <dt>Attuned</dt><dd>${list(attuned)}</dd>
+        <dt>Item spells</dt><dd>${p.itemSpells.map(x=>esc(x.name)+(x.source?' ('+esc(x.source)+')':'')).join(', ')||'None'}</dd>
+        <dt>Inventory (${items.length})</dt><dd>${items.map(x=>esc(x.name)+' &times; '+x.quantity).join(', ')||'None'}</dd>
+        <dt>Feats</dt><dd>${list(p.feats)}</dd>
+        <dt>Class features</dt><dd>${list(p.features)}</dd>
+      </dl></details>`;
   };
-  let removed=false,sharing=false,loading=false;
-  const savedSharing=()=>!!(current?.sharedStats||current?.effects);
+  let removed=false,sharing=true,loading=false;
+  const savedSharing=()=>!current||!!(current.sharedStats||current.effects);
   function change(){
     if(removed)return {op:'remove',revision};
     if(preview){
@@ -51,27 +58,35 @@ function TableForgeCharacterImport(root,player,saveId,request,esc){
         warnings.push('Some stats are missing. Export with the full sheet visible using version 3.6.2 or later.');
     }
     const notes=current&&profile?.characterId===current.characterId&&(current.effects||current.inactiveEffects);
-    root.innerHTML=`<h4>D&amp;D Beyond</h4>
-      ${profile?(preview?'<span class="hint">Import preview</span><br>':'')+summary(profile):''}
-      ${removed?'<p>Import will be removed when you save.</p>':''}
-      <div role="status" class="binding-issue">${esc(error||warnings.join(' '))}</div>
-      <input hidden type="file" accept=".json,application/json">
-      <div class="actions">
-        ${removed||preview?'<button class="btn small" data-undo>Undo</button>':current?'<button class="btn small warn" data-remove>Remove import</button>':''}
-        <button class="btn small" data-pick>${preview?'Choose another file':profile?'Update character':'Import character'}</button>
-      </div>
-      ${profile?`<label class="options-row ddb-sharing"><span class="options-text"><span class="options-name">AI-DM sharing</span>
-      <span class="options-hint">Share species, classes and stats${notes?' plus saved effects':''} for narration and public answers. Inventory stays private.</span></span>
-      <span data-state>${sharing?'On':'Off'}</span><input class="options-switch" type="checkbox" role="switch" aria-label="AI-DM sharing" data-stats ${sharing?'checked':''}></label>
-      ${notes?`<details><summary>Saved effects</summary><p>${esc(notes)}</p></details>`:''}`:''}`;
+    root.innerHTML=`<section class="sheet-section"><h4>D&amp;D Beyond sheet</h4>
+      <input hidden type="file" aria-label="Character sheet file" accept=".json,application/json">
+      <div class="sheet-card ${profile?'':'empty'}">
+        ${profile?summary(profile):`<p>${removed?'Sheet will be removed when you save.':'No sheet imported. Add a D&amp;D Beyond export to fill in species, class and stats.'}</p>`}
+        ${error||warnings.length?`<div role="status" class="binding-issue">${esc(error||warnings.join(' '))}</div>`:''}
+        <div class="sheet-actions">
+          <button data-pick>${profile?'Choose another file':'Choose file'}</button>
+          ${removed||preview?`<button class="quiet" data-undo>${removed?'Undo removal':'Undo import'}</button>`:current?'<button class="quiet" data-remove>Remove import</button>':''}
+        </div>
+      </div></section>
+      <section class="profile-sharing">
+        <label class="profile-row"><strong>Share sheet with the AI-DM</strong>
+        <span class="profile-toggle"><span data-state></span><input class="options-switch" type="checkbox" role="switch" aria-label="Share sheet with the AI-DM" data-stats ${sharing?'checked':''}></span></label>
+        <dl><dt>Shared</dt><dd data-shared></dd><dt>Private</dt><dd data-private></dd></dl>
+        ${notes?`<details><summary>Saved effects</summary><p>${esc(notes)}</p></details>`:''}
+      </section>`;
     const find=selector=>root.querySelector(selector);
-    if(profile)find('[data-stats]').onchange=e=>{
-      sharing=e.target.checked;
+    const updateSharing=()=>{
+      const effectsOnly=notes&&current.effects&&!current.sharedStats;
       find('[data-state]').textContent=sharing?'On':'Off';
+      find('[data-shared]').textContent=!sharing?'Nothing from your sheet':!profile?'Nothing until you import a sheet':
+        effectsOnly?'Saved effects only':'Species, class and stats'+(notes?' plus saved effects':'')+', for narration and public answers';
+      find('[data-private]').textContent=!sharing?'Your whole sheet':effectsOnly?'Inventory and stats':'Inventory';
     };
-    if(find('[data-remove]'))find('[data-remove]').onclick=()=>{removed=true;render();};
+    updateSharing();
+    find('[data-stats]').onchange=e=>{sharing=e.target.checked;updateSharing();refresh();};
+    if(find('[data-remove]'))find('[data-remove]').onclick=()=>{removed=true;render();refresh();};
     if(find('[data-undo]'))find('[data-undo]').onclick=()=>{
-      removed=false;preview=selected=null;sharing=savedSharing();render();
+      removed=false;preview=selected=null;sharing=savedSharing();render();refresh();
     };
     const picker=find('input[type=file]');
     find('[data-pick]').onclick=()=>picker.click();
@@ -86,7 +101,7 @@ function TableForgeCharacterImport(root,player,saveId,request,esc){
         const raw=JSON.parse(await file.text());
         const data=await call('preview',{export:raw});
         const prior=preview||current;
-        if(prior?.characterId!==data.profile.characterId)
+        if(prior&&prior.characterId!==data.profile.characterId)
           sharing=current?.characterId===data.profile.characterId?savedSharing():true;
         preview=data.profile;selected=raw;removed=false;
       }else{
@@ -97,8 +112,8 @@ function TableForgeCharacterImport(root,player,saveId,request,esc){
     }catch(e){
       if(file)render(e instanceof SyntaxError?'Choose a valid Character JSON file.':e.message);
       else root.textContent=e.message;
-    }finally{loading=false;}
+    }finally{loading=false;refresh();}
   }
   load();
-  return {change,get loading(){return loading;}};
+  return {change,get sharingChanged(){return !!current&&!removed&&sharing!==savedSharing();},get loading(){return loading;}};
 }

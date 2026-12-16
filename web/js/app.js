@@ -3020,30 +3020,93 @@
     crop.load(file).catch(()=>notify(Error('This image could not be opened.')));
     return true;
   };
-  const openPortraitEditor=()=>{
+  const openPortraitEditor=(justSaved=false)=>{
     const player=state.save?.players.find(p=>p.id===state.identity);
     if(!player)return;
     const supported=Object.hasOwn(player,'portraitUrl');
     let saved=null;try{saved=TableForgeSavedPortrait.read(localStorage);}catch{/* Browser storage is unavailable. */}
-    modal(`<div id="profileFields"><h3>${esc(player.character)}</h3><div class="character-name-row"><label for="characterNameInput">Character name</label><div class="character-name-edit"><input id="characterNameInput" maxlength="80" autocomplete="off" value="${esc(player.character)}"></div><p class="hint">Everyone sees the new name in chat. Earlier messages keep the old name.</p></div><section id="ddbProfile" aria-label="D&D Beyond character"></section><h4>Portrait</h4><div id="portraitFields"><p>Click the square to choose an image. Drag to position it, then use Zoom to select your crop.</p>${supported?'':'<p class="binding-issue">Restart the TableForge server, then refresh this page to enable portrait uploads.</p>'}${supported&&saved&&saved.source!==player.portraitUrl?'<div class="saved-portrait"><img src="'+esc(saved.data)+'" alt=""><span>Saved on this device from an earlier adventure.</span><button class="btn small" id="useSavedPortrait" type="button">Use my saved portrait</button></div>':''}<canvas id="portraitCrop" class="portrait-crop empty" width="320" height="320" tabindex="0" role="button" aria-label="Choose portrait image"></canvas><div id="portraitCropTools" class="hidden"><label class="portrait-zoom">Zoom<input id="portraitZoom" type="range" min="1" max="4" step="0.01" value="1"></label></div><input id="portraitInput" class="hidden" type="file" accept="image/png,image/jpeg,image/webp"></div>
-      ${player.portraitUrl?'<button class="btn small warn" id="removePortrait">Remove portrait</button>':''}
-      </div><footer class="profile-footer"><div id="profileError" role="alert"></div>
-      <div class="actions"><button class="btn" data-close>Discard</button><button class="btn primary" id="saveProfile">Save Changes</button></div></footer>`,'profile-editor');
+    modal(`<header><h3>Edit character</h3></header>
+      <div id="profileFields">
+        <div class="profile-left">
+          <div class="profile-name">
+            <label for="characterNameInput">Character name</label>
+            <input id="characterNameInput" maxlength="80" autocomplete="off" aria-describedby="profileNameHelp" value="${esc(player.character)}">
+            <p id="profileNameHelp"></p>
+          </div>
+          <div id="ddbProfile"></div>
+        </div>
+        <section class="profile-portrait">
+          <div class="profile-row"><h4>Portrait</h4><button id="choosePortrait" ${supported?'':'disabled'}>Choose image</button></div>
+          <input id="portraitInput" hidden type="file" aria-label="Portrait image file" accept="image/png,image/jpeg,image/webp">
+          <div id="portraitFields">
+            <canvas id="portraitCrop" class="portrait-crop empty" width="320" height="320" tabindex="0" role="button" aria-label="Choose portrait image"></canvas>
+            <div id="portraitCropTools" class="hidden">
+              <div class="profile-row"><label for="portraitZoom">Zoom</label><input id="portraitZoom" type="range" min="1" max="4" step="0.01" value="1"><output for="portraitZoom" id="portraitPercent"></output></div>
+              <div class="profile-row"><p id="cropHint"></p><button class="quiet" id="resetCrop">Reset crop</button></div>
+            </div>
+          </div>
+          <div class="profile-chat"><canvas width="88" height="88" id="chatCrop"></canvas><div><strong id="chatName"></strong><p>How you will appear in chat</p></div></div>
+          ${supported?'':'<p>Restart TableForge and refresh to enable portrait uploads.</p>'}
+          ${supported&&saved&&saved.source!==player.portraitUrl?'<div class="saved-portrait"><img src="'+esc(saved.data)+'" alt=""><span>Saved on this device from an earlier adventure.</span><button class="btn small" id="useSavedPortrait" type="button">Use my saved portrait</button></div>':''}
+          ${player.portraitUrl?'<button class="quiet" id="removePortrait">Remove portrait</button>':''}
+        </section>
+      </div>
+      <footer class="profile-footer"><div role="status"><span id="profileStatus"></span><span id="profileError" role="alert"></span></div>
+      <div><button data-close>Discard</button><button id="saveProfile" disabled>Save changes</button></div></footer>`,'profile-editor');
     const root=$('modalRoot'),canvas=$('portraitCrop'),playerId=player.id,saveId=state.save.save.id;
     const editor=$('profileFields'),saveButton=$('saveProfile'),nameInput=$('characterNameInput');
-    const imported=TableForgeCharacterImport($('ddbProfile'),player,saveId,request,esc);
+    const imported=TableForgeCharacterImport($('ddbProfile'),player,saveId,request,esc,refresh);
     let saving=false,loading=false,removed=false,initialImage=null;
     const changedPortrait=()=>crop.image&&(crop.image!==initialImage||crop.zoom!==1||
       crop.center.x!==crop.image.width/2||crop.center.y!==crop.image.height/2);
     const crop=new TableForgeCrop.SquareCrop({canvas,zoom:$('portraitZoom'),label:'Portrait crop preview',
       onChoose:()=>{if(!supported||saving||loading)return;$('portraitInput').value='';$('portraitInput').click();},
-      onLoad:()=>$('portraitCropTools').classList.remove('hidden')});
+      onDraw:refresh,onLoad:()=>$('portraitCropTools').classList.remove('hidden')});
+    const leave=root.querySelector('[data-close]');
+    function refresh(){
+      if(!editor.isConnected)return;
+      const name=nameInput.value.trim().replace(/\s+/g,' '),changes=[];
+      if(name!==player.character)changes.push('name');
+      if(['save','remove'].includes(imported.change()?.op))changes.push('character sheet');
+      if(imported.sharingChanged)changes.push('AI-DM sharing');
+      if(removed||changedPortrait())changes.push('portrait');
+      if(changes.length&&!loading)justSaved=false;
+      nameInput.setAttribute('aria-invalid',String(!name));
+      $('profileNameHelp').textContent=name?'Everyone sees the new name in chat. Earlier messages keep the old name.':'Enter a name so people know who is speaking.';
+      $('chatName').textContent=name||'No name';
+      const ctx=$('chatCrop').getContext('2d');
+      ctx.clearRect(0,0,88,88);
+      if(crop.image&&!removed)ctx.drawImage(canvas,0,0,88,88);
+      else{ctx.fillStyle='#ecf1f9';ctx.font='bold 36px sans-serif';ctx.textAlign='center';ctx.fillText(name.slice(0,1).toUpperCase(),44,56);}
+      $('choosePortrait').textContent=crop.image&&!removed?'Replace image':'Choose image';
+      const percent=Math.round(crop.zoom*100)+'%';
+      $('portraitZoom').setAttribute('aria-valuetext',percent);
+      $('portraitPercent').textContent=percent;
+      $('cropHint').textContent=crop.zoom>1?'Drag the image to position it.':'Zoom in, then drag to position.';
+      $('resetCrop').hidden=crop.zoom===1&&(!crop.image||crop.center.x===crop.image.width/2&&crop.center.y===crop.image.height/2);
+      $('profileStatus').textContent=!name?'Add a name to save.':changes.length?'Unsaved: '+changes.join(', '):justSaved===true?'Changes saved':'No unsaved changes';
+      $('profileError').textContent='';
+      leave.textContent=changes.length?'Discard':'Close';
+      saveButton.disabled=saving||!changes.length||!name;
+    }
+    nameInput.oninput=refresh;
+    $('choosePortrait').onclick=()=>crop.onChoose();
+    $('resetCrop').onclick=()=>{
+      crop.zoom=1;crop.zoomInput.value='1';
+      crop.center={x:crop.image.width/2,y:crop.image.height/2};crop.draw();
+    };
+    refresh();
     const close=()=>{
       if(saving)return;
       crop.close();
       root.replaceChildren();
     };
-    root.querySelector('[data-close]').onclick=close;
+    leave.onclick=()=>{
+      if(saving)return;
+      const discard=leave.textContent==='Discard';
+      close();
+      if(discard)openPortraitEditor();
+    };
     root.querySelector('.overlay').onclick=event=>{
       if(saving||!event.target.classList.contains('overlay'))return;
       const dirty=nameInput.value!==player.character||removed||changedPortrait()||imported.change();
@@ -3055,8 +3118,9 @@
       try{
         await crop.load(source);
         if(initial)initialImage=crop.image;
+        if(removed)$('removePortrait').click();
       }catch(error){notify(error);}
-      finally{loading=false;}
+      finally{loading=false;refresh();}
     };
     if(player.portraitUrl)loadPortrait(player.portraitUrl,true);
     $('portraitInput').onchange=event=>{
@@ -3069,7 +3133,7 @@
     if($('removePortrait'))$('removePortrait').onclick=event=>{
       removed=!removed;
       $('portraitFields').hidden=removed;
-      event.target.textContent=removed?'Undo portrait removal':'Remove portrait';
+      event.target.textContent=removed?'Undo portrait removal':'Remove portrait';refresh();
     };
     saveButton.onclick=async()=>{
       if(saving)return;
@@ -3091,7 +3155,7 @@
         }
         if(state.save?.save.id!==saveId||state.identity!==playerId||!editor.isConnected)return;
         if(Object.keys(payload).length===1||await update('players/'+playerId+'/profile',payload,e=>{error.textContent=e.message;return true;})){
-          saving=false;close();
+          saving=false;close();openPortraitEditor(true);
         }
       }catch(e){error.textContent=e.message;}
       finally{saving=false;saveButton.disabled=false;editor.inert=false;}
