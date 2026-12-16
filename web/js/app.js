@@ -3142,7 +3142,7 @@
       const {x,y,zoom}=crop.framing();
       return x!==initialCrop.x||y!==initialCrop.y||zoom!==initialCrop.zoom;
     };
-    const crop=new TableForgeCrop.SquareCrop({canvas,zoom:$('portraitZoom'),label:'Portrait crop preview',
+    const crop=new TableForgeCrop.SquareCrop({canvas,zoom:$('portraitZoom'),label:'Portrait crop preview',wheelZoom:true,
       onChoose:()=>{if(!supported||saving||loading)return;$('portraitInput').value='';$('portraitInput').click();},
       onDraw:refresh,onLoad:()=>$('portraitCropTools').classList.remove('hidden')});
     const leave=root.querySelector('[data-close]');
@@ -3165,7 +3165,7 @@
       const percent=Math.round(crop.zoom*100)+'%';
       $('portraitZoom').setAttribute('aria-valuetext',percent);
       $('portraitPercent').textContent=percent;
-      $('cropHint').textContent=crop.zoom>1?'Drag the image to position it.':'Zoom in, then drag to position.';
+      $('cropHint').textContent='Scroll to zoom. Drag to position.';
       $('resetCrop').hidden=crop.zoom===1&&(!crop.image||crop.center.x===crop.image.width/2&&crop.center.y===crop.image.height/2);
       $('profileStatus').textContent=!name?'Add a name to save.':changes.length?'Unsaved: '+changes.join(', '):justSaved===true?'Changes saved':'No unsaved changes';
       $('profileError').textContent='';
