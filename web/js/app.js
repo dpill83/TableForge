@@ -2200,6 +2200,9 @@
     renderNarration();
     restoreTableMap();syncCombatLayout();syncTableMap();renderTurns();
     $('play').querySelector('.top-title strong').textContent=s.cartridge.title;
+    const area=$('tableArea');
+    const areaLabel=Number.isInteger(s.save.location)?`Area ${s.save.location}`:'';
+    if(area.textContent!==areaLabel)area.textContent=areaLabel;
     $('partyList').innerHTML=s.players.map(p=>`<div class="party-card" style="${p.id===state.identity?'border-color:var(--accent2)':''}"><div class="party-top">${partyPortrait(p)}<div class="party-name"><strong>${esc(p.character)}</strong><span>${esc(p.name)}</span></div>${s.activity?.tableSpeaker?.playerId===p.id?`<span class="table-speaker-badge" title="Table speaker: plays new narration for the room" role="img" aria-label="Table speaker">${TableForgeReadAloud.icons.speaker}</span>`:''}<span class="ready-badge ${p.ready?'ready':''}">${combatPending()?'Combat':(p.ready?'Ready':'Not Ready')}</span></div></div>`).join('');
     renderTableSpeaker();
     $('partyList').querySelector('.portrait-button')?.addEventListener('click',openPortraitEditor);

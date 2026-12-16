@@ -246,6 +246,9 @@ textarea{padding:10px;resize:none}
   border:1px solid var(--border);border-radius:9px;background:#191d23;cursor:pointer
 }
 .top-title{
+  display:flex;
+  align-items:center;
+  gap:10px;
   min-width:0;
   flex:1;
   padding:0 18px 0 22px;
@@ -256,6 +259,8 @@ textarea{padding:10px;resize:none}
   overflow:hidden;
   text-overflow:ellipsis;
 }
+.table-area{flex:none;white-space:nowrap;color:var(--muted);font-size:13px}
+.table-area:empty{display:none}
 .top-actions{
   min-width:0;
   display:flex;
@@ -1118,7 +1123,8 @@ label.options-text,.options-text label{cursor:pointer}
   .composer-body{gap:7px}
 }
 @media(max-width:620px){
-  .app-version,.top-title{display:none}
+  .app-version,.top-title strong,.top-title:has(.table-area:empty){display:none}
+  .top-title{padding:0 4px}
   .top-search{width:130px}
   .grid{grid-template-columns:1fr}
   .player-row{grid-template-columns:1fr}
