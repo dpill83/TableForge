@@ -247,8 +247,8 @@ textarea{padding:10px;resize:none}
 }
 .top-title{
   display:flex;
-  align-items:center;
-  gap:10px;
+  align-items:baseline;
+  gap:8px;
   min-width:0;
   flex:1;
   padding:0 18px 0 22px;
@@ -261,6 +261,7 @@ textarea{padding:10px;resize:none}
 }
 .table-area{flex:none;white-space:nowrap;color:var(--muted);font-size:13px}
 .table-area:empty{display:none}
+.table-area:not(:empty)::before{content:"·";margin-right:8px}
 .top-actions{
   min-width:0;
   display:flex;
@@ -1124,8 +1125,11 @@ label.options-text,.options-text label{cursor:pointer}
   .composer-body{gap:7px}
 }
 @media(max-width:620px){
-  .app-version,.top-title strong,.top-title:has(.table-area:empty){display:none}
-  .top-title{padding:0 4px}
+  .app-version{display:none}
+  .play-shell{grid-template-rows:auto minmax(0,1fr)}
+  .topbar{flex-wrap:wrap}
+  .top-title{order:1;flex:0 0 100%;padding:0 10px 8px}
+  .top-actions{min-height:48px}
   .top-search{width:130px}
   .grid{grid-template-columns:1fr}
   .player-row{grid-template-columns:1fr}
