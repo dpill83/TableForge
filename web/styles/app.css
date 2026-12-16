@@ -1481,3 +1481,17 @@ a.btn{text-decoration:none;display:inline-flex;align-items:center}
 
 #handoffReview textarea{display:block;width:100%;resize:vertical;margin:4px 0 12px}
 #handoffReview>div{padding:12px 0;border-bottom:1px solid var(--border2)}
+
+.ddb-sharing{margin:10px 0;padding:10px;border:1px solid var(--border2);border-radius:10px}
+.ddb-sharing summary{cursor:pointer}
+.ddb-sharing label{display:block;margin:10px 0}
+.ddb-sharing input[type=checkbox]{height:auto;width:auto}
+.ddb-sharing textarea,.ddb-sharing select{width:100%;margin-bottom:8px}
+.ddb-sharing textarea{resize:vertical}
+#partyInventory .inventory-list{max-height:36vh;overflow:auto;margin:8px 0 14px;border-block:1px solid var(--border2)}
+#partyInventory .inventory-list>div:not([hidden]){display:flex;gap:10px;align-items:baseline;padding:9px 4px;border-bottom:1px solid var(--border)}
+#partyInventory details{flex:1;min-width:0;overflow-wrap:anywhere}
+#partyInventory summary{cursor:pointer}
+#partyInventory details p{white-space:pre-wrap;color:var(--muted)}
+#partyInventory input[type=checkbox]{height:auto;width:auto}
+#partyInventory input[type=search]{width:100%}

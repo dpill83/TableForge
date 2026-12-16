@@ -63,6 +63,19 @@ class PassiveDiscoveryTest(unittest.TestCase):
             state = self.api(path + '/advance', {'beat': before['save']['beat']})
         return state, fake.context
 
+    def test_shared_score_applies_to_participating_character(self):
+        path, (cara, shar) = self.setup_save()
+        route = path + '/players/' + shar + '/ddb'
+        raw = {'data': {'id': 7, 'name': 'Different sheet name', 'race': {'fullName': 'Human'},
+                        'classes': [{'level': 4, 'definition': {'name': 'Rogue'}}], 'inventory': []},
+               'sheetSnapshot': {'passivePerception': 21}}
+        saved = self.api(route, dict(playerId=shar, op='save', export=raw))
+        self.api(route, dict(playerId=shar, op='share', sharedStats=True, revision=saved['revision']))
+        self.api(path + '/messages', {'playerId': shar, 'text': 'I walk south through the arch.'})
+        state, context = self.advance(path, 'Shar enters the stone passage.', shar, cara)
+        self.assertEqual(context['passiveEntry']['roster'], {shar: {'character': 'Shar', 'score': 21}})
+        self.assertIn(TRAP_NOTICE, state['messages'][-1]['body'])
+
     def test_only_an_eligible_entrant_releases_notices_and_records_the_comparison(self):
         path, (cara, shar) = self.setup_save()
         self.api(path + '/messages', {'playerId': shar, 'text': 'I walk south through the arch.'})

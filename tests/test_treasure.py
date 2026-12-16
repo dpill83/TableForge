@@ -211,6 +211,17 @@ class TreasureFlowTest(unittest.TestCase):
         server.initialize()
         self.assertEqual(drank['lootJournal'], self.api(path)['lootJournal'])
 
+    def test_party_inventory_withholds_adventure_loot(self):
+        sid, player = self.focused_save(MODULE, {'rooms': [
+            {'roomNumber': 2, 'beat': 'entrance', 'treasure': [DAGGER['identifiedName']]}],
+            'treasureItems': [DAGGER]})
+        raw = {'metadata': {'source': 'D&D Beyond Party Inventory', 'exportedAt': '2026-12-15T23:15:22Z'},
+               'items': [{'name': DAGGER['identifiedName']}, {'name': 'Mystery', 'description': DAGGER['properties']},
+                         {'name': 'Rope'}]}
+        result = self.api(f'/api/saves/{sid}/party-inventory',
+                          dict(playerId=player, op='save', export=raw, share=True))
+        self.assertEqual([x['name'] for x in result['inventory']['items']], ['Rope'])
+
     def test_narration_reveals_only_covered_stages_and_ooc_remembers(self):
         save_id, player = self.focused_save(MODULE, {'rooms': [
             {'roomNumber': 2, 'beat': 'entrance', 'treasure': [i['identifiedName'] for i in (DAGGER, SPEAR, WRAPS, ARMOR)]},

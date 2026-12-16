@@ -34,6 +34,84 @@ class PublicQuestionsTest(unittest.TestCase):
             time.sleep(.02)
         self.fail('Public questions did not settle')
 
+    def test_party_inventory_shared_and_opt_in(self):
+        sid = self.ready_save()
+        path = f'/api/saves/{sid}'
+        before = self.api(path)
+        first, second = [p['id'] for p in before['players'][:2]]
+        route = path + '/party-inventory'
+        def call(op, **extra):
+            return self.api(route, dict(playerId=first, op=op, **extra))
+        raw = {'metadata': {'source': 'D&D Beyond Party Inventory', 'exportedAt': '2026-12-15T23:15:22Z'},
+               'items': [{'id': 'a', 'name': 'QuartzShell', 'notes': 'private marker', 'quantity': 2,
+                          'description': 'Allows underwater breathing.'}, {'id': 'a', 'name': 'QuartzShell'}]}
+        self.api_error(route, dict(playerId=first, op='save', export={'metadata': {'source': 'My Inventory'}}))
+        saved = call('save', export=raw)
+        self.assertEqual(saved, self.api(route, dict(playerId=second, op='read')))
+        self.assertEqual(len(saved['inventory']['items']), 2)
+        self.assertIsNone(saved['inventory']['items'][1]['quantity'])
+        self.assertNotIn('private marker', str(saved))
+        self.api_error(route, dict(playerId=second, op='remove'))
+        provider = test_flow.FakeProvider('Check your inventory.')
+        with patch('ai.current_provider', return_value=provider):
+            self.question(sid, second, 'What do we have?')
+            self.wait(sid)
+            self.assertNotIn('QuartzShell', str(ai.chat_messages(provider.context)))
+            shared = call('save', export=raw, share=True, revision=saved['revision'])
+            self.question(sid, second, 'Anything for underwater breathing?')
+            after = self.wait(sid, count=2)
+            self.assertIn('QuartzShell', str(ai.chat_messages(provider.context)))
+            self.assertNotIn('private marker', str(provider.context))
+            self.api(path + '/ask', {'pilot': True, 'playerId': first, 'text': 'What gear is available?'})
+            self.assertIn('QuartzShell', str(ai.chat_messages(provider.context)))
+        self.assertEqual(before['players'], after['players'])
+        self.assertEqual(before['save']['beat'], after['save']['beat'])
+        self.assertNotIn('QuartzShell', str(self.api(path + '/context')['messages']))
+        disabled = call('share', share=False, revision=shared['revision'])
+        self.assertFalse(disabled['inventory']['share'])
+        self.assertEqual(disabled['inventory']['items'], shared['inventory']['items'])
+        call('remove', revision=disabled['revision'])
+        self.assertIsNone(call('read')['inventory'])
+
+    def test_only_approved_character_details_reach_prompts(self):
+        sid = self.ready_save()
+        path = f'/api/saves/{sid}'
+        before = self.api(path)
+        first, second = [p['id'] for p in before['players'][:2]]
+        route = path + '/players/' + second + '/ddb'
+        raw = {'data': {'id': 42, 'name': 'PrivateAlias', 'race': {'fullName': 'Human'},
+                        'classes': [{'level': 4, 'definition': {'name': 'Rogue'}}],
+                        'inventory': [{'id': 5, 'quantity': 1, 'isAttuned': True,
+                                       'definition': {'name': 'HiddenRelic', 'description': 'SecretPower'}}]},
+               'sheetSnapshot': {'passivePerception': 19}}
+        saved = self.api(route, dict(playerId=second, op='save', export=raw))
+        self.assertNotIn('HiddenRelic', str(self.api(path + '/context')))
+        effect = 'Reap & Sow: DC 12 Wisdom save before Short or Long Rest. Failure delays rest for an hour.'
+        shared = self.api(route, dict(playerId=second, op='share', effects=effect, sharedStats=True,
+                                      revision=saved['revision']))
+        preview = self.api(path + '/context')['messages']
+        provider = test_flow.FakeProvider('The curse would apply.')
+        with patch('ai.current_provider', return_value=provider):
+            self.question(sid, first, 'Could we rest?')
+            after = self.wait(sid)
+            ooc = ai.chat_messages(provider.context)
+            self.api(path + '/ask', {'pilot': True, 'playerId': first, 'text': 'Rest rules?'})
+            pilot = ai.chat_messages(provider.context)
+        for messages in (preview, ooc, pilot):
+            self.assertIn(effect, str(messages))
+            for private in ('HiddenRelic', 'SecretPower', 'PrivateAlias'):
+                self.assertNotIn(private, str(messages))
+        self.assertIn('never triggers', str(ooc))
+        self.assertIn('wait for the human result', str(preview))
+        self.assertEqual(before['players'], after['players'])
+        self.assertEqual(before['save']['beat'], after['save']['beat'])
+        raw['data']['inventory'] = []
+        saved = self.api(route, dict(playerId=second, op='save', export=raw, revision=shared['revision']))
+        self.assertEqual(saved['profile']['effects'], effect)
+        raw['data']['id'] = 43
+        self.api(route, dict(playerId=second, op='save', export=raw, revision=saved['revision']))
+        self.assertNotIn(effect, str(self.api(path + '/context')))
+
     def test_public_question_has_no_action_or_ready_side_effects(self):
         sid = self.ready_save('# SECRET: a trap behind the closed door')
         before = self.api(f'/api/saves/{sid}')
