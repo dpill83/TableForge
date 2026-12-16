@@ -66,6 +66,8 @@ unnamed speakers, player speech, signs,
 quoted terms, unknown or disguised speakers, and any uncertainty. Never give
 a secret identity. Use curly or straight double quotes for direct speech.
 Do not add dialogue or change the story to provide this information.
+Count quoted passages, not distinct speakers. Repeat the name after each
+interruption. A single-quoted verse inside a speech stays with its speaker.
 For example, if Flor speaks twice with narration in between and there are
 no choices, the JSON inside the single tableforge-choices fence would be
 {"groups":[],"speakers":["Flor","Flor"]}.
