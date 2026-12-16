@@ -292,6 +292,29 @@ class ReadAloudTest(unittest.TestCase):
             self.assertTrue(self.api('/api/runtime')['characterVoices'])
             self.assertIn(f'[{VOICES[backup][0]}]Quietly.', play('&cast=1&voice=george'))
 
+    def test_single_label_for_interrupted_speech_and_read_only_replay(self):
+        save_id = self.ready_save()
+        prose = ('Lon laughs.\n\n“That’s me.” He smiles at the painting. '
+                 '“Mother sang this twice: ‘When the wanderer eats with us.’”\n\nWhat do you say?')
+        footer = '\n\n```tableforge-choices\n{"groups":[],"speakers":["Lon"]}\n```\n[Location: Area 2; Arrival: opening-23-11-1-1]'
+        message = self.advance(save_id, prose + footer)['messages'][-1]
+        self.assertEqual(message['body'], prose)
+        with server.db() as conn:
+            key = (save_id, message['id'])
+            script = character_voices.script(conn, *key, prose)
+            self.assertEqual([prose[a:b] for a, b, *_ in script],
+                             ['“That’s me.”', '“Mother sang this twice: ‘When the wanderer eats with us.’”'])
+            self.assertEqual(script[0][2:], script[1][2:])
+            # Simulate a message published by the previous build.
+            self.assertEqual(conn.execute('DELETE FROM speech_scripts WHERE save_id=? AND message_id=?', key).rowcount, 1)
+            before = conn.total_changes
+            self.assertEqual(character_voices.script(conn, *key, prose), script)
+            self.assertFalse(character_voices.script(conn, *key, prose + ' Altered.'))
+            self.assertEqual(conn.total_changes, before)
+        for gap in ('George asks,', 'He smiles. Garnet says,', '\nShe pauses.', 'The sign reads'):
+            text = f'Lon says “Yes.” {gap} “No.”'
+            self.assertFalse(character_voices.repeated_turn(text, character_voices.quotes(text), ['Lon']))
+
     def test_character_voices_ignore_hidden_names_players_and_mismatched_labels(self):
         save_id = self.ready_save()
         for labels in (['Secret Name', 'George'], ['Flor'], [None, {}]):

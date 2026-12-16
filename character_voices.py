@@ -4,7 +4,8 @@ import hashlib
 import json
 import re
 
-from read_aloud import VOICES
+import narration_choices
+from read_aloud import VOICES, spoken_text
 
 QUOTE = re.compile(r'“([^“”"]+)”|"([^“”"]+)"')
 
@@ -66,16 +67,41 @@ def choose(name, cast, known):
     return pool[0], pool[1]
 
 
+# A single speaker label sometimes covers an interrupted turn. Accept only
+# a short, same-paragraph action between quotes, never another speech tag.
+ACTION = re.compile(
+    r'(?:smiles?|grins?|nods?|sighs?|pauses?|laughs?|glances?|looks?|shrugs?|frowns?)'
+    r'(?: (?:at|toward|towards|down|up|away|back|to|into|over|through|around|for)'
+    r'(?: (?:the|his|her|their|a|an))?(?: [a-z’\'-]+){0,2})?[.,]')
+
+
+def repeated_turn(text, lines, labels):
+    if len(labels) != 1 or not 2 <= len(lines) <= 64 or not isinstance(labels[0], str):
+        return False
+    for left, right in zip(lines, lines[1:]):
+        gap = text[left.end():right.start()].strip(' \t')
+        subject, _, action = gap.partition(' ')
+        if subject.casefold() not in ('he', 'she', 'they', labels[0].casefold()) or not ACTION.fullmatch(action):
+            return False
+    return True
+
+
+def player_names(players):
+    pcs = {p['character'].casefold() for p in players}
+    return pcs | {n.split()[0] for n in pcs if n.strip()}
+
+
 def save(conn, save_id, message_id, text, original, labels, players, cast):
     if not text or not labels:
         return
     lines = quotes(text)
+    if repeated_turn(text, lines, labels):
+        labels = labels * len(lines)
     if len(lines) != len(labels) or [q[0] for q in lines] != [q[0] for q in quotes(original)]:
         return
     known = assignments(conn, save_id)
     prose = QUOTE.sub(' ', text).casefold()
-    pcs = {p['character'].casefold() for p in players}
-    pcs.update(n.split()[0] for n in list(pcs) if n.strip())
+    pcs = player_names(players)
     spans = []
     for line, label in zip(lines, labels):
         name = public_name(label, prose, pcs)
@@ -114,10 +140,34 @@ def change(conn, save_id, payload, player_id):
                  (voice, alternate, player_id, save_id, name))
 
 
+def recover_turn(conn, save_id, message_id, text):
+    """Replay an omitted script without rewriting the message or assigning new voices."""
+    lines = quotes(text)
+    if len(lines) < 2:
+        return []
+    request = conn.execute(
+        "SELECT response_text FROM ai_requests WHERE save_id=? AND message_id=? "
+        "AND purpose='advance' AND status='complete'", (save_id, message_id)).fetchone()
+    if not request or not request[0]:
+        return []
+    labels = []
+    raw, _ = narration_choices.extract(request[0], [], 0, speakers=labels)
+    if not repeated_turn(text, lines, labels) or spoken_text(raw) != text:
+        return []
+    players = conn.execute('SELECT character FROM players WHERE save_id=?', (save_id,))
+    name = public_name(labels[0], QUOTE.sub(' ', text).casefold(), player_names(players))
+    pair = assignments(conn, save_id).get(name)
+    if not pair or not all(v in VOICES for v in pair):
+        return []
+    return [[line.start(), line.end(), *pair] for line in lines]
+
+
 def script(conn, save_id, message_id, text):
     row = conn.execute('SELECT digest,spans FROM speech_scripts WHERE save_id=? AND message_id=?',
                        (save_id, message_id)).fetchone()
-    if not row or row[0] != hashlib.sha256(text.encode()).hexdigest():
+    if not row:
+        return recover_turn(conn, save_id, message_id, text)
+    if row[0] != hashlib.sha256(text.encode()).hexdigest():
         return []
     known = assignments(conn, save_id)
     return [[start, end, *known[name]] for start, end, name in json.loads(row[1])
