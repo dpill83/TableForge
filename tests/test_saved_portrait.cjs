@@ -21,6 +21,27 @@ test('a newer portrait replaces the saved one',async()=>{
   assert.equal(read(storage).source,'/new');
 });
 
+test('a slow download cannot replace a newer saved portrait',async()=>{
+  const storage=memory();
+  let release;
+  const first=remember(storage,'/old',()=>new Promise(resolve=>{release=resolve;}));
+  await remember(storage,'/new',image('new'));
+  release(await image('old')());
+  assert.equal(await first,false);
+  assert.equal(read(storage).source,'/new');
+});
+
+test('a full portrait and its framing are kept for the next adventure',async()=>{
+  const storage=memory(),crop={x:0.5,y:0.25,zoom:2.5};
+  await remember(storage,'/avatar',async url=>{
+    assert.equal(url,'/whole-image');
+    return image('full')();
+  },{sourceUrl:'/whole-image',crop});
+  assert.deepEqual(read(storage),{
+    data:'data:image/webp;base64,'+Buffer.from('full').toString('base64'),source:'/avatar',crop
+  });
+});
+
 test('failed or non-image downloads keep the saved portrait',async()=>{
   const storage=memory();write(storage,'data:image/png;base64,AA==','/kept');
   assert.equal(await remember(storage,'/missing',async()=>({ok:false})),false);
