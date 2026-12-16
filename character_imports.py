@@ -103,7 +103,10 @@ def handle(conn, save_id, player_id, payload, now):
             raise ValueError('Import a character first and keep effects under 4,001 characters.')
         profile = json.loads(row['profile'])
         profile['sharedStats'] = payload.get('sharedStats') is True
+        profile.pop('inactiveEffects', None)
         profile['effects'] = effects.strip()
+    elif op == 'toggle' and row:
+        profile = json.loads(row['profile'])
     elif op == 'remove':
         conn.execute('DELETE FROM character_imports WHERE player_id=? AND save_id=?', (player_id, save_id))
         profile = None
@@ -112,9 +115,21 @@ def handle(conn, save_id, player_id, payload, now):
         previous = json.loads(row['profile']) if row else {}
         if previous.get('characterId') == profile['characterId']:
             profile['effects'] = previous.get('effects', '')
+            if 'inactiveEffects' in previous:
+                profile['inactiveEffects'] = previous['inactiveEffects']
             profile['sharedStats'] = previous.get('sharedStats', False)
     else:
         raise ValueError('Unknown character import action')
+    if op == 'toggle' or (op == 'save' and 'sharing' in payload):
+        enabled = payload.get('sharing')
+        if type(enabled) is not bool:
+            raise ValueError('Choose whether to share with the AI-DM')
+        # Preserve legacy effects without sending them when sharing is off.
+        notes = profile.pop('inactiveEffects', '') or profile.get('effects', '')
+        profile['sharedStats'] = enabled
+        profile['effects'] = notes if enabled else ''
+        if notes and not enabled:
+            profile['inactiveEffects'] = notes
     if profile:
         conn.execute('INSERT OR REPLACE INTO character_imports(player_id,save_id,profile,revision) VALUES(?,?,?,?)',
                      (player_id, save_id, json.dumps(profile), now))

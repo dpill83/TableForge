@@ -13,8 +13,8 @@
   };
 
   class SquareCrop {
-    constructor({canvas,zoom,onChoose,onLoad=()=>{},label='Crop preview'}){
-      Object.assign(this,{canvas,zoomInput:zoom,onChoose,onLoad,label});
+    constructor({canvas,zoom,onChoose,onLoad=()=>{},onDraw=()=>{},label='Crop preview'}){
+      Object.assign(this,{canvas,zoomInput:zoom,onChoose,onLoad,onDraw,label});
       this.context=canvas.getContext('2d');
       this.image=null;this.center={x:0,y:0};this.zoom=1;this.pointer=null;this.dragged=false;this.version=0;
       this.listen();this.draw();
@@ -64,6 +64,7 @@
       const {scale,x,y}=framed(canvas.width,image,this.zoom,this.center);
       this.center={x,y};
       context.drawImage(image,canvas.width/2-x*scale,canvas.height/2-y*scale,image.width*scale,image.height*scale);
+      this.onDraw();
     }
     // Show a file or an address. A later choice, or leaving the form, wins.
     async load(source){
