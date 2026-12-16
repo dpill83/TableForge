@@ -353,7 +353,7 @@ class TreasureFlowTest(unittest.TestCase):
         records = [reveal('armor', 'seen'), action('armor', 'handled', 1), reveal('dagger', 'seen'),
                    action('dagger', 'handled', 1), action('armor', 'identified', 1, method='shortRest', attempt=attempt(60)),
                    action('armor', 'secret', 1, secretId='curse', method='shortRest', triggerMet=True),
-                   action('dagger', 'identified', 1, method='shortRest', attempt=attempt(60, start=60))]
+                   action('dagger', 'identified', 1, method='shortRest', attempt=attempt(60, start=30))]
         items = {'armor': ARMOR, 'dagger': DAGGER}
         results = treasure.resolve(records, items, [], {2}, {1: 'player'})
         self.assertEqual([r['itemId'] for r in results if r['key'] == 'identified'], ['armor'])
@@ -364,6 +364,29 @@ class TreasureFlowTest(unittest.TestCase):
                                     action('armor', 'secret', 2, secretId='curse', method='identify', triggerMet=True)],
                                    items, history, {2}, {2: 'player'})
         self.assertEqual([r['key'] for r in results], ['secret-curse'])
+
+    def test_same_character_can_identify_items_during_successive_rests_in_one_beat(self):
+        save_id, player = self.focused_save(MODULE, {'rooms': [
+            {'roomNumber': 2, 'treasure': ['Pick and Pocket', 'Blackthorn Spear']},
+        ], 'treasureItems': [DAGGER, SPEAR]})
+        path = f'/api/saves/{save_id}'
+        self.api(path + '/location', {'playerId': player, 'location': 2})
+        sent = self.api(path + '/messages', {'playerId': player, 'text':
+            'I take the dagger and spear. I study the dagger for one Short Rest and the spear for the next.'})
+        message = sent['messages'][-1]['id']
+        ready = self.api(path + '/ready', {'playerId': player, 'ready': True})
+        beat = ready['save']['beat']
+        records = [reveal('dagger', 'seen'), action('dagger', 'handled', message),
+                   reveal('spear', 'seen'), action('spear', 'handled', message),
+                   action('dagger', 'identified', message, method='shortRest', attempt=attempt(60, start=60)),
+                   action('spear', 'identified', message, method='shortRest', attempt=attempt(60, start=120))]
+        prose = 'After the two rests, you recognize Pick and Pocket and the Blackthorn Spear of the Moonless Hunter.'
+        with patch('ai.current_provider', return_value=test_flow.FakeProvider(marker(records, prose))):
+            played = self.api(path + '/advance', {'beat': beat})
+        self.assertEqual(played['save']['beat'], beat + 1)
+        self.assertEqual([entry['status'] for entry in played['lootJournal']], ['Identified', 'Identified'])
+        self.assertIn('Pick and Pocket', played['messages'][-1]['body'])
+        self.assertIn('Blackthorn Spear of the Moonless Hunter', played['messages'][-1]['body'])
 
     def test_attempts_need_current_ic_access_contact_and_the_correct_time(self):
         setup = [reveal('armor', 'seen'), action('armor', 'handled', 1),
