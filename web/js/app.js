@@ -1826,6 +1826,7 @@
     if(!hidden&&!(active&&tool))layoutUi.seenId=latestMessageId();
     const unread=TableForgeLayout.unreadCount(s.messages||[],layoutUi.seenId,state.identity);
     $('chatToggle').classList.toggle('hidden',!docked||tool);
+    $('swapMapChat').classList.toggle('hidden',!docked||layoutUi.collapsed||tool||!!narrowScreen?.matches);
     $('chatToggle').textContent=layoutUi.collapsed?(unread?`Show chat (${unread} new)`:'Show chat'):'Hide chat';
     $('chatToggle').classList.toggle('unread',layoutUi.collapsed&&unread>0);
     $('chatToggle').setAttribute('aria-expanded',String(!layoutUi.collapsed));
@@ -1867,6 +1868,7 @@
     if(!collapsed&&state.followLatest!==false)scrollFeedToLatest();
   };
   $('chatToggle').onclick=()=>setChatCollapsed(!layoutUi.collapsed);
+  $('swapMapChat').onclick=()=>mapLayout.swapSides();
   // Searching is reading chat, so bring it back if it is put away.
   $('messageSearch').addEventListener('input',()=>{if($('messageSearch').value.trim()&&layoutUi.active&&!layoutUi.floating&&layoutUi.collapsed)setChatCollapsed(false);});
   const renderFollowOption=()=>{
