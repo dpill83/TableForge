@@ -2461,10 +2461,8 @@ var StringFunctions = {
 
     GetNumbersOnly: (string) => parseInt(string.replace(/\D/g, '')),
 
-    RemoveHtmlTags(string) {
-        if (typeof (string) != "string")
-            return string;
-        return StringFunctions.StringReplaceAll(string, '<', "&lt;")
+    RemoveHtmlTags(value) {
+        return String(value ?? "").replace(/</g, "&lt;");
     },
 
     GetInitiativeDisplay: function () {
