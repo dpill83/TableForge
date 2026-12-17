@@ -13,26 +13,15 @@ AUDIT_EVENT = 'loot_audit'
 PILOT_EVENTS = (REJECTION_EVENT, AUDIT_EVENT)
 # Review Context lists at most this many refused records, newest first.
 REVIEW_LIMIT = 100
-OUT_OF_REACH = 'the item was left in another area and the party has not taken it'
-PICKUP_EVIDENCE_REQUIRED = 'the pickup needs its actual pickup area and a quoted current declaration to go there and take it'
 
 
-class LootNarrationRejected(ValueError):
-    """A loot claim prevented the narration and records from publishing together."""
+class DisclosureRejected(ValueError):
+    """Narration disclosed an unpublished item detail; the beat must be retried."""
 
-    def __init__(self, item_id, message, reason, refused):
-        super().__init__(message)
-        self.item_id = item_id
-        self.reason = reason
-        self.refused = list(refused)
-
-
-class DisclosureRejected(LootNarrationRejected):
     def __init__(self, item_id, refused=()):
-        super().__init__(item_id, 'The AI-DM included an unpublished item detail. Retry the beat.',
-                         'the narration disclosed an unpublished detail of this item, so it was not '
-                         'published and the beat must be retried', refused)
-
+        super().__init__('The AI-DM included an unpublished item detail. Retry the beat.')
+        self.item_id = item_id
+        self.refused = list(refused)
 # Waterdeep house rules, confirmed by the owner. They deliberately differ from the 2024 book.
 # Permanent items are priced by rarity. Consumables cost half of these amounts, and the party
 # resells any item for half of its value. Artifacts have no standard value.
@@ -182,18 +171,15 @@ may look familiar, but describe it only as resembling the identified one until i
 recorded item numbers to distinguish otherwise identical items. Never use a consumed item again.
 
 Resolve actual declared actions from the current IC contributions. For handling include sourceMessageId for the
-acting character and accessible:true. Handling something to examine it does not establish that the character
-takes it along. When a character takes possession of an item or stows it in the shared bag, add
-taken:true to that handled record, or send stage "taken" for an item already handled. The party can use a taken item
+acting character and accessible:true. Use taken:true on a handled record (or stage "taken" for an item already
+handled) only when the character takes the tracked item with them. Examining it or taking only some of a
+container's contents does not take the container. If the pickup happens in an area the party passes through
+during the beat, include roomNumber for where the character reached and picked up the item. Keep the final
+Location marker at the party's ending area. The party can use a taken item
 anywhere; any other item can be used only in the area where it was found. When the party sets a carried item down and
 leaves it, send stage "dropped" with roomNumber for the area; it can then be used only there until taken again. When
 it leaves the party for good (given away, sold, destroyed, lost), send stage "parted". An accessible item in the shared
 bag can be taken out and touched. A sighting, question, or hypothetical action is not access or a declaration.
-For a pickup in a room that is neither the starting nor ending party area, include
-pickup:{"roomNumber":1,"quote":"I go back to the bread tables and grab the bag of gummies."}
-on the taken or handled-with-taken record. Use the item's actual room number and quote the complete sentence or
-consecutive sentences from that character's cited contribution declaring both the visit and the pickup.
-Report the party's ending location as usual. The visit authorizes only this pickup, not other remote actions.
 Clarify an ambiguous actor or item before spending time or consuming anything.
 
 For identification use stage "identified", sourceMessageId, accessible:true, and method "identify" or "shortRest".
@@ -208,8 +194,8 @@ eligibility. Use one item per casting with contact throughout. Count startMinute
 avoid overlapping castings and rests for one character. Separate Short Rest identification from Long Rest time.
 Reveal nothing from an interrupted or unfinished attempt. A declared action can resolve when the fiction allows the
 full time to elapse. Describe that elapsed time or interruption in the fiction. Identification does not attune or equip.
-Describe the study and elapsed time in prose. Use the visible name and leave the identification result to the
-runtime, which publishes the name and authored properties after validating the reveal.
+Use the visible name in prose for items being identified in this response. The runtime publishes their identity
+and authored properties after validating the reveal.
 
 Attuning takes its own Short Rest focused on that one item, never the rest used to identify something. Report it as
 stage "attuned" with sourceMessageId, accessible:true, method "shortRest", and the same Short Rest attempt fields.
@@ -855,48 +841,6 @@ def declares_attunement(said, item, number=None):
     return False
 
 
-PICKUP_VISIT = re.compile(
-    r'\b(?:retrace (?:my|our) steps|backtrack|double back|enter|'
-    r'(?:go|walk|head|return|move|run|step|hurry|sneak|travel|teleport|make (?:my|our) way)'
-    r' (?:back )?(?:to|into|through))\b', re.IGNORECASE)
-PICKUP_ACTION = re.compile(
-    r'\b(?:I|we|and|then) +(?:(?:I|we|then) +)?'
-    r'(?:pick up|take|grab|collect|retrieve|pocket|stow|scoop up|bring|carry) +(.+)', re.IGNORECASE)
-PICKUP_PORTION = re.compile(
-    r'\s*(?:one of|one(?! whole\b)|some|half|a (?:single|few|handful|piece))\b', re.IGNORECASE)
-PICKUP_ROOM = re.compile(r'\b(?:area|room)\s+(\d+)\b', re.IGNORECASE)
-PICKUP_UNCERTAIN = re.compile(
-    r"\?|\b(?:if|unless|would|could|might|maybe|never|not|don't|won't|can't|cannot)\b", re.IGNORECASE)
-
-
-def confirms_remote_pickup(record, room, said, item, number):
-    """Check explicit, current evidence for a visit and pickup without moving the saved party."""
-    pickup = record.get('pickup')
-    if not isinstance(pickup, dict) or type(pickup.get('roomNumber')) is not int or pickup['roomNumber'] != room:
-        return False
-    quote = pickup.get('quote')
-    if not text_field(quote, 1000):
-        return False
-    # Complete sentences keep the model from clipping a negation or condition off a quoted fragment.
-    quote = ' '.join(normalize_quotes(quote).split())
-    said = ' '.join(normalize_quotes(said).split())
-    if not re.search(r'(?:^|(?<=[.!?]) )' + re.escape(quote) + r'(?=$|(?<=[.!?]) )', said):
-        return False
-    if PICKUP_UNCERTAIN.search(quote):
-        return False
-    visit = PICKUP_VISIT.search(quote)
-    action = PICKUP_ACTION.search(quote, visit.end()) if visit else None
-    if not action:
-        return False
-    named_rooms = PICKUP_ROOM.findall(quote[visit.start():action.start()])
-    if named_rooms and str(room) not in named_rooms:
-        return False
-    target = re.split(r'[.!?;,]|\b(?:and|then|before|after|to|from)\b', action[1], maxsplit=1)[0]
-    if PICKUP_PORTION.match(target):
-        return False
-    return refers_to(target, item, number, content_words(item['visibleName']))
-
-
 def overlaps(text, passages, public, limit):
     """Does a sentence of text restate a sentence of the passages, even reworded?
 
@@ -1163,7 +1107,6 @@ def resolve(records, items, events, locations, contributions, combat_outcome=Fal
         actor = contributions.get(message_id) if type(message_id) is int else None
         human_outcome = (combat_outcome and record.get('source') == 'combatOutcome'
                          and stage in ('handled', 'taken', 'observed', 'consumed'))
-        pickup_room = None
         if stage != 'seen':
             if 'seen' not in previous:
                 refuse(record, 'the item has not been seen')
@@ -1174,15 +1117,12 @@ def resolve(records, items, events, locations, contributions, combat_outcome=Fal
             if not (actor or human_outcome):
                 refuse(record, 'it cites no current IC contribution or accepted combat report')
                 continue
-            if not (present or carried):
-                is_pickup = stage == 'taken' or (stage == 'handled' and record.get('taken') is True)
-                if not is_pickup or not actor:
-                    refuse(record, OUT_OF_REACH)
-                    continue
-                if not confirms_remote_pickup(record, room, texts.get(message_id, ''), item, numbers.get(item_id)):
-                    refuse(record, PICKUP_EVIDENCE_REQUIRED)
-                    continue
-                pickup_room = room
+            pickup = stage == 'taken' or (stage == 'handled' and record.get('taken') is True)
+            pickup_room = record.get('roomNumber')
+            reached_for_pickup = (actor and pickup and type(pickup_room) is int and pickup_room == room)
+            if not (present or carried or reached_for_pickup):
+                refuse(record, 'the item was left in another area and the party has not taken it')
+                continue
         number = numbers.get(item_id)
         if stage == 'seen' and 'seen' not in previous and 'catalogId' in item and number is None:
             number = numbers[item_id] = next_number
@@ -1417,6 +1357,4 @@ def resolve(records, items, events, locations, contributions, combat_outcome=Fal
             known[item_id][pickup] = f'{name}. Carried by the party.'
             reveals.append({'itemId': item_id, 'key': pickup, 'text': known[item_id][pickup], 'name': name, **extra})
             places[item_id] = 'carried'
-        if pickup_room is not None and (stage == 'taken' or take):
-            reveals[-1]['pickup'] = {'roomNumber': pickup_room, 'sourceMessageId': message_id}
     return reveals

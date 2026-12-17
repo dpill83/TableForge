@@ -393,41 +393,29 @@ There is space to rest here.
         def send(player, text):
             return self.api(path + '/messages', {'playerId': player, 'text': text})['messages'][-1]['id']
 
-        def advance(records, prose, area=7, *, fails=False):
+        def advance(records, prose):
             for player in (shar, cara):
                 state = self.api(path + '/ready', {'playerId': player, 'ready': True})
-            request = self.api_error if fails else self.api
-            with patch('ai.current_provider', return_value=test_flow.FakeProvider(marker(records, prose, area))):
-                return request(path + '/advance', {'beat': state['save']['beat']})
+            with patch('ai.current_provider', return_value=test_flow.FakeProvider(marker(records, prose, 7))):
+                return self.api(path + '/advance', {'beat': state['save']['beat']})
 
         with patch('ai.current_provider', return_value=test_flow.FakeProvider(marker(
                 [reveal('gummies', 'seen')], 'The bag of fish-shaped gummies sits on the table.', 1))):
             self.api(path + '/start', {'playerId': shar})
-        examine = send(shar, 'I examine the bag of fish-shaped gummies, then head to the pillared hall.')
+        examine = send(shar, 'I examine the bag and take two of the gummies, then head to the pillared hall.')
         moved = advance([action('gummies', 'handled', examine)],
-                        'Sharghruuk examines the bag and leaves it on the table. Both enter the pillared hall.')
+                        'Sharghruuk takes two gummies and leaves the bag on the table. Both enter the hall.')
         self.assertEqual(moved['save']['location'], 7)
         self.assertEqual(moved['lootJournal'][0]['status'], 'Handled')
         self.assertNotIn('gummies', treasure.recorded(moved['events'])[3])
 
-        pickup = 'I retrace my steps to the bread tables and grab the bag of gummies.'
-        message = send(shar, pickup + ' I return to the pillared hall with it.')
-        prose = 'Sharghruuk retrieves the bag of gummies and returns to Caravaggio in the pillared hall.'
-        error = advance([action('gummies', 'taken', message)], prose, fails=True)
-        self.assertIn('could not record an item pickup', error['error'])
-        unchanged = self.api(path)
-        self.assertEqual(unchanged['save']['beat'], moved['save']['beat'])
-        self.assertEqual(unchanged['messages'][-1]['id'], message)
-        self.assertEqual(unchanged['lootJournal'], moved['lootJournal'])
-        review = self.api(path + f'/context?pilot=true&playerId={shar}')['report']['rejectedReveals']['rejected']
-        self.assertIn('pickup area', review[0]['reason'])
-
-        returned = advance([action('gummies', 'taken', message, pickup={'roomNumber': 1, 'quote': pickup})], prose)
+        message = send(shar, 'I go back to Area 1 to pick up the bag of gummies, then return to the hall.')
+        returned = advance([action('gummies', 'taken', message, roomNumber=1)],
+                           'Sharghruuk retrieves the bag and returns to Caravaggio in the pillared hall.')
         self.assertEqual(returned['save']['location'], 7)
         self.assertIn('Carried by the party', returned['messages'][-1]['body'])
         takes = [r for r, _ in treasure.history(returned['events']) if r['key'] == 'taken']
         self.assertEqual([(r['itemId'], r['by']) for r in takes], [('gummies', shar)])
-        self.assertEqual(takes[0]['pickup'], {'roomNumber': 1, 'sourceMessageId': message})
 
         rest = send(cara, 'I take the bag from Sharghruuk and study the gummies during a Short Rest.')
         identified = advance([action('gummies', 'identified', rest, method='shortRest', attempt=attempt(60))],
@@ -439,34 +427,22 @@ There is space to rest here.
         self.assertIn((cara, rest), treasure.recorded(identified['events'])[1])
         self.assertEqual(identified['lootJournal'], self.api(path)['lootJournal'])
 
-    def test_remote_pickup_evidence_is_specific_to_the_visit_and_whole_item(self):
-        gummies = {**DAGGER, 'id': 'gummies', 'visibleName': 'Bag of fish-shaped gummies', 'roomNumber': 1}
-        items = {'gummies': gummies}
-        seen = treasure.resolve([reveal('gummies', 'seen')], items, [], {1}, {})
+    def test_intermediate_room_number_only_authorizes_a_pickup_at_the_items_location(self):
+        items = {'dagger': DAGGER}
+        seen = treasure.resolve([reveal('dagger', 'seen')], items, [], {2}, {})
         history = [{'kind': treasure.EVENT, 'body': json.dumps({'reveals': seen})}]
-        visit = 'I walk back to Area 1 and pick up the bag of gummies.'
-        for said, quote, room in (
-            ('I walk back to Area 1 and examine the bag of gummies.', None, 1),
-            ('I walk back to Area 1 and grab one gummy from the bag.', None, 1),
-            ('I walk back to Area 1 and take one of the gummies.', None, 1),
-            ('I walk back to Area 1 and take a Short Rest.', visit, 1),
-            ('If we have time, ' + visit, visit, 1),
-            ('I walk back to Area 4 and pick up the bag of gummies.', None, 1),
-            (visit, visit, 4),
+        for record in (
+            action('dagger', 'handled', 5, taken=True),
+            action('dagger', 'handled', 5, taken=True, roomNumber=3),
+            action('dagger', 'handled', 6, taken=True, roomNumber=2),
+            action('dagger', 'handled', 5, roomNumber=2),
         ):
-            with self.subTest(said=said, quote=quote, room=room):
-                record = action('gummies', 'handled', 5, taken=True,
-                                pickup={'roomNumber': room, 'quote': quote or said})
-                refused = []
-                result = treasure.resolve([record], items, history, {7}, {5: 'shar'},
-                                          rejected=refused, texts={5: said})
-                self.assertEqual(result, [])
-                self.assertEqual(refused[0]['reason'], treasure.PICKUP_EVIDENCE_REQUIRED)
+            with self.subTest(record=record):
+                self.assertEqual(treasure.resolve([record], items, history, {7}, {5: 'shar'}), [])
 
-        record = action('gummies', 'handled', 5, taken=True, pickup={'roomNumber': 1, 'quote': visit})
-        result = treasure.resolve([record], items, history, {7}, {5: 'shar'}, texts={5: visit})
+        pickup = action('dagger', 'handled', 5, taken=True, roomNumber=2)
+        result = treasure.resolve([pickup], items, history, {7}, {5: 'shar'})
         self.assertEqual([entry['key'] for entry in result], ['handled', 'taken'])
-        self.assertEqual(result[-1]['pickup'], {'roomNumber': 1, 'sourceMessageId': 5})
 
     def test_same_character_can_identify_items_during_successive_rests_in_one_beat(self):
         save_id, player = self.focused_save(MODULE, {'rooms': [

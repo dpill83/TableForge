@@ -1321,7 +1321,7 @@ def loot_review(conn, save_id):
 
 
 def record_rejected_narration(conn, save_id, beat, error):
-    """Keep a Pilot audit entry when a loot claim prevents narration from publishing."""
+    """Narration refused for an unpublished item detail still leaves a Pilot audit entry."""
     session = active_session(conn, save_id)
     if not session:
         return
@@ -1329,7 +1329,8 @@ def record_rejected_narration(conn, save_id, beat, error):
                  (save_id, session['id'], treasure.REJECTION_EVENT, json.dumps({
                      'messageId': None, 'beat': beat, 'rejectedNarration': True, 'rejected': [{
                          'itemId': error.item_id, 'stage': 'narration',
-                         'reason': error.reason}, *error.refused]}), utc()))
+                         'reason': 'the narration disclosed an unpublished detail of this item, so it was not '
+                                   'published and the beat must be retried'}, *error.refused]}), utc()))
 
 
 def context_preview(conn, save_id, player_id=None, pilot=False):
@@ -2008,15 +2009,6 @@ def publish_advance(conn, save_id, text, override=None, accepted_combat_outcome=
     if treasure_items and (leaked := treasure.premature_disclosure(public_prose, treasure_items, state['events'],
                                                                    reveals)):
         raise treasure.DisclosureRejected(leaked, refused)
-    for rejection in refused:
-        if rejection['reason'] == treasure.PICKUP_EVIDENCE_REQUIRED:
-            raise treasure.LootNarrationRejected(
-                rejection['itemId'], 'The AI-DM could not record an item pickup. Review Context has the reason.',
-                'the pickup area or player declaration could not be verified, so narration was not published', refused)
-        if rejection.get('stage') == 'identified' and rejection['reason'] == treasure.OUT_OF_REACH:
-            raise treasure.LootNarrationRejected(
-                rejection['itemId'], 'The AI-DM could not record item identification because the item is out of reach.',
-                'the item could not be reached for identification, so narration was not published', refused)
     narration_pacing.validate_public_narration(text)
     notices = []
     if passive_entry and marked and room_observers and location in passive_entry['rooms']:
@@ -3512,7 +3504,7 @@ class Handler(BaseHTTPRequestHandler):
                     conn.execute("UPDATE ai_requests SET status='failed',finished_at=?,error=? WHERE id=?",
                                  (utc(), 'AI response received; saving failed', request_entry['id']))
                     fail_combat_resume(conn, save_id, context)
-                    if isinstance(failure, treasure.LootNarrationRejected):
+                    if isinstance(failure, treasure.DisclosureRejected):
                         record_rejected_narration(conn, save_id, context.get('beat'), failure)
                 raise
             finally:
