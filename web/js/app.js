@@ -4618,12 +4618,13 @@
       if($('monstersStatus'))$('monstersStatus').textContent=error.message;
       return;
     }
-    if(state.save?.save.id!==saveId||!state.pilot||!$('monstersDialog'))return;
+    const dialog=$('monstersDialog');
+    if(state.save?.save.id!==saveId||!state.pilot||!dialog)return;
     if(!monsters.length){
       $('monstersStatus').textContent='This cartridge has no .monster files.';
       return;
     }
-    $('monstersStatus').textContent='Each opens in StatblockForge in a new tab. It replaces the monster StatblockForge last had open in that browser.';
+    $('monstersStatus').textContent='Click a monster to open its stat block in a new StatblockForge tab. StatblockForge saves the last monster opened as its browser default.';
     const list=document.createElement('div');
     list.className='monster-list';
     for(const monster of monsters){
@@ -4634,6 +4635,12 @@
       link.href=`${STATBLOCK_FORGE_URL}#monster=${encodeURIComponent(JSON.stringify(JSON.parse(monster.text)))}`;
       link.textContent=monster.name;
       link.title=monster.path;
+      link.onclick=event=>{
+        if(event.defaultPrevented||event.button!==0||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
+        event.preventDefault();
+        window.open(link.href,'_blank','noopener,noreferrer');
+        dialog.querySelector('[data-close]').click();
+      };
       list.append(link);
     }
     $('monstersStatus').after(list);
