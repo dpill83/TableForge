@@ -3583,10 +3583,15 @@
       if(!result.listed)sceneModelList=null;
       if(!imageDialogActive(dialog))return;
       const select=$('sceneModel'),saved=scenePreference('model');
-      select.innerHTML=result.models.map(model=>`<option value="${esc(model)}">${esc(model)}${model===result.default?' (default)':''}</option>`).join('');
+      select.innerHTML=sceneModelOptions(result);
       select.value=result.models.includes(saved)?saved:result.default;
       select.title=result.listed?'Image models your API key can use':'Could not list models from the provider; only the default is offered.';
-    }catch(error){if(imageDialogActive(dialog)){$('sceneModel').innerHTML='<option value="">Default model</option>';$('sceneModel').title='Could not load the model list.';}}
+      syncSceneModelHint();
+    }catch(error){
+      if(!imageDialogActive(dialog))return;
+      $('sceneModel').innerHTML='<option value="">Default model</option>';
+      $('sceneModelHint').textContent='Could not load the model list. TableForge will use its configured default.';
+    }
   };
   const renderScenePreview=dialog=>{
     if(!imageDialogActive(dialog))return;
