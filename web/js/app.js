@@ -3841,6 +3841,7 @@
     if(report.treasureWarnings?.length) flags.push({level:'warn',text:`Ignored loot records: ${report.treasureWarnings.join(' · ')}`});
     // Loot audit: what needs the Pilot now is a warning; routine entries are grouped in collapsed info lists.
     const auditText=audit=>`${audit.kind==='gated'?'Gated item text published':'Attunement recorded'} at beat ${audit.beat??'?'} for ${audit.number?`item ${audit.number}`:audit.itemId} (${audit.method||'no method'}), citing ${audit.character||'an unknown character'}: "${audit.citedText||'no message text'}". Published: ${audit.text}`;
+    const correctionText=entry=>`Beat ${entry.beat??'?'}, ${entry.name||entry.itemId}: ${entry.place==='carried'?'carried by the party':`left in Area ${entry.place}`}, corrected by ${entry.playerName||'a player'}${entry.character?` (${entry.character})`:''}, citing ${entry.citedName||'a message'}: "${entry.citedText||'message unavailable'}"`;
     const refusalText=entry=>`Beat ${entry.beat??'?'}, ${entry.number?`item ${entry.number}`:entry.itemId||'record'}${entry.stage?` ${entry.stage}`:''}: ${entry.reason}`;
     const audits=report.revealAudits||[];
     for(const audit of audits.filter(a=>a.attention)) flags.push({level:'warn',text:`Check the fiction: ${auditText(audit)}`});
@@ -3853,6 +3854,7 @@
       if(latest.length) flags.push({level:'warn',text:`Refused loot metadata in the latest beat: ${latest.map(refusalText).join(' · ')}`});
       if(older.length) flags.push({level:'info',text:`${plural(older.length,'earlier refused loot record')} this session.${shown}`,details:older.map(refusalText)});
     }
+    if(report.lootCorrections?.length) flags.push({level:'info',text:`${plural(report.lootCorrections.length,'Pilot item location correction')} recorded.`,details:report.lootCorrections.map(correctionText)});
     if(report.opening?.withheldCompanionFiles?.length) flags.push({level:'info',text:`Opening stage: ${report.opening.stage}. ${plural(report.opening.withheldCompanionFiles.length,'companion file')} withheld until exploration so future outcomes cannot be mistaken for history.`});
     if(!flags.some(flag=>flag.level==='warn')) flags.unshift({level:'ok',text:module.mode==='opening'?'Only the authored current opening material is sent. Later scenes are withheld until play reaches them.':module.mode==='focused'?'Nothing is unexpectedly omitted. Module sections outside the current focus are left out by design; see Module focus below.':'Nothing is omitted. The full module and every unsummarized message are sent.'});
     return flags;
@@ -4097,6 +4099,17 @@
         try{adopt(await request(`saves/${saveId}/adventure-records`,{...body,playerId:state.identity,pilot:state.pilot}));}
         catch(error){
           if(error.code==='adventure_record_conflict'){
+            try{adopt(await request(`saves/${saveId}`));}catch(fetchError){notify(fetchError);}
+          }
+          throw error;
+        }
+      },
+      canPilot:()=>canEdit()&&state.pilot===true,
+      areas:()=>state.locations||[],
+      correctLoot:async body=>{
+        try{adopt(await request(`saves/${saveId}/loot-correction`,{...body,playerId:state.identity,pilot:state.pilot===true}));}
+        catch(error){
+          if(error.code==='loot_correction_conflict'){
             try{adopt(await request(`saves/${saveId}`));}catch(fetchError){notify(fetchError);}
           }
           throw error;

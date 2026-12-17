@@ -253,6 +253,19 @@ it cannot place one character in a second area: a split party is a known limitat
 and records for items out of reach are refused with "the item was left in another
 area".
 
+When the record is wrong about where a discovered item is, a player with Pilot Mode
+on can correct it from the item's Journal detail: **Carried by the party** or **Left
+in Area N**, where N is an area in the cartridge. Each correction cites a shared chat
+message and records who made it. It is appended as its own `loot_correction` event
+(published under the key `corrected`, `corrected-2`, …); earlier loot records are never
+edited, so a mistaken correction is undone by another one and the history keeps both.
+Later AI-DM records check the item's location against the latest correction, as they
+would against `taken` or `dropped`. A correction only moves the item: it does not
+handle, identify, attune, consume or part with it, does not end attunement, and
+cannot bring back a consumed item. It is never narrated and never advances a beat; the
+AI-DM sees it as a published loot fact, and Review Context lists every correction
+with the message it cites.
+
 Using up a consumable can identify it. When the AI-DM's `consumed` record says the
 effect was plain in the fiction (`effectObserved: true`), TableForge publishes the
 item's identity, rules text and price in an `identified` record just before the
