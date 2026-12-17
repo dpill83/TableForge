@@ -1,0 +1,1166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>DM Dashboard — Pack Builder</title>
+<link href="https://fonts.googleapis.com/css2?family=Cinzel+Decorative:wght@400;700;900&family=Cinzel:wght@400;600;700&family=Crimson+Text:ital,wght@0,400;0,600;1,400;1,600&display=swap" rel="stylesheet">
+<style>
+:root {
+  --gold:            #c9a84c;
+  --gold-light:      #f0d070;
+  --gold-dim:        #8a6f30;
+  --gold-glow:       rgba(201,168,76,0.5);
+  --gold-glow-soft:  rgba(201,168,76,0.15);
+
+  --common:     #9aa0a6;
+  --uncommon:   #4fc3f7;
+  --rare:       #b39ddb;
+  --very-rare:  #ff8a65;
+  --legendary:  #ffd54f;
+
+  --bg:         #08050200;
+  --bg-deep:    #060300;
+  --surface:    rgba(20,11,4,0.92);
+  --surface-2:  rgba(30,16,6,0.80);
+  --surface-3:  rgba(40,22,8,0.60);
+
+  --border:     rgba(201,168,76,0.30);
+  --border-dim: rgba(201,168,76,0.15);
+  --border-hot: rgba(201,168,76,0.65);
+
+  --text:       rgba(240,215,140,0.95);
+  --text-dim:   rgba(201,168,76,0.65);
+  --text-muted: rgba(160,130,80,0.50);
+
+  --reveal-color: #b39ddb;
+  --reveal-glow:  rgba(179,157,219,0.55);
+
+  --font-display: 'Cinzel Decorative', serif;
+  --font-heading: 'Cinzel', serif;
+  --font-body:    'Crimson Text', Georgia, serif;
+
+  --r-sm: 4px;
+  --r-md: 6px;
+  --r-lg: 10px;
+}
+
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+body {
+  font-family: var(--font-body);
+  background: var(--bg-deep);
+  min-height: 100vh;
+  color: var(--text);
+  overflow-x: hidden;
+}
+
+/* ── Atmospheric background ── */
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  background:
+    radial-gradient(ellipse 60% 40% at 50% 0%, rgba(100,60,10,0.18) 0%, transparent 70%),
+    radial-gradient(ellipse 40% 30% at 20% 80%, rgba(60,20,5,0.15) 0%, transparent 60%),
+    radial-gradient(ellipse 40% 30% at 80% 70%, rgba(80,30,10,0.12) 0%, transparent 60%);
+  pointer-events: none;
+  z-index: 0;
+}
+
+/* Noise texture overlay */
+body::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.75' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.035'/%3E%3C/svg%3E");
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0.5;
+}
+
+#app {
+  position: relative;
+  z-index: 1;
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 2rem 1.5rem 4rem;
+}
+
+/* ══════════════════════════════
+   HEADER
+══════════════════════════════ */
+.dm-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 2.5rem;
+  padding-bottom: 1rem;
+  border-bottom: 1px solid var(--border-dim);
+}
+
+.dm-wordmark {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.dm-wordmark-title {
+  font-family: var(--font-display);
+  font-size: 13px;
+  letter-spacing: 0.12em;
+  color: var(--gold-light);
+  text-shadow: 0 0 20px var(--gold-glow);
+}
+
+.dm-wordmark-sub {
+  font-family: var(--font-heading);
+  font-size: 10px;
+  letter-spacing: 0.25em;
+  color: var(--text-muted);
+  text-transform: uppercase;
+}
+
+.dm-header-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.header-btn {
+  font-family: var(--font-heading);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  padding: 5px 14px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  transition: all 0.2s;
+}
+.header-btn:hover {
+  border-color: var(--gold);
+  color: var(--gold-light);
+  background: var(--gold-glow-soft);
+}
+
+/* ══════════════════════════════
+   PACK META ROW
+══════════════════════════════ */
+.pack-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  align-items: end;
+  margin-bottom: 2rem;
+  padding: 1.25rem 1.5rem;
+  background: var(--surface);
+  border: 1px solid var(--border-dim);
+  border-radius: var(--r-lg);
+}
+
+.player-field { display: none; }
+.player-field.visible { display: flex; flex-direction: column; gap: 5px; }
+
+.field-group {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.field-label {
+  font-family: var(--font-heading);
+  font-size: 10px;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.field-input {
+  font-family: var(--font-body);
+  font-size: 14px;
+  padding: 8px 12px;
+  background: rgba(10,6,2,0.7);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  color: var(--text);
+  transition: border-color 0.2s, box-shadow 0.2s;
+  width: 100%;
+}
+.field-input:focus {
+  outline: none;
+  border-color: var(--gold);
+  box-shadow: 0 0 0 2px var(--gold-glow-soft);
+}
+.field-input::placeholder { color: var(--text-muted); }
+
+select.field-input {
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' stroke='%23c9a84c' stroke-width='1.5' fill='none' stroke-linecap='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  padding-right: 30px;
+  cursor: pointer;
+}
+select.field-input option { background: #110800; }
+
+.type-pills {
+  display: flex;
+  gap: 6px;
+}
+
+.type-pill {
+  font-family: var(--font-heading);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  padding: 7px 14px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  transition: all 0.2s;
+  white-space: nowrap;
+}
+.type-pill:hover { color: var(--text); border-color: var(--border-hot); }
+.type-pill.active {
+  background: var(--gold-glow-soft);
+  border-color: var(--gold);
+  color: var(--gold-light);
+}
+
+/* ══════════════════════════════
+   BUILDER BODY
+══════════════════════════════ */
+.builder-body {
+  display: grid;
+  grid-template-columns: 240px 1fr;
+  gap: 1.5rem;
+  align-items: start;
+}
+
+/* ── LEFT PANEL ── */
+.left-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.panel-box {
+  background: var(--surface);
+  border: 1px solid var(--border-dim);
+  border-radius: var(--r-lg);
+  padding: 1.25rem;
+}
+
+.panel-box-title {
+  font-family: var(--font-heading);
+  font-size: 10px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  margin-bottom: 1rem;
+  padding-bottom: 0.6rem;
+  border-bottom: 1px solid var(--border-dim);
+}
+
+/* Slider */
+.slider-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.slider-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+
+.slider-label {
+  font-family: var(--font-heading);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  color: var(--text-dim);
+}
+
+.slider-value {
+  font-family: var(--font-display);
+  font-size: 18px;
+  color: var(--gold-light);
+  text-shadow: 0 0 12px var(--gold-glow);
+  min-width: 24px;
+  text-align: right;
+}
+
+.slider-sub {
+  font-size: 11px;
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+input[type=range] {
+  -webkit-appearance: none;
+  width: 100%;
+  height: 3px;
+  background: linear-gradient(to right, var(--gold) 0%, var(--gold) var(--pct, 0%), rgba(201,168,76,0.2) var(--pct, 0%), rgba(201,168,76,0.2) 100%);
+  border-radius: 2px;
+  outline: none;
+  cursor: pointer;
+}
+input[type=range]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--gold-light);
+  border: 2px solid var(--bg-deep);
+  box-shadow: 0 0 8px var(--gold-glow);
+  cursor: pointer;
+  transition: box-shadow 0.2s;
+}
+input[type=range]::-webkit-slider-thumb:hover {
+  box-shadow: 0 0 14px var(--gold-glow);
+}
+
+/* Categories */
+.cat-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.cat-chip {
+  font-family: var(--font-heading);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  padding: 4px 9px;
+  border-radius: 20px;
+  border: 1px solid var(--border-dim);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: all 0.18s;
+}
+.cat-chip:hover { color: var(--text-dim); border-color: var(--border); }
+.cat-chip.on {
+  background: var(--gold-glow-soft);
+  border-color: var(--gold);
+  color: var(--gold-light);
+}
+
+/* ── RIGHT PANEL ── */
+.right-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+}
+
+/* ── CARD STAGE ── */
+.card-stage {
+  background: var(--surface);
+  border: 1px solid var(--border-dim);
+  border-radius: var(--r-lg);
+  padding: 1.5rem;
+  min-height: 340px;
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.stage-label {
+  font-family: var(--font-heading);
+  font-size: 10px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  padding-bottom: 0.6rem;
+  border-bottom: 1px solid var(--border-dim);
+}
+
+.card-row {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+
+/* ── CARD SLOT ── */
+.card-slot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 100px;
+  max-width: 140px;
+  transition: opacity 0.3s;
+}
+
+.card-slot.disabled {
+  opacity: 0.22;
+  pointer-events: none;
+}
+
+.card-frame {
+  width: 100%;
+  aspect-ratio: 2/3;
+  border-radius: var(--r-md);
+  border: 1px solid var(--border);
+  background: rgba(10,5,2,0.85);
+  position: relative;
+  overflow: hidden;
+  transition: border-color 0.2s, box-shadow 0.2s;
+  cursor: pointer;
+}
+
+.card-frame::before {
+  content: '';
+  position: absolute;
+  inset: 3px;
+  border-radius: 4px;
+  border: 1px solid var(--border-dim);
+  pointer-events: none;
+}
+
+/* Corner ornaments */
+.card-frame::after {
+  content: '◆';
+  position: absolute;
+  top: 6px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 8px;
+  color: var(--text-muted);
+  opacity: 0.6;
+}
+
+.card-frame:hover {
+  border-color: var(--gold);
+  box-shadow: 0 0 12px var(--gold-glow-soft), inset 0 0 20px rgba(201,168,76,0.04);
+}
+
+.card-slot-number {
+  position: absolute;
+  bottom: 28px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-family: var(--font-display);
+  font-size: 9px;
+  color: var(--text-muted);
+  letter-spacing: 0.05em;
+  opacity: 0.5;
+}
+
+.card-slot-icon {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -60%);
+  font-size: 22px;
+  opacity: 0.25;
+}
+
+/* Reveal card special */
+.card-slot.reveal .card-frame {
+  border-color: var(--reveal-color);
+  box-shadow: 0 0 18px var(--reveal-glow), inset 0 0 30px rgba(179,157,219,0.05);
+}
+
+.card-slot.reveal .card-frame::after {
+  color: var(--reveal-color);
+  opacity: 0.8;
+  text-shadow: 0 0 8px var(--reveal-glow);
+}
+
+.card-slot.reveal .card-frame::before {
+  border-color: rgba(179,157,219,0.25);
+}
+
+.reveal-label {
+  font-family: var(--font-heading);
+  font-size: 9px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--reveal-color);
+  text-shadow: 0 0 8px var(--reveal-glow);
+  opacity: 0.9;
+}
+
+.slot-label {
+  font-family: var(--font-heading);
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+  text-transform: uppercase;
+}
+
+/* ── RARITY DROPDOWNS (inline under each card) ── */
+.slot-rarity {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.rarity-range-sep {
+  text-align: center;
+  font-size: 9px;
+  color: var(--text-muted);
+  letter-spacing: 0.1em;
+}
+
+.rarity-select {
+  font-family: var(--font-body);
+  font-size: 11px;
+  padding: 4px 22px 4px 8px;
+  background: rgba(10,6,2,0.8);
+  border: 1px solid var(--border-dim);
+  border-radius: var(--r-sm);
+  color: var(--text-dim);
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%238a6f30' stroke-width='1.2' fill='none' stroke-linecap='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 7px center;
+  cursor: pointer;
+  width: 100%;
+  transition: border-color 0.2s;
+}
+
+.rarity-select:focus {
+  outline: none;
+  border-color: var(--gold);
+}
+
+.rarity-select option { background: #110800; }
+
+.rarity-select[data-rarity="mundane"]   { color: var(--text-muted); }
+.rarity-select[data-rarity="common"]    { color: var(--common); border-color: rgba(154,160,166,0.3); }
+.rarity-select[data-rarity="uncommon"]  { color: var(--uncommon); border-color: rgba(79,195,247,0.3); }
+.rarity-select[data-rarity="rare"]      { color: var(--rare); border-color: rgba(179,157,219,0.35); }
+.rarity-select[data-rarity="very-rare"] { color: var(--very-rare); border-color: rgba(255,138,101,0.35); }
+.rarity-select[data-rarity="legendary"] { color: var(--legendary); border-color: rgba(255,213,79,0.35); }
+
+.card-slot.reveal .rarity-select {
+  border-color: rgba(179,157,219,0.3);
+  color: var(--reveal-color);
+}
+
+.jackpot-results {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  margin-top: 3px;
+  z-index: 100;
+  max-height: 180px;
+  overflow-y: auto;
+  display: none;
+}
+.jackpot-results.open { display: block; }
+.jackpot-result-item {
+  font-family: var(--font-body);
+  font-size: 13px;
+  padding: 7px 12px;
+  color: var(--text-dim);
+  cursor: pointer;
+  border-bottom: 1px solid var(--border-dim);
+  transition: background 0.15s;
+}
+.jackpot-result-item:last-child { border-bottom: none; }
+.jackpot-result-item:hover { background: var(--surface-3); color: var(--gold-light); }
+
+/* ── MODE PANELS ── */
+.mode-panel { display: none; }
+.mode-panel.visible { display: block; }
+
+.pack-count-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.pack-count-input {
+  font-family: var(--font-display);
+  font-size: 22px;
+  width: 68px;
+  text-align: center;
+  padding: 6px 4px;
+  background: rgba(10,6,2,0.8);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  color: var(--gold-light);
+  text-shadow: 0 0 10px var(--gold-glow);
+  -moz-appearance: textfield;
+}
+.pack-count-input::-webkit-outer-spin-button,
+.pack-count-input::-webkit-inner-spin-button { -webkit-appearance: none; }
+.pack-count-input:focus { outline: none; border-color: var(--gold); box-shadow: 0 0 0 2px var(--gold-glow-soft); }
+
+.pack-count-label { font-family: var(--font-heading); font-size: 11px; letter-spacing: 0.06em; color: var(--text-dim); }
+.pack-count-hint  { font-size: 11px; color: var(--text-muted); font-style: italic; }
+
+/* Curated: per-slot pin */
+.slot-pin-btn {
+  font-family: var(--font-heading);
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  padding: 3px 8px;
+  border-radius: 20px;
+  border: 1px solid var(--border-dim);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: all 0.18s;
+  width: 100%;
+}
+.slot-pin-btn:hover { border-color: var(--border); color: var(--text-dim); }
+
+.slot-pin-area { width: 100%; display: none; flex-direction: column; gap: 4px; }
+.slot-pin-area.open { display: flex; }
+
+.slot-pin-search {
+  font-family: var(--font-body);
+  font-size: 11px;
+  padding: 4px 8px;
+  background: rgba(10,6,2,0.8);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  color: var(--text);
+  width: 100%;
+}
+.slot-pin-search:focus { outline: none; border-color: var(--gold); }
+.slot-pin-search::placeholder { color: var(--text-muted); }
+
+.slot-pinned {
+  font-size: 10px;
+  color: var(--gold-light);
+  background: rgba(201,168,76,0.08);
+  border: 1px solid rgba(201,168,76,0.25);
+  border-radius: var(--r-sm);
+  padding: 3px 8px;
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  width: 100%;
+}
+.slot-pinned.visible { display: flex; }
+.slot-pinned-name { font-family: var(--font-heading); font-size: 9px; letter-spacing: 0.04em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+.slot-pinned-clear { background: none; border: none; color: var(--text-muted); cursor: pointer; font-size: 10px; padding: 0 2px; flex-shrink: 0; }
+.slot-pinned-clear:hover { color: var(--very-rare); }
+
+.card-slot.pinned .card-frame {
+  border-color: var(--gold);
+  box-shadow: 0 0 14px var(--gold-glow-soft), inset 0 0 20px rgba(201,168,76,0.05);
+}
+
+/* ── FOOTER ACTIONS ── */
+.builder-footer {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 10px;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border-dim);
+}
+
+.footer-hint {
+  font-size: 12px;
+  color: var(--text-muted);
+  font-style: italic;
+  flex: 1;
+}
+
+.btn {
+  font-family: var(--font-heading);
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  padding: 8px 20px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  transition: all 0.2s;
+}
+.btn:hover {
+  border-color: var(--border-hot);
+  color: var(--text);
+}
+
+.btn-create {
+  border-color: var(--gold-dim);
+  color: var(--gold-light);
+  background: rgba(201,168,76,0.06);
+  position: relative;
+  overflow: hidden;
+}
+.btn-create::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(135deg, transparent 40%, rgba(240,208,112,0.06) 100%);
+  pointer-events: none;
+}
+.btn-create:hover {
+  border-color: var(--gold);
+  background: rgba(201,168,76,0.12);
+  box-shadow: 0 0 16px var(--gold-glow-soft);
+}
+
+/* Divider ornament */
+.ornament-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-muted);
+  font-size: 10px;
+  letter-spacing: 0.2em;
+  margin: 0.25rem 0;
+}
+.ornament-divider::before,
+.ornament-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--border-dim);
+}
+
+/* ══════════════════════════════
+   SCROLLBAR
+══════════════════════════════ */
+::-webkit-scrollbar { width: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: var(--border-hot); }
+
+/* ══════════════════════════════
+   ANIMATIONS
+══════════════════════════════ */
+@keyframes fadeSlideIn {
+  from { opacity: 0; transform: translateY(8px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+.card-slot {
+  animation: fadeSlideIn 0.3s ease both;
+}
+.card-slot:nth-child(1) { animation-delay: 0.00s; }
+.card-slot:nth-child(2) { animation-delay: 0.04s; }
+.card-slot:nth-child(3) { animation-delay: 0.08s; }
+.card-slot:nth-child(4) { animation-delay: 0.12s; }
+.card-slot:nth-child(5) { animation-delay: 0.16s; }
+.card-slot:nth-child(6) { animation-delay: 0.20s; }
+
+@keyframes revealPulse {
+  0%, 100% { box-shadow: 0 0 18px var(--reveal-glow), inset 0 0 30px rgba(179,157,219,0.05); }
+  50%       { box-shadow: 0 0 28px var(--reveal-glow), inset 0 0 40px rgba(179,157,219,0.09); }
+}
+.card-slot.reveal .card-frame {
+  animation: revealPulse 3s ease-in-out infinite;
+}
+
+/* ── PACK MODE PILLS ── */
+.mode-pills { display: flex; flex-direction: column; gap: 6px; }
+
+.mode-pill {
+  display: flex; align-items: center; gap: 10px;
+  padding: 9px 12px; border-radius: var(--r-md);
+  border: 1px solid var(--border-dim); background: transparent;
+  cursor: pointer; text-align: left; transition: all 0.2s; width: 100%;
+}
+.mode-pill:hover { border-color: var(--border); background: rgba(201,168,76,0.04); }
+.mode-pill.active { border-color: var(--gold); background: var(--gold-glow-soft); }
+
+.mode-pill-icon { font-size: 15px; flex-shrink: 0; opacity: 0.8; }
+.mode-pill-text { display: flex; flex-direction: column; gap: 2px; }
+.mode-pill-name { font-family: var(--font-heading); font-size: 11px; letter-spacing: 0.06em; color: var(--text-dim); }
+.mode-pill.active .mode-pill-name { color: var(--gold-light); }
+.mode-pill-desc { font-size: 10px; color: var(--text-muted); font-style: italic; }
+
+/* ── CURATED RESULT TAG ── */
+.curated-result {
+  display: none; align-items: center; justify-content: space-between;
+  margin-top: 6px; padding: 5px 8px;
+  background: rgba(179,157,219,0.1); border: 1px solid rgba(179,157,219,0.3);
+  border-radius: var(--r-sm);
+}
+.curated-result.visible { display: flex; }
+.curated-result-name { font-size: 11px; color: var(--rare); font-family: var(--font-heading); letter-spacing: 0.04em; }
+.curated-clear { background: none; border: none; color: var(--text-muted); cursor: pointer; font-size: 10px; padding: 0 2px; transition: color 0.15s; }
+.curated-clear:hover { color: var(--very-rare); }
+
+/* ── MODE HINT ── */
+.mode-hint {
+  margin-top: 12px; font-size: 10px; color: var(--text-muted);
+  font-style: italic; line-height: 1.5;
+  border-top: 1px solid var(--border-dim); padding-top: 10px;
+}
+
+
+</style>
+</head>
+<body>
+
+<div id="app">
+
+  <!-- ── HEADER ── -->
+  <header class="dm-header">
+    <div class="dm-wordmark">
+      <span class="dm-wordmark-title">Loot Forge</span>
+      <span class="dm-wordmark-sub">Pack Builder · DM Tools</span>
+    </div>
+    <div class="dm-header-right">
+      <button class="header-btn">◈ My Packs</button>
+      <button class="header-btn">⚙ Settings</button>
+    </div>
+  </header>
+
+  <!-- ── PACK META ROW ── -->
+  <div class="pack-meta-row">
+    <div class="field-group">
+      <span class="field-label">Pack Mode</span>
+      <div class="type-pills">
+        <button class="type-pill active" data-mode="curated">✦ Curated</button>
+        <button class="type-pill" data-mode="gamble">⚄ Gamble</button>
+      </div>
+    </div>
+    <div class="field-group" style="flex:1;min-width:180px;">
+      <span class="field-label">Pack Label</span>
+      <input type="text" class="field-input" placeholder="e.g. Dungeon Delver's Cache" id="pack-label">
+    </div>
+    <div class="field-group player-field visible" id="player-field">
+      <span class="field-label">Player <span style="color:var(--text-muted);font-size:9px;letter-spacing:0.05em">(optional)</span></span>
+      <input type="text" class="field-input" placeholder="Player name" id="pack-player">
+    </div>
+  </div>
+
+  <!-- ── BUILDER BODY ── -->
+  <div class="builder-body">
+
+    <!-- LEFT PANEL -->
+    <aside class="left-panel">
+
+      <!-- Slot count slider -->
+      <div class="panel-box">
+        <div class="panel-box-title">Pack Size</div>
+        <div class="slider-wrap">
+          <div class="slider-header">
+            <span class="slider-label">Filler Cards</span>
+            <span class="slider-value" id="slider-display">3</span>
+          </div>
+          <input type="range" id="slot-slider" min="1" max="4" value="3">
+          <span class="slider-sub" id="slider-sub">3 filler + 1 reveal = 4 cards total</span>
+        </div>
+      </div>
+
+      <!-- Categories -->
+      <div class="panel-box">
+        <div class="panel-box-title">Categories</div>
+        <div class="cat-grid" id="cat-grid">
+          <button class="cat-chip">Adventuring Gear</button>
+          <button class="cat-chip">Armor</button>
+          <button class="cat-chip">Book</button>
+          <button class="cat-chip">Potion</button>
+          <button class="cat-chip">Quest Hook</button>
+          <button class="cat-chip">Ring</button>
+          <button class="cat-chip">Treasure</button>
+          <button class="cat-chip">Weapon</button>
+          <button class="cat-chip">Wondrous Item</button>
+        </div>
+      </div>
+
+    </aside>
+
+    <!-- RIGHT PANEL -->
+    <div class="right-panel">
+
+      <!-- Card Stage -->
+      <div class="card-stage">
+        <div class="stage-label">Card Slots — click a slot to configure</div>
+
+        <div class="card-row" id="card-row">
+          <!-- Generated by JS -->
+        </div>
+      </div>
+
+      <!-- Gamble: pack count (visible in gamble mode) -->
+      <div class="panel-box mode-panel" id="panel-gamble" style="padding: 1rem 1.25rem;">
+        <div style="display:flex;align-items:flex-end;gap:1.25rem;flex-wrap:wrap;">
+          <div style="display:flex;flex-direction:column;gap:4px;">
+            <span class="field-label">Packs to Generate</span>
+            <div style="display:flex;align-items:center;gap:10px;">
+              <input type="number" class="pack-count-input" id="gamble-count" min="2" max="99" value="10" oninput="updateGambleHint()">
+              <span class="pack-count-hint" id="gamble-hint">1 jackpot hidden in 10 packs</span>
+            </div>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:4px;flex:1;min-width:160px;">
+            <span class="field-label">Jackpot Item</span>
+            <div style="position:relative;">
+              <input type="text" class="field-input" id="jackpot-search" placeholder="Search for jackpot item…" autocomplete="off" oninput="onJackpotSearch(this)" style="font-size:13px;padding:7px 10px;">
+              <div class="jackpot-results" id="jackpot-results"></div>
+            </div>
+            <div class="slot-pinned" id="jackpot-pinned" style="margin-top:2px;">
+              <span class="slot-pinned-name" id="jackpot-pinned-name"></span>
+              <button class="slot-pinned-clear" onclick="clearJackpotItem()">✕</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Curated: hint (visible in curated mode) -->
+      <div class="panel-box mode-panel visible" id="panel-curated" style="padding: 1rem 1.25rem;">
+        <span style="font-size:11px;color:var(--text-muted);font-style:italic;line-height:1.6;">
+          Click <span style="color:var(--gold-light);font-style:normal;">+ Pin Item</span> on any card slot to guarantee a specific item in that slot.
+        </span>
+      </div>
+
+      <!-- Footer actions -->
+      <div class="builder-footer">
+        <span class="footer-hint">Pack will generate <span id="footer-count">4</span> cards.</span>
+        <button class="btn">Reset</button>
+        <button class="btn btn-create">◆ Create Pack</button>
+      </div>
+
+    </div>
+  </div>
+
+</div>
+
+<script>
+const RARITIES = [
+  { value: 'mundane',   label: 'Mundane',   color: '#888' },
+  { value: 'common',    label: 'Common',    color: '#9aa0a6' },
+  { value: 'uncommon',  label: 'Uncommon',  color: '#4fc3f7' },
+  { value: 'rare',      label: 'Rare',      color: '#b39ddb' },
+  { value: 'very-rare', label: 'Very Rare', color: '#ff8a65' },
+  { value: 'legendary', label: 'Legendary', color: '#ffd54f' },
+];
+
+const MOCK_ITEMS = [
+  'Flame Tongue','Bag of Holding','Cloak of Elvenkind','Ring of Protection',
+  'Boots of Speed','Necklace of Fireballs','Wand of Magic Missiles',
+  'Staff of the Magi','Dagger of Venom','Gauntlets of Ogre Power',
+  'Amulet of Health','Belt of Giant Strength','Bracers of Defense',
+  'Carpet of Flying','Crystal Ball','Decanter of Endless Water',
+];
+
+const ICONS = ['⚔','🛡','🧪','📜','💍','🔮','🪄','🗡','🏹','✨'];
+
+const slider      = document.getElementById('slot-slider');
+const sliderDisp  = document.getElementById('slider-display');
+const sliderSub   = document.getElementById('slider-sub');
+const cardRow     = document.getElementById('card-row');
+const footerCount = document.getElementById('footer-count');
+const playerField = document.getElementById('player-field');
+
+let slotRarities = [];
+let currentMode  = 'curated';
+let pinnedItems  = {};
+
+function initSlotRarities(fillerCount) {
+  const existing = [...slotRarities];
+  slotRarities = [];
+  for (let i = 0; i < fillerCount; i++) {
+    slotRarities[i] = existing[i] || { min: 'mundane', max: 'common' };
+  }
+  slotRarities[fillerCount] = existing[fillerCount] || { min: 'rare', max: 'legendary' };
+}
+
+function raritySelectHTML(slotIndex, which, value) {
+  const opts = RARITIES.map(r =>
+    `<option value="${r.value}" ${r.value === value ? 'selected' : ''}>${r.label}</option>`
+  ).join('');
+  return `<select class="rarity-select" data-slot="${slotIndex}" data-which="${which}" data-rarity="${value}"
+    onchange="onRarityChange(this)" style="color:${RARITIES.find(r=>r.value===value)?.color||''}">${opts}</select>`;
+}
+
+function onRarityChange(sel) {
+  const slot = parseInt(sel.dataset.slot);
+  const which = sel.dataset.which;
+  const val = sel.value;
+  slotRarities[slot][which] = val;
+  sel.dataset.rarity = val;
+  sel.style.color = RARITIES.find(r => r.value === val)?.color || '';
+}
+
+function curatedExtrasHTML(slotIndex) {
+  const pinned = pinnedItems[slotIndex];
+  return `
+    <button class="slot-pin-btn" onclick="togglePinArea(${slotIndex})">+ Pin Item</button>
+    <div class="slot-pin-area" id="pin-area-${slotIndex}">
+      <input class="slot-pin-search" placeholder="Search item…"
+        oninput="onPinSearch(${slotIndex}, this)" autocomplete="off">
+    </div>
+    <div class="slot-pinned ${pinned ? 'visible' : ''}" id="pinned-${slotIndex}">
+      <span class="slot-pinned-name" id="pinned-name-${slotIndex}">${pinned || ''}</span>
+      <button class="slot-pinned-clear" onclick="clearPin(${slotIndex})">✕</button>
+    </div>`;
+}
+
+function buildCardRow(fillerCount) {
+  initSlotRarities(fillerCount);
+  const total = fillerCount + 1;
+
+  let html = '';
+  for (let i = 0; i < fillerCount; i++) {
+    const icon = ICONS[i % ICONS.length];
+    const sr = slotRarities[i];
+    const classes = ['card-slot', pinnedItems[i] ? 'pinned' : ''].filter(Boolean).join(' ');
+    const extras = currentMode === 'gamble' ? '' : curatedExtrasHTML(i);
+    html += `
+      <div class="${classes}" data-slot="${i}" style="animation-delay:${i*0.04}s">
+        <div class="card-frame">
+          <span class="card-slot-icon">${icon}</span>
+          <span class="card-slot-number">Slot ${i+1}</span>
+        </div>
+        <span class="slot-label">Slot ${i+1}</span>
+        <div class="slot-rarity">
+          ${raritySelectHTML(i, 'min', sr.min)}
+          <div class="rarity-range-sep">to</div>
+          ${raritySelectHTML(i, 'max', sr.max)}
+        </div>
+        ${extras}
+      </div>`;
+  }
+
+  const rr = slotRarities[fillerCount];
+  const revealClasses = ['card-slot','reveal', pinnedItems[fillerCount] ? 'pinned' : ''].filter(Boolean).join(' ');
+  const revealExtras = currentMode === 'gamble' ? '' : curatedExtrasHTML(fillerCount);
+  html += `
+    <div class="${revealClasses}" data-slot="${fillerCount}" style="animation-delay:${fillerCount*0.04}s">
+      <div class="card-frame">
+        <span class="card-slot-icon">✨</span>
+        <span class="card-slot-number">Reveal</span>
+      </div>
+      <span class="reveal-label">✦ Reveal</span>
+      <div class="slot-rarity">
+        ${raritySelectHTML(fillerCount, 'min', rr.min)}
+        <div class="rarity-range-sep">to</div>
+        ${raritySelectHTML(fillerCount, 'max', rr.max)}
+      </div>
+      ${revealExtras}
+    </div>`;
+
+  cardRow.innerHTML = html;
+  footerCount.textContent = total;
+  sliderSub.textContent = `${fillerCount} filler + 1 reveal = ${total} cards total`;
+}
+
+function togglePinArea(slotIndex) {
+  const area = document.getElementById(`pin-area-${slotIndex}`);
+  if (!area) return;
+  area.classList.toggle('open');
+  if (area.classList.contains('open')) area.querySelector('.slot-pin-search')?.focus();
+}
+
+function onPinSearch(slotIndex, input) {
+  const q = input.value.trim().toLowerCase();
+  if (!q) return;
+  const match = MOCK_ITEMS.find(item => item.toLowerCase().includes(q));
+  if (match) pinItem(slotIndex, match);
+}
+
+function pinItem(slotIndex, name) {
+  pinnedItems[slotIndex] = name;
+  const area   = document.getElementById(`pin-area-${slotIndex}`);
+  const pinned = document.getElementById(`pinned-${slotIndex}`);
+  const pname  = document.getElementById(`pinned-name-${slotIndex}`);
+  const slot   = document.querySelector(`.card-slot[data-slot="${slotIndex}"]`);
+  if (area)   area.classList.remove('open');
+  if (pinned) pinned.classList.add('visible');
+  if (pname)  pname.textContent = name;
+  if (slot)   slot.classList.add('pinned');
+}
+
+function clearPin(slotIndex) {
+  delete pinnedItems[slotIndex];
+  const pinned = document.getElementById(`pinned-${slotIndex}`);
+  const slot   = document.querySelector(`.card-slot[data-slot="${slotIndex}"]`);
+  if (pinned) pinned.classList.remove('visible');
+  if (slot)   slot.classList.remove('pinned');
+}
+
+function onJackpotSearch(input) {
+  const q = input.value.trim().toLowerCase();
+  const results = document.getElementById('jackpot-results');
+  if (!q) { results.classList.remove('open'); results.innerHTML = ''; return; }
+  const matches = MOCK_ITEMS.filter(item => item.toLowerCase().includes(q)).slice(0, 8);
+  if (!matches.length) { results.classList.remove('open'); return; }
+  results.innerHTML = matches.map(m =>
+    `<div class="jackpot-result-item" onclick="selectJackpotItem('${m}')">${m}</div>`
+  ).join('');
+  results.classList.add('open');
+}
+
+function selectJackpotItem(name) {
+  const pinned     = document.getElementById('jackpot-pinned');
+  const pinnedName = document.getElementById('jackpot-pinned-name');
+  const search     = document.getElementById('jackpot-search');
+  const results    = document.getElementById('jackpot-results');
+  pinnedName.textContent = name;
+  pinned.classList.add('visible');
+  search.value = '';
+  results.classList.remove('open');
+  results.innerHTML = '';
+}
+
+function clearJackpotItem() {
+  const pinned = document.getElementById('jackpot-pinned');
+  const pinnedName = document.getElementById('jackpot-pinned-name');
+  pinned.classList.remove('visible');
+  pinnedName.textContent = '';
+}
+
+// Close jackpot results on outside click
+document.addEventListener('click', e => {
+  if (!e.target.closest('#panel-gamble')) {
+    document.getElementById('jackpot-results')?.classList.remove('open');
+  }
+});
+
+function updateGambleHint() {
+  const el = document.getElementById('gamble-hint');
+  const v  = parseInt(document.getElementById('gamble-count')?.value) || 10;
+  if (el) el.textContent = `1 jackpot hidden in ${v} packs`;
+}
+
+function updateSlider() {
+  const v = parseInt(slider.value);
+  const pct = ((v - 1) / (slider.max - slider.min)) * 100;
+  slider.style.setProperty('--pct', pct + '%');
+  sliderDisp.textContent = v;
+  buildCardRow(v);
+}
+
+slider.addEventListener('input', updateSlider);
+
+// Mode pills
+document.querySelectorAll('.type-pill').forEach(pill => {
+  pill.addEventListener('click', () => {
+    document.querySelectorAll('.type-pill').forEach(p => p.classList.remove('active'));
+    pill.classList.add('active');
+    currentMode = pill.dataset.mode;
+    const isGamble = currentMode === 'gamble';
+    document.getElementById('panel-gamble')?.classList.toggle('visible', isGamble);
+    document.getElementById('panel-curated')?.classList.toggle('visible', !isGamble);
+    playerField.classList.toggle('visible', !isGamble);
+    buildCardRow(parseInt(slider.value));
+  });
+});
+
+// Category chips
+document.querySelectorAll('.cat-chip').forEach(chip => {
+  chip.addEventListener('click', () => chip.classList.toggle('on'));
+});
+
+updateSlider();
+</script>
+</body>
+</html>

@@ -1,0 +1,881 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Statblock Forge</title>
+    <link rel="shortcut icon" type="image/x-icon" href="dndimages/favicon.ico" />
+    <link rel="stylesheet" type="text/css" href="css/bootstrap.min.css">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" crossorigin="anonymous">
+    <link rel="stylesheet" type="text/css" href="css/statblock-style.css">
+    <link rel="stylesheet" type="text/css" href="css/statblock-page-style.css">
+    <link rel="stylesheet" type="text/css" href="css/dnd-style.css">
+    <link rel="stylesheet" type="text/css" href="css/libre-baskerville.css">
+    <link rel="stylesheet" type="text/css" href="css/noto-sans.css">
+    <link rel="stylesheet" href="css/tom-select.css">
+    <script src="js/jquery-3.4.1.min.js"></script>
+    <script src="js/tom-select.complete.min.js"></script>
+    <script src="js/bootstrap.min.js"></script>
+    <script src="js/FileSaver.min.js"></script>
+    <script src="js/dom-to-image.min.js"></script>
+    <script src="js/statblock-identity.js"></script>
+    <script src="js/statblock-handoff.js"></script>
+    <script src="js/statblock-script.js"></script>
+    <script src="js/statblock-dice.js"></script>
+    <script src="js/statblock-spells.js"></script>
+    <script src="js/statblock-hp.js"></script>
+
+</head>
+
+<body id="stat-block-body" style="min-width: 1000px;">
+    <div class="container" style="text-align: center;">
+        <div class="content">
+            <h1>Statblock Forge</h1>
+            <br>
+            <div class="toolbar">
+                <input id="file-upload" type="file" hidden accept=".monster,.json,application/json" onchange="TryLoadFile();" aria-hidden="true" />
+                <input id="catalog-upload" type="file" hidden accept=".json,application/json" onchange="MonsterPresets.importCatalogFile(this.files[0]); this.value='';" aria-hidden="true" />
+                <div class="toolbar-row toolbar-actions">
+                    <button type="button" class="toolbar-btn-icon" onclick="TrySaveFile()" title="Save current statblock" aria-label="Save"><i class="bi bi-floppy"></i></button>
+                    <button type="button" class="toolbar-btn-icon" onclick="document.getElementById('file-upload').click()" title="Load saved statblock" aria-label="Load"><i class="bi bi-upload"></i></button>
+                    <button type="button" class="toolbar-btn-icon" onclick="document.getElementById('catalog-upload').click()" title="Import a filtered 5etools Bestiary catalog" aria-label="Import monster catalog"><i class="bi bi-collection"></i></button>
+                    <button type="button" class="toolbar-btn-icon" onclick="OpenPasteJsonModal()" title="Paste JSON to load" aria-label="Paste JSON"><i class="bi bi-clipboard"></i></button>
+                    <button type="button" class="toolbar-btn-icon" onclick="TryPrint()" title="Print" aria-label="Print"><i class="bi bi-printer"></i></button>
+                    <button type="button" class="toolbar-btn-icon" onclick="TryImage()" title="Export as PNG" aria-label="PNG"><i class="bi bi-image"></i></button>
+                    <button type="button" class="toolbar-btn-icon" onclick="TryMarkdown()" title="View Markdown" aria-label="Markdown"><i class="bi bi-filetype-md"></i></button>
+                    <button type="button" id="monster-refresh-button" class="toolbar-btn-icon" onclick="MonsterPresets.refreshList()" title="Refresh monster list from API" aria-label="Refresh list"><i class="bi bi-arrow-clockwise"></i></button>
+                    <button type="button" id="monster-restore-default" class="toolbar-btn-icon" onclick="InputFunctions.RestoreDefaultPreset()" title="Restore default statblock" aria-label="Restore default"><i class="bi bi-arrow-counterclockwise"></i></button>
+                    <button type="button" id="monster-manage-presets" class="toolbar-btn-icon" onclick="MonsterPresets.openManagePresets()" title="Edit or remove custom presets" aria-label="Manage presets"><i class="bi bi-gear"></i></button>
+                </div>
+                <div class="toolbar-row preset-group">
+                    <div class="edition-toggle" role="group" aria-label="Rules edition for presets">
+                        <button type="button" id="edition-5e-btn" class="edition-toggle-btn" data-edition="2014" title="SRD 5.1 (2014)" aria-pressed="false">5e</button>
+                        <button type="button" id="edition-55e-btn" class="edition-toggle-btn" data-edition="2024" title="SRD 5.2 (2024)" aria-pressed="true">5.5e</button>
+                    </div>
+                    <label for="monster-select-input" class="toolbar-preset-label">Preset:</label>
+                    <select id="monster-select-input" placeholder="Search monster…" autocomplete="off" aria-label="Monster preset search"><option value="">Search monster…</option></select>
+                    <input type="hidden" id="monster-select-slug" value="" aria-hidden="true">
+                    <span id="monster-select-loading" class="monster-loading" aria-live="polite" style="display: none;"><span class="monster-spinner" aria-hidden="true"></span> Loading…</span>
+                    <span id="monster-select-error" class="monster-error monster-error-hidden" role="alert"></span>
+                    <button type="button" id="monster-select-button" class="toolbar-btn toolbar-btn-primary" onclick="InputFunctions.GetPreset()">Load</button>
+                    <button type="button" id="monster-add-to-list" class="toolbar-btn toolbar-btn-secondary" onclick="InputFunctions.AddCurrentAsPreset()" title="Save current statblock as a custom preset" style="display: none;">Save preset</button>
+                    <span id="monster-preset-loading" class="monster-loading" style="display: none;" aria-live="polite"><span class="monster-spinner" aria-hidden="true"></span> Loading preset…</span>
+                </div>
+                <p id="identity-expand-note" class="identity-expand-note" hidden></p>
+            </div>
+            <br>
+
+            <!-- The Actual Stat Block -->
+            <div id="stat-block-wrapper">
+                <div id="stat-block" class="stat-block">
+                    <hr class="orange-border" />
+                    <div class="section-left">
+                        <div class="creature-heading">
+                            <h1 id="monster-name">Monster</h1>
+                            <h2 id="monster-type">Size, type, alignment</h2>
+                        </div> <!-- creature heading -->
+                        <svg height="5" width="100%" class="tapered-rule">
+                            <polyline points="0,0 400,2.5 0,5"></polyline>
+                        </svg>
+                        <div class="top-stats">
+                            <div class="property-line first ac-init-line">
+                                <div class="ac-init-ac">
+                                    <h4>Armor Class</h4>
+                                    <p id="armor-class"></p>
+                                </div>
+                                <div id="initiative-line" class="ac-init-init">
+                                    <h4>Initiative</h4>
+                                    <p id="initiative"></p>
+                                </div>
+                            </div> <!-- property line -->
+                            <div class="property-line">
+                                <h4>Hit Points</h4>
+                                <p id="hit-points"></p>
+                            </div> <!-- property line -->
+                            <div class="property-line last">
+                                <h4>Speed</h4>
+                                <p id="speed"></p>
+                            </div> <!-- property line -->
+                            <svg height="5" width="100%" class="tapered-rule">
+                                <polyline points="0,0 400,2.5 0,5"></polyline>
+                            </svg>
+                            <div class="scores">
+                                <div class="scores-strength">
+                                    <h4>STR</h4>
+                                    <p id="strpts"></p>
+                                </div> <!-- scores strength -->
+                                <div class="scores-dexterity">
+                                    <h4>DEX</h4>
+                                    <p id="dexpts"></p>
+                                </div> <!-- scores dexterity -->
+                                <div class="scores-constitution">
+                                    <h4>CON</h4>
+                                    <p id="conpts"></p>
+                                </div> <!-- scores constitution -->
+                                <div class="scores-intelligence">
+                                    <h4>INT</h4>
+                                    <p id="intpts"></p>
+                                </div> <!-- scores intelligence -->
+                                <div class="scores-wisdom">
+                                    <h4>WIS</h4>
+                                    <p id="wispts"></p>
+                                </div> <!-- scores wisdom -->
+                                <div class="scores-charisma">
+                                    <h4>CHA</h4>
+                                    <p id="chapts"></p>
+                                </div> <!-- scores charisma -->
+                            </div> <!-- scores -->
+                            <svg height="5" width="100%" class="tapered-rule">
+                                <polyline points="0,0 400,2.5 0,5"></polyline>
+                            </svg>
+                            <div id="properties-list"></div>
+                            <div id="challenge-rating-line" class="property-line last">
+                                <h4>Challenge</h4>
+                                <p id="challenge-rating"></p>
+                            </div> <!-- property line -->
+                        </div> <!-- top stats -->
+                        <svg height="5" width="100%" class="tapered-rule">
+                            <polyline points="0,0 400,2.5 0,5"></polyline>
+                        </svg>
+                        <div class="actions">
+                            <div id="traits-list-left"></div>
+                        </div> <!-- actions -->
+                    </div> <!-- section left -->
+                    <div class="section-right">
+                        <div class="actions">
+                            <div id="traits-list-right"></div>
+                        </div> <!-- actions -->
+                    </div> <!-- section right -->
+                    <hr class="orange-border bottom" />
+                </div>
+            </div> <!-- stat block -->
+
+            <div class="options">
+                <form>
+                    <label for="1col-input"><input id="1col-input" type="radio" name="columns-input" value="1col"
+                            checked onchange="UpdateBlockFromVariables()"> One Column</label>
+                    <label for="2col-input" style="margin-left: .5rem;"><input id="2col-input" type="radio"
+                            name="columns-input" value="2col" onchange="UpdateBlockFromVariables()"> Two Columns</label>
+                </form>
+                <button id="left-separator-button" type="button" onclick="UpdateBlockFromVariables(1)">&lt;&lt;</button>
+                <button type="button" onclick="UpdateBlockFromVariables()">Update Statblock</button>
+                <button id="right-separator-button" type="button" onclick="UpdateBlockFromVariables(-1)">>></button>
+                <button id="reset-separator-button" type="button" onclick="ResetSeparationPoint()" title="Reset column break to auto-balance">Auto</button>
+                <hr>
+                <table id="type-form">
+                    <tr>
+                        <td>
+                            <label for="name-input">Name: <br><input id="name-input" type="text"
+                                    value="Monster"></label>
+                        </td>
+                        <td>
+                            <label for="size-input">Size: <br>
+                                <select id="size-input">
+                                    <option value="tiny">Tiny</option>
+                                    <option value="small">Small</option>
+                                    <option value="medium" selected="selected">Medium</option>
+                                    <option value="large">Large</option>
+                                    <option value="huge">Huge</option>
+                                    <option value="gargantuan">Gargantuan</option>
+                                </select>
+                            </label>
+                        </td>
+                        <td>
+                            <label for="type-input">Type: <br>
+                                <select id="type-input" onchange="FormFunctions.ShowHideTypeOther()">
+                                    <option value="aberration">Aberration</option>
+                                    <option value="beast">Beast</option>
+                                    <option value="celestial">Celestial</option>
+                                    <option value="construct">Construct</option>
+                                    <option value="dragon">Dragon</option>
+                                    <option value="elemental">Elemental</option>
+                                    <option value="fey">Fey</option>
+                                    <option value="fiend">Fiend</option>
+                                    <option value="giant">Giant</option>
+                                    <option value="humanoid" selected>Humanoid</option>
+                                    <option value="monstrosity">Monstrosity</option>
+                                    <option value="ooze">Ooze</option>
+                                    <option value="plant">Plant</option>
+                                    <option value="undead">Undead</option>
+                                    <option value="*">Other</option>
+                                </select>
+                            </label>
+                            <div><label for="other-type-input" class="sr-only">Other type</label><input id="other-type-input" type="text" value="swarm of Tiny beasts" title="Other creature type"></div>
+                        </td>
+                        <td>
+                            <label for="tag-input">Tag: <br>
+                                <input id="tag-input" type="text" placeholder="e.g. humanoid" title="Creature tag"></label>
+                        </td>
+                        <td>
+                            <label for="alignment-input">Alignment: <br>
+                                <input id="alignment-input" type="text" value="any alignment"></label>
+                        </td>
+                    </tr>
+                </table>
+                <hr>
+                <table id="armor-hitdice-form">
+                    <tr>
+                        <td></td>
+                        <td>
+                            <div id="hitdice-input-prompt"><label for="hitdice-input">Hit Dice: <br><input type="number"
+                                        id="hitdice-input" min="1" max="99" value="5"></label></div>
+                            <div id="hp-text-input-prompt"><label for="hp-text-input">Hit Points:<br><input
+                                        id="hp-text-input" value="4 (1d8)"></label></div>
+                            <div id="custom-hp-box-prompt" class="box-note"><label for="custom-hp-input">(Custom HP:
+                                    <input id="custom-hp-input" type="checkbox"
+                                        onchange="FormFunctions.ShowHideCustomHP()">)</label></div>
+                        </td>
+                        <td>
+                            <label for="armor-input">Armor Type: <br>
+                                <select id="armor-input" onchange="FormFunctions.ShowHideOtherArmor()">
+                                    <option value="none" selected>None</option>
+                                    <option value="natural armor">Natural Armor</option>
+                                    <option value="mage armor">Mage Armor</option>
+                                    <option value="padded armor">Padded</option>
+                                    <option value="leather armor">Leather</option>
+                                    <option value="studded leather">Studded Leather</option>
+                                    <option value="hide armor">Hide</option>
+                                    <option value="chain shirt">Chain Shirt</option>
+                                    <option value="scale mail">Scale Mail</option>
+                                    <option value="breastplate">Breastplate</option>
+                                    <option value="half plate">Half Plate</option>
+                                    <option value="ring mail">Ring Mail</option>
+                                    <option value="chain mail">Chain Mail</option>
+                                    <option value="splint">Splint</option>
+                                    <option value="plate">Plate</option>
+                                    <option value="other">Other</option>
+                                </select></label>
+                            <div id="shield-box-note" class="box-note"><label for="shield-input">(Shield: <input
+                                        id="shield-input" type="checkbox">)</label></div>
+                        </td>
+                        <td colspan="2">
+                            <div id="natarmor-prompt"><label for="natarmor-input">Natural Armor Bonus:<br><input
+                                        type="number" id="natarmor-input" min="1" max="99" value="3"></label></div>
+                            <div id="otherarmor-prompt">
+                                <label for="otherarmor-input">Description: <input id="otherarmor-input" type="text"
+                                        value="10 (armor)"></label><br>
+                                <div id="otherarmor-box-note" class="box-note"><i>Use _ to italicize</i></div>
+                            </div>
+                        </td>
+                    </tr>
+                </table>
+                <br>
+                <table id="monster-speed-form">
+                    <tr>
+                        <td class="normal-speed-col"><label for="speed-input">Speed:<br><input type="number"
+                                    id="speed-input" min="0" max="995" step="5" value="30"> ft.</label></td>
+                        <td class="normal-speed-col"><label for="burrow-speed-input">Burrow Speed:<br><input
+                                    type="number" id="burrow-speed-input" min="0" max="995" step="5" value="0">
+                                ft.</label></td>
+                        <td class="normal-speed-col"><label for="climb-speed-input">Climb Speed:<br><input type="number"
+                                    id="climb-speed-input" min="0" max="995" step="5" value="0"> ft.</label></td>
+                        <td class="normal-speed-col">
+                            <label for="fly-speed-input">Fly Speed:<br><input type="number" id="fly-speed-input" min="0"
+                                    max="995" step="5" value="0" onchange="FormFunctions.ShowHideHoverBox()">
+                                ft.</label>
+                            <div id="hover-box-note" class="box-note"><label for="hover-input">(Hover: <input
+                                        type="checkbox" id="hover-input">)</label></div>
+                        </td>
+                        <td class="normal-speed-col"><label for="swim-speed-input">Swim Speed:<br><input type="number"
+                                    id="swim-speed-input" min="0" max="995" step="5" value="0"> ft.</label></td>
+                        <td colspan="5" class="custom-speed-col">
+                            <label for="custom-speed-prompt" style="width: 100%;">Speed: <input id="custom-speed-prompt"
+                                    type="text" value="30 ft."></label><br>
+                        </td>
+                        <td>
+                            <br>
+                            <div class="box-note">
+                                <label for="custom-speed-input">(Custom Speed: <input id="custom-speed-input"
+                                        type="checkbox" onchange="FormFunctions.ShowHideCustomSpeed()"> )</label>
+                            </div>
+                        </td>
+                    </tr>
+                </table>
+                <hr>
+                <table id="monster-stats-form">
+                    <tr>
+                        <td><label for="str-input">STR: <br><input type="number" id="str-input" min="1" max="99"
+                                    value="10" onchange="FormFunctions.ChangeBonus('str')"> (<span
+                                    id="strbonus"></span>)</label></td>
+                        <td><label for="dex-input">DEX: <br><input type="number" id="dex-input" min="1" max="99"
+                                    value="10" onchange="FormFunctions.ChangeBonus('dex')"> (<span
+                                    id="dexbonus"></span>)</label></td>
+                        <td><label for="con-input">CON: <br><input type="number" id="con-input" min="1" max="99"
+                                    value="10" onchange="FormFunctions.ChangeBonus('con')"> (<span
+                                    id="conbonus"></span>)</label></td>
+                        <td><label for="int-input">INT: <br><input type="number" id="int-input" min="1" max="99"
+                                    value="10" onchange="FormFunctions.ChangeBonus('int')"> (<span
+                                    id="intbonus"></span>)</label></td>
+                        <td><label for="wis-input">WIS: <br><input type="number" id="wis-input" min="1" max="99"
+                                    value="10" onchange="FormFunctions.ChangeBonus('wis')"> (<span
+                                    id="wisbonus"></span>)</label></td>
+                        <td><label for="cha-input">CHA: <br><input type="number" id="cha-input" min="1" max="99"
+                                    value="10" onchange="FormFunctions.ChangeBonus('cha')"> (<span
+                                    id="chabonus"></span>)</label></td>
+                    </tr>
+                </table>
+                <hr>
+                <table id="properties-lists-form">
+                    <tr>
+                        <td id="sthrows-form">
+                            <label for="sthrows-input">Saving Throws:</label><br>
+                            <select id="sthrows-input">
+                                <option value="str">Strength</option>
+                                <option value="dex">Dexterity</option>
+                                <option value="con">Constitution</option>
+                                <option value="int">Intelligence</option>
+                                <option value="wis">Wisdom</option>
+                                <option value="cha">Charisma</option>
+                            </select>
+                            <button type="button" onclick="InputFunctions.AddSthrowInput()">Proficient</button>
+                            <div id="sthrows-input-section">
+                                <ul id="sthrows-input-list" class="statblock-list"></ul>
+                            </div>
+                        </td>
+                        <td id="skills-form">
+                            <label for="skills-input">Skills:</label><br>
+                            <select id="skills-input">
+                                <option value="acrobatics">Acrobatics</option>
+                                <option value="animal Handling">Animal Handling</option>
+                                <option value="arcana">Arcana</option>
+                                <option value="athletics">Athletics</option>
+                                <option value="deception">Deception</option>
+                                <option value="history">History</option>
+                                <option value="insight">Insight</option>
+                                <option value="intimidation">Intimidation</option>
+                                <option value="investigation">Investigation</option>
+                                <option value="medicine">Medicine</option>
+                                <option value="nature">Nature</option>
+                                <option value="perception">Perception</option>
+                                <option value="performance">Performance</option>
+                                <option value="persuasion">Persuasion</option>
+                                <option value="religion">Religion</option>
+                                <option value="sleight of Hand">Sleight of Hand</option>
+                                <option value="stealth">Stealth</option>
+                                <option value="survival">Survival</option>
+                            </select>
+                            <button type="button" onclick="InputFunctions.AddSkillInput()">Proficient</button>
+                            <button type="button" onclick="InputFunctions.AddSkillInput(' (ex)')">Expert</button>
+                            <div id="skills-input-section">
+                                <ul id="skills-input-list" class="statblock-list"></ul>
+                            </div>
+                        </td>
+                        <td id="conditions-form">
+                            <label for="conditions-input">Condition Immunities: </label><br>
+                            <select id="conditions-input">
+                                <option value="blinded">Blinded</option>
+                                <option value="charmed">Charmed</option>
+                                <option value="deafened">Deafened</option>
+                                <option value="exhaustion">Exhaustion</option>
+                                <option value="frightened">Frightened</option>
+                                <option value="grappled">Grappled</option>
+                                <option value="incapacitated">Incapacitated</option>
+                                <option value="invisible">Invisible</option>
+                                <option value="paralyzed">Paralyzed</option>
+                                <option value="petrified">Petrified</option>
+                                <option value="poisoned">Poisoned</option>
+                                <option value="prone">Prone</option>
+                                <option value="restrained">Restrained</option>
+                                <option value="stunned">Stunned</option>
+                                <option value="unconscious">Unconscious</option>
+                            </select>
+                            <button type="button" onclick="InputFunctions.AddConditionInput()">Immune</button>
+                            <div id="conditions-input-section">
+                                <ul id="conditions-input-list" class="statblock-list"></ul>
+                            </div>
+                        </td>
+                    </tr>
+                </table>
+                <br>
+                <table>
+                    <tr>
+                        <td id="damagetypes-form">
+                            <label for="damagetypes-input">Damage Types:<br>
+                                <select id="damagetypes-input" onchange="FormFunctions.ShowHideDamageOther()">
+                                    <option value="acid">Acid</option>
+                                    <option value="bludgeoning">Bludgeoning</option>
+                                    <option value="cold">Cold</option>
+                                    <option value="fire">Fire</option>
+                                    <option value="force">Force</option>
+                                    <option value="lightning">Lightning</option>
+                                    <option value="necrotic">Necrotic</option>
+                                    <option value="piercing">Piercing</option>
+                                    <option value="poison">Poison</option>
+                                    <option value="psychic">Psychic</option>
+                                    <option value="radiant">Radiant</option>
+                                    <option value="slashing">Slashing</option>
+                                    <option value="thunder">Thunder</option>
+                                    <option value="bludgeoning, piercing, and slashing from nonmagical attacks">
+                                        Nonmagical Attacks</option>
+                                    <option
+                                        value="bludgeoning, piercing, and slashing from nonmagical attacks that aren't silvered">
+                                        Non-Silvered Attacks</option>
+                                    <option
+                                        value="bludgeoning, piercing, and slashing from nonmagical attacks that aren't adamantine">
+                                        Non-Adamantine Attacks</option>
+                                    <option value="*">Other</option>
+                                </select>
+                            </label>
+                            <div>
+                                <label for="other-damage-input">Other:</label>
+                                <input id="other-damage-input" type="text" value=""
+                                    placeholder="Specify damage type" title="Specify damage type when Other is selected">
+                            </div>
+                            <div>
+                                <button type="button"
+                                    onclick="InputFunctions.AddDamageTypeInput('v')">Vulnerable</button>
+                                <button type="button"
+                                    onclick="InputFunctions.AddDamageTypeInput('r')">Resistant</button>
+                                <button type="button" onclick="InputFunctions.AddDamageTypeInput('i')">Immune</button>
+                            </div>
+                            <div id="damage-input-section">
+                                <ul id="damage-input-list" class="statblock-list"></ul>
+                            </div>
+                        </td>
+                        <td id="languages-form">
+                            <label for="languages-input">Languages:<br>
+                                <select id="languages-input" onchange="FormFunctions.ShowHideLanguageOther()">
+                                    <option value="All">All</option>
+                                    <option value="Abyssal">Abyssal</option>
+                                    <option value="Aquan">Aquan</option>
+                                    <option value="Auran">Auran</option>
+                                    <option value="Celestial">Celestial</option>
+                                    <option value="Common">Common</option>
+                                    <option value="Deep Speech">Deep Speech</option>
+                                    <option value="Draconic">Draconic</option>
+                                    <option value="Dwarvish">Dwarvish</option>
+                                    <option value="Elvish">Elvish</option>
+                                    <option value="Giant">Giant</option>
+                                    <option value="Gnomish">Gnomish</option>
+                                    <option value="Goblin">Goblin</option>
+                                    <option value="Halfling">Halfling</option>
+                                    <option value="Ignan">Ignan</option>
+                                    <option value="Infernal">Infernal</option>
+                                    <option value="Orc">Orc</option>
+                                    <option value="Primordial">Primordial</option>
+                                    <option value="Sylvan">Sylvan</option>
+                                    <option value="Terran">Terran</option>
+                                    <option value="Undercommon">Undercommon</option>
+                                    <option value="*">Other</option>
+                                </select>
+                            </label>
+                            <label for="telepathy-input" style="margin-left: .5rem;">Telepathy:<br><input type="number"
+                                    id="telepathy-input" min="0" max="995" step="5" value="0"> ft.</label>
+                            <div>
+                                <label for="other-language-input" class="sr-only">Other language</label>
+                                <input id="other-language-input" type="text" value="" placeholder="e.g. Custom language" title="Other language name" aria-label="Other language">
+                            </div>
+                            <div>
+                                <button type="button" onclick="InputFunctions.AddLanguageInput(true)">Speaks</button>
+                                <button type="button"
+                                    onclick="InputFunctions.AddLanguageInput(false)">Understands</button> but
+                                <label for="understands-but-input" class="sr-only">Exception (e.g. can't speak)</label>
+                                <input id="understands-but-input" type="text" value="can't speak"
+                                    title="Exception for understands (e.g. can't speak)"
+                                    placeholder="e.g. can't speak">
+                            </div>
+                            <div id="languages-input-section">
+                                <ul id="languages-input-list" class="statblock-list"></ul>
+                            </div>
+                        </td>
+                    </tr>
+                </table>
+                <br>
+                <table id="senses-form">
+                    <tr>
+                        <td>
+                            <label for="blindsight-input">Blindsight: <input type="number" id="blindsight-input" min="0"
+                                    max="995" step="5" value="0" onchange="FormFunctions.ShowHideBlindBox()">
+                                ft.</label><br>
+                            <div id="blind-box-note" class="box-note"><label for="blindness-input">(Blind beyond: <input
+                                        type="checkbox" id="blindness-input">)</label></div>
+                        </td>
+                        <td><label for="darkvision-input">Darkvision: <input type="number" id="darkvision-input" min="0"
+                                    max="995" step="5" value="0"> ft.</label></td>
+                        <td><label for="tremorsense-input">Tremorsense: <input type="number" id="tremorsense-input"
+                                    min="0" max="995" step="5" value="0"> ft.</label></td>
+                        <td><label for="truesight-input">Truesight: <input type="number" id="truesight-input" min="0"
+                                    max="995" step="5" value="0"> ft.</label></td>
+                    </tr>
+                </table>
+                <br>
+                <div id="cr-form">
+                    <label for="cr-input">Challenge Rating:
+                        <select id="cr-input" onchange="InputFunctions.InputCR()"></select>
+                    </label>
+                    <br>
+                    <div id="prof-bonus"></div>
+                    <div id="custom-cr">
+                        <label for="custom-cr-input">CR Text: <input id="custom-cr-input" type="text" value="1 (200 XP)"
+                                placeholder="Leave blank to hide" style="width: 16rem;"></label>
+                        <br>
+                        <label for="custom-prof-input">Proficiency Bonus: <input type="number" id="custom-prof-input"
+                                min="-99" max="99" value="2"></label>
+                    </div>
+                    <br>
+                    <label for="initiative-bonus-input">Initiative Bonus: <input type="number" id="initiative-bonus-input"
+                            min="-99" max="99" placeholder="Auto"></label>
+                    <span id="initiative-bonus-auto" class="box-note"></span>
+                    <br>
+                </div>
+                <hr>
+                <table>
+                    <tr>
+
+                        <td>
+                            <label for="short-name-input" style="width: 100%; text-align: right;">Shortened
+                                Name:</label>
+                        </td>
+                        <td>
+                            <input id="short-name-input" type="text" value="" placeholder="None" style="width: 30%;">
+                            <div class="tooltip">?<span class="tooltiptext">This will replace [MON] in ability text,
+                                    unless left blank.</span>
+                            </div>
+                        </td>
+                    </tr>
+                    <tr>
+                        <td>
+                            <label for="plural-name-input" style="text-align: right; width: 100%;">Shortened Plural:</label>
+                        </td>
+                        <td>
+                            <input id="plural-name-input" type="text" value="" placeholder="None" style="width: 30%;">
+                            <div class="tooltip">?<span class="tooltiptext">This will replace [MONS] in ability
+                                    text, unless left blank.</span>
+                            </div>
+                        </td>
+                        </label>
+                    </tr>
+                </table>
+                <br>
+                <div>
+                    <label for="is-legendary-input"><b>Legendary Creature:</b> <input type="checkbox"
+                            id="is-legendary-input" onclick="FormFunctions.ShowHideLegendaryCreature()"></label>
+                </div>
+                <div id="legendary-actions-form">
+                    <br>
+                    <label for="is-mythic-input"><b>Mythic:</b> <input type="checkbox" id="is-mythic-input"
+                            onclick="FormFunctions.ShowHideMythicCreature()"></label>
+                    <label for="has-lair-input"><b>Lair:</b> <input type="checkbox" id="has-lair-input"
+                            onclick="FormFunctions.ShowHideLair()"></label>
+                    <label for="has-regional-input"><b>Regional:</b> <input type="checkbox" id="has-regional-input"
+                            onclick="FormFunctions.ShowHideRegional()"></label>
+                    <br><br>
+                    <b>Legendary Actions Description:</b>
+                    <div><label for="legendaries-descsection-input" style="width: 100%"><textarea
+                                id="legendaries-descsection-input" rows="4" aria-label="Legendary Actions Description"></textarea></label></div>
+                    <div><button type="button" onclick="InputFunctions.LegendaryDescriptionDefaultInput()">Reset to
+                            Default</button></div>
+                </div>
+                <div id="mythic-actions-form">
+                    <br>
+                    <b>Mythic Actions Description:</b>
+                    <div><label for="mythic-descsection-input" style="width: 100%"><textarea
+                                id="mythic-descsection-input" rows="4" aria-label="Mythic Actions Description"></textarea></label></div>
+                    <div><button type="button" onclick="InputFunctions.MythicDescriptionDefaultInput()">Reset to
+                            Default</button></div>
+                </div>
+                <div id="lair-actions-form">
+                    <br>
+                    <b>Lair Actions Description:</b>
+                    <div><label for="lair-descsection-input" style="width: 100%"><textarea id="lair-descsection-input"
+                                rows="4" aria-label="Lair Actions Description"></textarea></label></div>
+                    <b>Lair Actions End Note Description:</b>
+                    <div><label for="lair-end-descsection-input" style="width: 100%"><textarea
+                                id="lair-end-descsection-input" rows="4" aria-label="Lair Actions End Note Description"></textarea></label></div>
+                    <div><button type="button" onclick="InputFunctions.LairDescriptionDefaultInput()">Reset to
+                            Default</button></div>
+                </div>
+                <div id="regional-actions-form">
+                    <br>
+                    <b>Regional Effects Description:</b>
+                    <div><label for="regional-descsection-input" style="width: 100%"><textarea
+                                id="regional-descsection-input" rows="4" aria-label="Regional Effects Description"></textarea></label></div>
+                    <b>Regional Effects End Note Description:</b>
+                    <div><label for="regional-end-descsection-input" style="width: 100%"><textarea
+                                id="regional-end-descsection-input" rows="4" aria-label="Regional Effects End Note Description"></textarea></label></div>
+                    <div><button type="button" onclick="InputFunctions.RegionalDescriptionDefaultInput()">Reset to
+                            Default</button></div>
+                </div>
+                <br>
+                <b>Traits:</b>
+                <div><label for="abilities-name-input" style="width: 100%;">Name: <input id="abilities-name-input"
+                            type="text" value="" placeholder="e.g. Fey Ancestry" title="Trait name" style="margin-right: 40px; width: 30%;"></label></div>
+                <div><textarea id="abilities-desc-input" style="height: 10em;" aria-label="Trait description"></textarea></div>
+                <div>
+                    <button type="button" id="add-ability-button"
+                        onclick="InputFunctions.AddAbilityInput('abilities')">Add Trait</button>
+                    <button type="button" id="add-action-button"
+                        onclick="InputFunctions.AddAbilityInput('actions')">Add Action</button>
+                    <button type="button" id="add-bonus-action-button"
+                        onclick="InputFunctions.AddAbilityInput('bonusActions')">Add Bonus Action</button>
+                    <button type="button" id="add-reaction-button"
+                        onclick="InputFunctions.AddAbilityInput('reactions')">Add Reaction</button>
+                    <button type="button" id="add-legendary-button"
+                        onclick="InputFunctions.AddAbilityInput('legendaries')">Add Legendary Action</button>
+                    <button type="button" id="add-mythic-button"
+                        onclick="InputFunctions.AddAbilityInput('mythics')">Add Mythic Action</button>
+                    <button type="button" id="add-lair-button"
+                        onclick="InputFunctions.AddAbilityInput('lairs')">Add Lair Action</button>
+                    <button type="button" id="add-regional-button"
+                        onclick="InputFunctions.AddAbilityInput('regionals')">Add Regional Effect</button>
+                </div>
+                <div>
+                    <label for="common-ability-input" class="sr-only">Preset ability</label><select id="common-ability-input" title="Preset ability to insert" aria-label="Preset ability"></select>
+                    <button type="button" id="add-common-ability-button"
+                        onclick="InputFunctions.AddCommonAbilityInput()">Use Preset</button>
+                </div>
+                <div>
+                    <label for="format-helper-checkbox">Show Formatting &amp; Roll Help: <input type="checkbox"
+                            id="format-helper-checkbox" onclick="FormFunctions.ShowHideFormatHelper()"></label>
+                </div>
+                <div id="format-helper" style="text-align: left; padding: 0 2rem;">
+                    <br>
+                    <div>Use _ to italicize and ** to bold. For Spellcasting lists, use > to reverse-indent.</div>
+                    <br>
+                    <div><b>[MON]</b>: Shows the monster's name.</div>
+                    <div><b>[CHA]</b>: Shows the monster's charisma modifier.</div>
+                    <div><b>[3D6]</b>: Computes 3d6.</div>
+                    <div><b>[STR ATK]</b>: Calculates the modifier to the monster's attack roll for a strength-based
+                        attack.</div>
+                    <div><b>[DEX 2D8]</b>: Calculates the damage roll for a dexterity-based attack with damage dice 2d8.
+                    </div>
+                    <div><b>[WIS SAVE]</b>: Calculates the save DC vs the monster's wisdom.</div>
+                    <div><b>[3D6 + 1], [STR ATK - 2], [WIS SAVE + 3]</b>: Adds a modifier to the given values.</div>
+                    <br>
+                    <div><b>Clickable rolls</b> appear after you add the trait and click Update Statblock.</div>
+                    <div>Attack: write <b>[STR ATK] to hit</b>, or <b>Attack Roll: [STR ATK]</b>. Click the bonus to roll a d20.</div>
+                    <div>Damage: <b>[STR 2D6]</b> renders as <b>7 (2d6 + 3)</b>. Click the dice in parentheses. Dice written without parentheses do not roll.</div>
+                    <div>Two damage rolls joined by the word <b>plus</b> also get a <b>total</b> button that rolls both.</div>
+                    <div>Recharge: put <b>Recharge 5–6</b> or <b>Recharge 6</b> in the name. “Recharges after a rest” stays plain text.</div>
+                    <br>
+                    <div>Example name: <b>Claw (Recharge 5–6)</b></div>
+                    <div>Example text: Melee Weapon Attack: [STR ATK] to hit, reach 5 ft., one target. Hit: [STR 2D6] slashing damage plus [1D6] fire damage.</div>
+                    <br>
+                </div>
+                <div style="text-align: left; min-height: 5rem;">
+                    <div id="abilities-input-section"><b>Traits:</b><br>
+                        <ul id="abilities-input-list" class="statblock-list"></ul>
+                    </div>
+                    <div id="actions-input-section"><b>Actions:</b><br>
+                        <ul id="actions-input-list" class="statblock-list"></ul>
+                    </div>
+                    <div id="bonusActions-input-section"><b>Bonus Actions:</b><br>
+                        <ul id="bonusActions-input-list" class="statblock-list"></ul>
+                    </div>
+                    <div id="reactions-input-section"><b>Reactions:</b><br>
+                        <ul id="reactions-input-list" class="statblock-list"></ul>
+                    </div>
+                    <div id="legendaries-input-section"><b>Legendary Actions:</b><br>
+                        <ul id="legendaries-input-list" class="statblock-list"></ul>
+                    </div>
+                    <div id="mythic-input-section"><b>Mythic Actions:</b><br>
+                        <ul id="mythics-input-list" class="statblock-list"></ul>
+                    </div>
+                    <div id="lairs-input-section"><b>Lair Actions:</b><br>
+                        <ul id="lairs-input-list" class="statblock-list"></ul>
+                    </div>
+                    <div id="regionals-input-section"><b>Regional Effects:</b><br>
+                        <ul id="regionals-input-list" class="statblock-list"></ul>
+                    </div>
+                </div>
+                <br>
+            </div>
+            <div class="footer">
+                <a href="https://github.com/Tetra-cube/Tetra-cube.github.io">Original Project</a>
+                <span style="margin: 0 0.5rem;">|</span>
+                <button type="button" class="btn btn-link p-0 border-0 align-baseline" data-toggle="modal" data-target="#ai-monster-instructions-modal">AI: Convert image, markdown, or identity JSON to .monster file</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Manage custom presets modal (localStorage only) -->
+    <div class="modal fade" id="manage-presets-modal" tabindex="-1" aria-labelledby="manage-presets-title" aria-hidden="true">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="manage-presets-title">Manage custom presets</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <p class="text-muted small">Only presets you added in this browser are listed. To change file-based presets, edit <code>js/JSON/custom-monsters.json</code>.</p>
+                    <div id="manage-presets-list"></div>
+                    <p id="manage-presets-empty" class="text-muted small mb-0" style="display: none;">No custom presets in this browser.</p>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Paste JSON to load .monster file -->
+    <div class="modal fade" id="paste-json-modal" tabindex="-1" aria-labelledby="paste-json-title" aria-hidden="true">
+        <div class="modal-dialog modal-lg">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="paste-json-title">Paste JSON to load</h5>
+                    <button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button>
+                </div>
+                <div class="modal-body">
+                    <p class="text-muted small mb-2">Paste a .monster JSON block or a Cast Viewer <code>cast-identity/v1</code> object, then click Load.</p>
+                    <textarea id="paste-json-input" class="form-control font-monospace small" rows="18" style="font-size: 0.8rem;" aria-label="Monster JSON"></textarea>
+                    <div id="paste-json-error" class="text-danger small mt-2" role="alert" style="display: none;"></div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-primary" onclick="TryLoadFromPaste()">Load</button>
+                    <button type="button" class="btn btn-secondary" data-dismiss="modal">Close</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Pick a cast member when a whole cast file is pasted -->
+    <div class="modal fade" id="identity-picker-modal" tabindex="-1" aria-labelledby="identity-picker-title" aria-hidden="true">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="identity-picker-title">Load which cast member?</h5>
+                    <button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button>
+                </div>
+                <div class="modal-body">
+                    <p class="text-muted small mb-2">This file has more than one identity. Combat-capable entries are listed first when possible.</p>
+                    <div id="identity-picker-list"></div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-dismiss="modal">Cancel</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- AI instructions: image/markdown to .monster file -->
+    <div class="modal fade" id="ai-monster-instructions-modal" tabindex="-1" aria-labelledby="ai-monster-instructions-title" aria-hidden="true">
+        <div class="modal-dialog modal-lg">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="ai-monster-instructions-title">Instructions for AI: Image, markdown, or identity JSON to .monster file</h5>
+                    <button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button>
+                </div>
+                <div class="modal-body">
+                    <p class="text-muted small mb-2">Copy the prompt below into your AI chat. Then paste a Cast Viewer identity JSON, upload a stat-block image, or a .md file so the AI can emit a .monster file.</p>
+                    <textarea id="ai-monster-instructions-text" readonly class="form-control font-monospace small" rows="18" style="font-size: 0.8rem; white-space: pre;"></textarea>
+                    <button type="button" class="btn btn-secondary btn-sm mt-2" onclick="var t=document.getElementById('ai-monster-instructions-text'); t.select(); t.setSelectionRange(0,99999); navigator.clipboard.writeText(t.value);">Copy prompt</button>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-dismiss="modal">Close</button>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div id="hp-tracker" class="hp-tracker" data-state="hidden">
+        <button type="button" id="hp-tracker-tab" class="hp-tracker-tab" data-action="show" aria-label="Show HP tracker" title="HP tracker">
+            <i class="bi bi-heart-pulse" aria-hidden="true"></i>
+        </button>
+        <div id="hp-tracker-panel" class="hp-tracker-panel">
+            <div id="hp-tracker-list" class="hp-tracker-list"></div>
+            <p id="hp-tracker-empty" class="hp-tracker-empty" hidden>No creatures tracked</p>
+            <div class="hp-tracker-controls">
+                <button type="button" id="hp-tracker-minimize" class="hp-tracker-ctrl hp-tracker-minimize" data-action="minimize" aria-label="Minimize HP tracker" title="Minimize">
+                    <i class="bi bi-chevron-down" aria-hidden="true"></i>
+                </button>
+                <button type="button" id="hp-tracker-expand" class="hp-tracker-ctrl hp-tracker-expand" data-action="expand" aria-label="Expand HP tracker" title="Expand tracker">
+                    <i class="bi bi-chevron-up" aria-hidden="true"></i>
+                </button>
+                <button type="button" id="hp-tracker-clear" class="hp-tracker-ctrl hp-tracker-clear" data-action="clear" aria-label="Clear all tracked creatures" title="Clear all">
+                    Clear all <i class="bi bi-x-lg" aria-hidden="true"></i>
+                </button>
+            </div>
+        </div>
+    </div>
+    <div id="dice-log" class="dice-log" data-state="hidden">
+        <div id="dice-log-live" class="dice-log-live" aria-live="polite" aria-atomic="true"></div>
+        <button type="button" id="dice-log-tab" class="dice-log-tab" data-action="show" aria-label="Show dice log" title="Dice log">
+            <i class="bi bi-dice-5" aria-hidden="true"></i>
+        </button>
+        <div id="dice-log-panel" class="dice-log-panel">
+            <div id="dice-log-list" class="dice-log-list"></div>
+            <p id="dice-log-empty" class="dice-log-empty" hidden>No rolls yet</p>
+            <div class="dice-log-controls">
+                <button type="button" id="dice-log-minimize" class="dice-log-ctrl dice-log-minimize" data-action="minimize" aria-label="Minimize dice log" title="Minimize">
+                    <i class="bi bi-chevron-down" aria-hidden="true"></i>
+                </button>
+                <button type="button" id="dice-log-expand" class="dice-log-ctrl dice-log-expand" data-action="expand" aria-label="Expand dice log" title="Expand log">
+                    <i class="bi bi-chevron-up" aria-hidden="true"></i>
+                </button>
+                <button type="button" id="dice-log-clear" class="dice-log-ctrl dice-log-clear" data-action="clear" aria-label="Clear all rolls" title="Clear all">
+                    Clear all <i class="bi bi-x-lg" aria-hidden="true"></i>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <div class="modal fade" id="hp-adjust-modal" tabindex="-1" aria-labelledby="hp-adjust-title" aria-hidden="true">
+        <div class="modal-dialog modal-sm">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="hp-adjust-title">Damage</h5>
+                    <button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button>
+                </div>
+                <div class="modal-body">
+                    <label for="hp-adjust-amount">Amount</label>
+                    <input type="number" id="hp-adjust-amount" class="form-control" min="1" step="1" value="1" />
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-dismiss="modal">Cancel</button>
+                    <button type="button" class="btn btn-primary" id="hp-adjust-confirm">Adjust</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="modal fade" id="hp-history-modal" tabindex="-1" aria-labelledby="hp-history-title" aria-hidden="true">
+        <div class="modal-dialog modal-sm">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="hp-history-title">History</h5>
+                    <button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button>
+                </div>
+                <div class="modal-body">
+                    <div id="hp-history-list" class="hp-history-list"></div>
+                    <p id="hp-history-empty" class="hp-history-empty" hidden>No changes yet</p>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-dismiss="modal">Close</button>
+                    <button type="button" class="btn btn-primary" id="hp-history-undo">Undo last</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="modal fade" id="spell-detail-modal" tabindex="-1" aria-labelledby="spell-detail-title" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="spell-detail-title">Spell</h5>
+                    <button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button>
+                </div>
+                <div class="modal-body" id="spell-detail-body"></div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-primary" id="spell-detail-spend" hidden>Spend slot</button>
+                    <button type="button" class="btn btn-secondary" data-dismiss="modal">Close</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        (function () {
+            var instructions = "TASK: Produce a single JSON object that is a valid .monster file for Statblock Forge.\n\nINPUT (one of):\n1) An image or markdown/text of a finished stat block → transcribe it.\n2) A cast-identity/v1 JSON object (from Adventure Forge Cast Viewer) → invent missing mechanics to fit rank/cr. Never contradict fixed, fixedText, or flags. Do not copy identity keys (schema, kind, rank, role, combatRole, look, base, ref, clone, fixed, fixedText, flags, edition) onto the output. Story role is flavor only — use combatRole if set, otherwise invent from kind + rank + base/cr. look may theme attacks and gear; do not add an Appearance trait. ref is a human pointer, never a monster id. base \"custom\" or \"none\" means invent, do not clone. flags no-legendary forbids legendary actions. rank is minion|standard|lieutenant|boss (lieutenant uses elite action-economy). Output .monster only.\n\nOUTPUT: Emit only valid JSON (no markdown code fence, no extra prose). The user will save it with a .monster extension and load it in the generator.\n\nSCHEMA: The JSON must match this shape. All keys must be present.\n\nTop-level (strings unless noted): name, size, type, tag, alignment, armorName, otherArmorDesc, hpText, speedDesc, customCr, legendariesDescription, lairDescription, lairDescriptionEnd, mythicDescription, regionalDescription, regionalDescriptionEnd, understandsBut, shortName, pluralName.\nNumbers: hitDice, shieldBonus, natArmorBonus, speed, burrowSpeed, climbSpeed, flySpeed, swimSpeed, strPoints, dexPoints, conPoints, intPoints, wisPoints, chaPoints, blindsight, darkvision, tremorsense, truesight, telepathy, cr, customProf, initiativeBonus (or null), separationPoint (or null). If the source prints Initiative +N (score), set initiativeBonus to N. Omit or null to auto: 2014 DEX modifier, 2024 DEX + proficiency.\nBooleans: hover, customHP, customSpeed, blind, isLegendary, isLair, isMythic, isRegional, doubleColumns.\n\nArrays (each element is an object):\n- properties, abilities, actions, bonusActions, reactions, legendaries, mythics, lairs, regionals: { \"name\": \"...\", \"desc\": \"...\" } (optional: \"note\")\n- languages: { \"name\": \"...\" } (optional: \"speaks\" boolean)\n- sthrows: { \"name\": \"str\"|\"dex\"|\"con\"|\"int\"|\"wis\"|\"cha\", \"order\": 0..5 }\n- skills: { \"name\": \"skill name\", \"stat\": \"str\"|\"dex\"|\"con\"|\"int\"|\"wis\"|\"cha\" } (optional: \"note\")\n- damagetypes, specialdamage: { \"name\": \"damage type\", \"note\": \"\", \"type\": \"v\"|\"r\"|\"i\" } (v=vulnerable, r=resistant, i=immune)\n- conditions: { \"name\": \"condition name\" }\n\nALLOWED VALUES:\n- size: tiny, small, medium, large, huge, gargantuan\n- type: aberration, beast, celestial, construct, dragon, elemental, fey, fiend, giant, humanoid, monstrosity, ooze, plant, undead\n- armorName (required; never empty): none, natural armor, mage armor, padded armor, leather armor, studded leather, hide armor, chain shirt, scale mail, breastplate, half plate, ring mail, chain mail, splint, plate, other\n\nARMOR CLASS (important):\n- armorName must always be one of the allowed values above. Never use \"\" or omit it.\n- Use a named armor type when the stat block parenthetical matches (e.g. \"leather armor\", not \"leather\").\n- shieldBonus: 1 if the stat block lists a shield, otherwise 0.\n- natArmorBonus: bonus beyond 10 + DEX mod + shield when armorName is \"natural armor\" (e.g. AC 15 with DEX +2 and no shield → natArmorBonus 3).\n- otherArmorDesc is only read when armorName is \"other\". Set it to the full Armor Class line as printed (e.g. \"13\", \"15 (natural armor)\", \"17 (half plate, shield)\"). Do not put AC only in otherArmorDesc with armorName empty.\n- AC with no parenthetical and equal to 10 + DEX modifier: armorName \"none\", otherArmorDesc \"10 (armor)\".\n- AC with no parenthetical but not equal to 10 + DEX (unusual fixed AC): armorName \"other\", otherArmorDesc set to the number only (e.g. \"13\").\n- AC with a parenthetical that is not a standard armor type: armorName \"other\", otherArmorDesc set to the full line (e.g. \"15 (natural armor)\").\n\nCOLUMNS (important):\n- doubleColumns: true if the source layout is two columns OR the creature is long (many traits/actions, legendary, lair, mythic, or regional). Otherwise false.\n- separationPoint: how many trait/action blocks go in the LEFT column before the rest go RIGHT. Do NOT default this to 1 — that leaves the left column nearly empty and the right overloaded.\n- Prefer \"separationPoint\": null so the generator auto-balances columns on load.\n- If you must set a number, use roughly half the trait count: floor((abilities + actions + bonusActions + reactions - 1 + legendaryItems + mythicItems + lairItems + regionalItems) / 2), where each *Items count is included only when that section is enabled (isLegendary / isMythic / isLair / isRegional), using array length or 1 if the array is empty but the section is on.\n\nEXAMPLE (minimal):\n{\"name\":\"Goblin\",\"size\":\"small\",\"type\":\"humanoid\",\"tag\":\"\",\"alignment\":\"neutral evil\",\"hitDice\":2,\"armorName\":\"leather armor\",\"shieldBonus\":1,\"natArmorBonus\":0,\"otherArmorDesc\":\"10 (armor)\",\"speed\":30,\"burrowSpeed\":0,\"climbSpeed\":0,\"flySpeed\":0,\"hover\":false,\"swimSpeed\":0,\"customHP\":false,\"customSpeed\":false,\"hpText\":\"7 (2d6)\",\"speedDesc\":\"30 ft.\",\"strPoints\":8,\"dexPoints\":14,\"conPoints\":10,\"intPoints\":10,\"wisPoints\":8,\"chaPoints\":8,\"blindsight\":0,\"blind\":false,\"darkvision\":60,\"tremorsense\":0,\"truesight\":0,\"telepathy\":0,\"cr\":0.25,\"customCr\":\"\",\"customProf\":2,\"isLegendary\":false,\"legendariesDescription\":\"\",\"isLair\":false,\"lairDescription\":\"\",\"lairDescriptionEnd\":\"\",\"isMythic\":false,\"mythicDescription\":\"\",\"isRegional\":false,\"regionalDescription\":\"\",\"regionalDescriptionEnd\":\"\",\"properties\":[],\"abilities\":[{\"name\":\"Nimble Escape\",\"desc\":\"The goblin can take the Disengage or Hide action as a bonus action on each of its turns.\"}],\"actions\":[{\"name\":\"Scimitar\",\"desc\":\"Melee Weapon Attack: +4 to hit, reach 5 ft., one target. Hit: 5 (1d6 + 2) slashing damage.\"}],\"bonusActions\":[],\"reactions\":[],\"legendaries\":[],\"mythics\":[],\"lairs\":[],\"regionals\":[],\"sthrows\":[],\"skills\":[{\"name\":\"stealth\",\"stat\":\"dex\"}],\"damagetypes\":[],\"specialdamage\":[],\"conditions\":[],\"languages\":[{\"name\":\"Common\"},{\"name\":\"Goblin\"}],\"understandsBut\":\"\",\"shortName\":\"\",\"pluralName\":\"\",\"doubleColumns\":false,\"separationPoint\":null}";
+            document.getElementById("ai-monster-instructions-text").value = instructions;
+        })();
+        // Sync aria-hidden with modal visibility so focused modal content is not hidden from assistive tech
+        (function () {
+            var $modals = $("#paste-json-modal, #ai-monster-instructions-modal, #manage-presets-modal, #hp-adjust-modal, #hp-history-modal, #spell-detail-modal, #identity-picker-modal");
+            $modals.on("show.bs.modal", function () { this.setAttribute("aria-hidden", "false"); });
+            $modals.on("hidden.bs.modal", function () { this.setAttribute("aria-hidden", "true"); });
+        })();
+    </script>
+</body>
+
+</html>
