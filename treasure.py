@@ -658,35 +658,46 @@ STATUSES = {'handled': 'Handled', 'identified': 'Identified', 'attuned': 'Attune
 
 
 def journal(events):
-    rows, handled = {}, set()
+    # held is the status an item had while the party held it, so moving it back by correction restores it.
+    rows, handled, held = {}, set(), {}
     for reveal, message_id in history(events):
-        row = rows.setdefault(reveal['itemId'], {
-            'id': reveal['itemId'], 'number': reveal.get('number'), 'details': [], 'status': 'Seen',
+        item_id, stage = reveal['itemId'], stage_name(reveal['key'])
+        row = rows.setdefault(item_id, {
+            'id': item_id, 'number': reveal.get('number'), 'details': [], 'status': 'Seen',
         })
         row['details'].append({'text': reveal['text'], 'messageId': message_id})
         if name := (reveal.get('identification') or {}).get('name'):
             row['identifiedName'] = name
-        status = STATUSES.get(stage_name(reveal['key']))
-        if stage_name(reveal['key']) == 'taken' and row['status'] == 'Left behind':
+        status = STATUSES.get(stage)
+        if stage == 'taken' and row['status'] == 'Left behind':
             status = 'Handled'
-        if stage_name(reveal['key']) == 'corrected':
+        if stage == 'corrected':
             row['details'][-1]['correction'] = {key: reveal.get(key) for key in
                                                 ('place', 'playerId', 'playerName', 'character', 'beat', 'createdAt')}
-            status = correction_status(reveal['place'], row['status'], reveal['itemId'] in handled)
-        if stage_name(reveal['key']) == 'handled':
-            handled.add(reveal['itemId'])
+            status = correction_status(reveal['place'], row['status'], held.get(item_id),
+                                       item_id in handled)
+        if stage == 'handled':
+            handled.add(item_id)
+        if stage in ('dropped', 'parted'):
+            # Leaving the item or parting with it really ends attunement, so it cannot come back.
+            held[item_id] = 'Identified' if row.get('identifiedName') else None
         row['revision'] = len(row['details'])
         if status:
             row['status'] = status
+        if row['status'] in ('Handled', 'Identified', 'Attuned'):
+            held[item_id] = row['status']
     return list(rows.values())
 
 
-def correction_status(place, status, handled):
-    """The Journal status after a location correction; identified or attuned items keep theirs."""
+def correction_status(place, status, held, handled):
+    """The Journal status after a location correction; identified or attuned items keep theirs.
+
+    Moving an item back to the party restores the status it had while held, so a correction that
+    undoes a mistaken one also undoes its effect on the Journal."""
     if type(place) is int:
         return 'Left behind'
     if status in ('Left behind', 'Gone'):
-        return 'Handled' if handled else 'Carried'
+        return held or ('Handled' if handled else 'Carried')
     return 'Carried' if status == 'Seen' else None
 
 

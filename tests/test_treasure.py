@@ -699,3 +699,28 @@ class LootCorrectionTest(unittest.TestCase):
         context = ai.build_context(self.api(path), self.path)
         self.assertIn('carried by the party', str(context['learnedLoot']['dagger']))
         self.assertFalse(any('Location corrected' in (m['body'] or '') for m in state['messages']))
+
+
+class CorrectionJournalTest(unittest.TestCase):
+    def test_undoing_a_correction_restores_the_status_held_before_it(self):
+        def loot(*reveals):
+            return {'kind': treasure.EVENT, 'body': json.dumps({'messageId': 1, 'reveals': [
+                {'itemId': 'cloak', 'key': key, 'text': f'Cloak. {key}.', **extra} for key, extra in reveals]})}
+
+        def corrected(key, place):
+            return {'kind': treasure.CORRECTION_EVENT, 'body': json.dumps({
+                'itemId': 'cloak', 'key': key, 'text': f'Cloak. {place}.', 'place': place, 'sourceMessageId': 1})}
+
+        held = [loot(('seen', {}), ('handled', {}), ('identified', {'identification': {'name': 'Cloak of Elvenkind'}}),
+                     ('attuned', {'attunedBy': 'p1'}))]
+        status = lambda events: treasure.journal(events)[0]['status']
+        self.assertEqual(status(held), 'Attuned')
+        mistaken = held + [corrected('corrected', 2)]
+        self.assertEqual(status(mistaken), 'Left behind')
+        undone = mistaken + [corrected('corrected-2', 'carried')]
+        self.assertEqual(status(undone), 'Attuned')
+        self.assertEqual(treasure.recorded(undone)[0], {'cloak': 'p1'})
+        # A drop the AI-DM recorded really ends attunement, so a correction brings back only the identity.
+        dropped = held + [loot(('dropped', {'room': 2})), corrected('corrected', 'carried')]
+        self.assertEqual(status(dropped), 'Identified')
+        self.assertEqual(treasure.recorded(dropped)[0], {})
