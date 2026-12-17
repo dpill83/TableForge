@@ -183,6 +183,22 @@ test('pressing a token hands it the keyboard, and a press elsewhere takes it bac
   assert.equal(page.activeElement,field);
 });
 
+test('starting a drawing hands keyboard focus from the tool button to the map stage',()=>{
+  const toolButton={},page={activeElement:toolButton};
+  const stage={
+    setPointerCapture(){},
+    focus(options){assert.deepEqual(options,{preventScroll:true});page.activeElement=this;},
+  };
+  const at={x:0.5,y:0.5};
+  const view=Object.assign(Object.create(TableMapView.prototype),{
+    stage,drawing:true,pointers:new Map(),ready:()=>true,local:()=>at,pointAt:point=>point,
+    onSketch(){assert.equal(page.activeElement,stage);},
+  });
+  view.pointerDown({pointerId:1,button:0,preventDefault(){}});
+  assert.equal(page.activeElement,stage);
+  assert.deepEqual(view.sketch,{from:at,to:at});
+});
+
 test('an attached area outline selects its handle and can still be used to pan the map',()=>{
   const area={id:'area'},token={id:'dragon',position:{x:0.5,y:0.5},element:{classList:{add(){},remove(){}}}};
   const outline={closest:()=>({dataset:{mapArea:'area'}})};

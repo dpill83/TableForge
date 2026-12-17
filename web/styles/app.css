@@ -1517,26 +1517,64 @@ a.btn{text-decoration:none;display:inline-flex;align-items:center}
 .map-empty.hidden{display:none}
 .map-status{min-height:28px;padding:5px 10px;font-size:12px;color:var(--muted);border-top:1px solid var(--border)}
 .map-status.error{color:#f0a3a3}
-/* Map view: the table map holds the center and chat is a narrow column beside it.
-   The composer stays along the bottom, under both. */
+/* Docked map and chat share the space above the composer. */
 .view-toggle{flex:none;white-space:nowrap}
 .view-toggle.unread{border-color:var(--accent);color:#f1d9b4}
-.workarea.map-view{--chat-w:clamp(300px,28vw,420px);grid-template-columns:var(--sidebar-w) minmax(0,1fr) var(--chat-w)}
-.workarea.map-view .map-panel{grid-column:2;grid-row:1;border-left:0}
-.workarea.map-view .main-chat{grid-column:3;grid-row:1;border-left:1px solid var(--border)}
-.workarea.map-view .composer-wrap{grid-column:2/-1}
-.workarea.map-view .feed{padding-left:10px;padding-right:10px}
-/* Put away without changing width, so the reading position survives. */
-.workarea.map-view.chat-collapsed{--chat-w:0px}
-.workarea.map-view.chat-collapsed .main-chat{width:360px;justify-self:end;visibility:hidden;border-left:0}
-.workarea.map-view.tool-open .map-panel{visibility:hidden}
-.workarea.map-view.tool-open .main-chat{grid-column:2/-1;width:auto;justify-self:stretch;visibility:visible;z-index:10}
+.workarea.map-view:not(.map-floating){
+  --chat-w:clamp(var(--split-chat-min),var(--split-chat-width,clamp(300px,28vw,420px)),calc(100% - var(--sidebar-w) - var(--split-map-min)));
+  grid-template-columns:var(--sidebar-w) minmax(0,1fr) var(--chat-w)
+}
+.map-view:not(.map-floating) .map-panel{grid-column:2;grid-row:1;border-left:0}
+.map-view:not(.map-floating) .main-chat{grid-column:3;border-left:1px solid var(--border)}
+.map-view:not(.map-floating) .composer-wrap{grid-column:2/-1}
+.map-view:not(.map-floating) .feed{padding-left:10px;padding-right:10px}
+.map-view.chat-collapsed:not(.map-floating){grid-template-columns:var(--sidebar-w) minmax(0,1fr) 0px}
+.map-view.chat-collapsed:not(.map-floating) .main-chat{width:360px;justify-self:end;visibility:hidden;border-left:0}
+.map-view.tool-open .map-panel{visibility:hidden}
+.map-view.tool-open:not(.map-floating) .main-chat{grid-column:2/-1;width:auto;justify-self:stretch;visibility:visible;z-index:10}
+.map-chat-resize{
+  position:absolute;grid-column:3;grid-row:1/2;top:0;bottom:0;left:-6px;z-index:11;
+  width:12px;cursor:col-resize;touch-action:none
+}
+.map-chat-resize::after{
+  content:"";position:absolute;top:50%;left:4px;width:4px;height:32px;transform:translateY(-50%);
+  border-radius:4px;background:#697380
+}
+.map-chat-resize:focus-visible{outline:none}
+.map-chat-resize:hover::after,.map-chat-resize:focus-visible::after,.map-chat-resize.active::after{background:var(--accent)}
+.map-window-bar,.map-window-resize{display:none}
+.map-floating .map-panel{
+  position:absolute;grid-area:auto;z-index:13;left:var(--map-window-x,0px);top:var(--map-window-y,0px);
+  width:var(--map-window-w,100%);height:var(--map-window-h,100%);overflow:hidden;
+  grid-template-rows:auto minmax(0,1fr) auto;border:1px solid var(--border2);border-radius:12px;box-shadow:var(--shadow)
+}
+.map-floating .map-panel > :is(.map-stage,.turn-panel,.map-rail,.map-options,.map-selection,.map-draw-hint){grid-row:2}
+.map-floating .map-status{grid-row:3;padding-right:30px}
+.map-floating .map-window-bar{
+  grid-row:1;grid-column:1;display:flex;align-items:center;gap:6px;padding:0 6px;min-width:0;
+  background:#171c23;border-bottom:1px solid var(--border2)
+}
+.map-window-title{
+  flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  padding:8px 4px;font-weight:700;font-size:13px;cursor:grab;touch-action:none;user-select:none
+}
+.map-window-title.active{cursor:grabbing}
+.map-window-close,.map-window-resize{border:0;background:transparent;color:var(--muted)}
+.map-window-close{font:inherit;font-size:21px;cursor:pointer;padding:1px 6px}
+.map-window-close:hover,.map-window-close:focus-visible,.map-window-resize:hover,.map-window-resize:focus-visible{color:var(--text)}
+.map-floating .map-window-resize{
+  display:grid;place-items:center;position:absolute;z-index:8;right:0;bottom:0;width:26px;height:26px;
+  cursor:nwse-resize;touch-action:none
+}
+.map-window-resize::before{
+  content:"";width:8px;height:8px;border:solid currentColor;border-width:0 2px 2px 0
+}
 @media(max-width:900px){
   /* Chat is a toggle over the map. */
-  .workarea.map-view{grid-template-columns:var(--sidebar-w) minmax(0,1fr) 0px}
-  .workarea.map-view .map-panel{grid-column:2/-1;position:relative;inset:auto}
-  .workarea.map-view .main-chat,.workarea.map-view.chat-collapsed .main-chat{grid-column:2/-1;width:auto;justify-self:stretch;z-index:10;border-left:0}
-  .workarea.map-view.tool-open .main-chat{visibility:visible}
+  .workarea.map-view:not(.map-floating){grid-template-columns:var(--sidebar-w) minmax(0,1fr) 0px}
+  .map-view:not(.map-floating) .map-panel{grid-column:2/-1}
+  .map-view:not(.map-floating) .main-chat,.map-view.chat-collapsed:not(.map-floating) .main-chat{grid-column:2/-1;width:auto;justify-self:stretch;z-index:10;border-left:0}
+  .map-chat-resize{display:none}
 }
 @media(max-width:620px){
   /* Room for the chat button: the name steps aside and search shrinks until used. */

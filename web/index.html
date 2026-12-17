@@ -295,7 +295,13 @@
         <iframe id="travelViewer" class="tool-frame hidden" title="Travel" referrerpolicy="no-referrer"></iframe>
       </main>
 
+      <div id="mapChatResize" class="map-chat-resize hidden" role="separator" tabindex="0" aria-orientation="vertical" aria-controls="mainChat" aria-label="Resize chat" title="Drag to resize chat"></div>
       <section id="mapPanel" class="map-panel hidden" aria-label="Table map">
+        <div class="map-window-bar">
+          <div id="mapWindowMove" class="map-window-title" role="group" tabindex="0" aria-label="Move floating map with the arrow keys" title="Drag to move the map">Table map</div>
+          <button class="btn small" id="mapDock" type="button">Dock map</button>
+          <button class="map-window-close" id="mapWindowClose" type="button" title="Close map" aria-label="Close map">×</button>
+        </div>
         <!-- Tools float over the map: a rail of tools for everyone, options for the chosen tool, and a Pilot setup panel. -->
         <nav id="mapRail" class="map-rail" role="toolbar" aria-orientation="vertical" aria-label="Map tools">
           <button class="map-rail-btn needs-map" id="mapMove" type="button" aria-pressed="true" title="Move: select and drag tokens" aria-label="Move"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M3 12h18M12 3 9 6M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3"/></svg></button>
@@ -306,6 +312,7 @@
           <button class="map-rail-btn hidden" id="mapUndo" type="button" title="Undo (Ctrl+Z)" aria-label="Undo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5 4 10l5 5"/><path d="M4 10h10a6 6 0 0 1 0 12h-4"/></svg></button>
           <button class="map-rail-btn" id="mapPlace" type="button" title="Find party" aria-label="Find party"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></button>
           <button class="map-rail-btn needs-map" id="mapFit" type="button" title="Fit the whole map in view" aria-label="Fit map"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+          <button class="map-rail-btn" id="mapPopOut" type="button" title="Pop out map" aria-label="Pop out map"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 4h7v7m0-7-9 9m8 0v7H4V5h7"/></svg></button>
           <button class="map-rail-btn hidden" id="mapSetupButton" type="button" aria-expanded="false" aria-controls="mapSetup" title="Set up map" aria-label="Set up map"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2.2"/><circle cx="15" cy="12" r="2.2"/><circle cx="8" cy="18" r="2.2"/></svg></button>
         </nav>
         <div id="mapAreaOptions" class="map-options hidden" role="group" aria-label="Area shape">
@@ -338,7 +345,7 @@
           <button class="btn small hidden" id="mapClearShapes" type="button">Clear shapes</button>
           <button class="btn small hidden" id="mapClearFog" type="button">Clear fog</button>
         </div>
-        <div id="mapStage" class="map-stage">
+        <div id="mapStage" class="map-stage" tabindex="-1">
           <div id="mapLayer" class="map-layer"><img id="mapImage" alt="Shared table map" draggable="false"></div>
           <svg id="mapOverlay" class="map-overlay" aria-hidden="true"></svg>
           <div id="mapMarkers"></div>
@@ -380,6 +387,7 @@
         </div>
         <p id="mapDrawHint" class="map-draw-hint hidden" role="status"></p>
         <div id="mapStatus" class="map-status" aria-live="polite"></div>
+        <button id="mapWindowResize" class="map-window-resize" type="button" aria-label="Resize floating map with the arrow keys" title="Drag to resize the map"></button>
       </section>
 
       <footer id="composerWrap" class="composer-wrap">
