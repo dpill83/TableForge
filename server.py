@@ -6,6 +6,7 @@ import hashlib
 import http.client
 import io
 import json
+import mimetypes
 import os
 import re
 import queue
@@ -59,6 +60,8 @@ from local_config import load_env
 ROOT = Path(__file__).resolve().parent
 load_env(ROOT / '.env')
 WEB = ROOT / "web"
+STATBLOCK_SITE = ROOT / "tools" / "statblockforge" / "site"
+STATBLOCK_PREFIX = "/tools/statblockforge/"
 NOTIFICATION_SOUND_TYPES = {'.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.m4a': 'audio/mp4'}
 
 
@@ -2672,19 +2675,26 @@ class Handler(BaseHTTPRequestHandler):
                         return self.respond({'error': 'This playthrough is no longer available.', 'code': 'save_unavailable'}, 404)
                     return self.respond(snapshot(conn, path.rsplit('/', 1)[-1]))
             asset = '/index.html' if path == '/' else path
-            file = (WEB / unquote(asset).lstrip('/')).resolve()
+            asset = unquote(asset)
+            asset_root = WEB
+            if asset.startswith(STATBLOCK_PREFIX):
+                asset = asset.removeprefix(STATBLOCK_PREFIX)
+                asset_root = STATBLOCK_SITE
+            file = (asset_root / asset.lstrip('/')).resolve()
             # A browser may still ask for a sound by its old name; rename paths are relative to web/sounds.
             sounds = (WEB / 'sounds').resolve()
             if file.is_relative_to(sounds) and file.suffix.lower() in NOTIFICATION_SOUND_TYPES and not file.exists():
                 renamed = notification_sound_renames(notification_sounds()).get(file.relative_to(sounds).as_posix())
                 if renamed and (sounds / renamed).resolve().is_relative_to(sounds):
                     file = (sounds / renamed).resolve()
-            if not file.is_relative_to(WEB) or not file.is_file():
+            if not file.is_relative_to(asset_root) or not file.is_file():
                 return self.send_error(404)
             content = file.read_bytes()
             if file == WEB / 'index.html':
                 content = content.replace(b'__TABLEFORGE_UI_BUILD__', build_info.ui_build().encode('ascii'))
             mime = {'.html':'text/html', '.css':'text/css', '.js':'text/javascript', '.svg':'image/svg+xml'}.get(file.suffix, 'application/octet-stream')
+            if asset_root == STATBLOCK_SITE:
+                mime = mimetypes.guess_type(file.name)[0] or mime
             audio = NOTIFICATION_SOUND_TYPES.get(file.suffix.lower())
             self.send_response(200)
             self.send_header('Content-Type', audio or mime + '; charset=utf-8')
