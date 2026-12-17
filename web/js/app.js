@@ -777,10 +777,9 @@
   // Single left sidebar. Every width change TableForge makes first captures the
   // paragraph being read; a resize observer restores it after the text reflows.
   const feedAnchor=new TableForgeLayout.FeedAnchor({feed:$('feed'),isFollowing:()=>state.followLatest!==false});
-  // Which of chat or the table map holds the center on this screen. `active` is
-  // the map view; the map is not shown anywhere else.
-  const layoutUi={held:null,active:false,collapsed:true,seenId:0,dismissed:false};
-  let storage=null;try{storage=localStorage;}catch{/* Sidebar preferences are not remembered. */}
+  // The map view can be docked or float above the full conversation.
+  const layoutUi={held:null,active:false,floating:false,collapsed:true,seenId:0,dismissed:false};
+  let storage=null;try{storage=localStorage;}catch{/* Layout preferences are not remembered. */}
   const sidebar=TableForgeLayout.createSidebar({workarea:$('workarea'),sidebar:$('leftSidebar'),toggle:$('sidebarToggle'),divider:$('sidebarResize'),storage,beforeWidthChange:()=>feedAnchor.prepare()});
   const flag=(key,fallback)=>{try{const value=localStorage.getItem(key);return value===null?fallback:value==='true';}catch{return fallback;}};
   const keepFlag=(key,value)=>{try{localStorage.setItem(key,String(value));}catch{/* Not remembered. */}};
@@ -806,14 +805,16 @@
   // A cartridge map is named by its file, shown without the extension ("Amberrun Cathedral battlemap").
   const mapAssetName=asset=>asset.name||asset.path.split('/').at(-1).replace(/\.(png|jpe?g|webp|gif)$/i,'');
   const mapOpen=()=>!$('mapPanel').classList.contains('hidden');
+  const mapHasKeyboard=event=>!layoutUi.floating||$('mapPanel').contains(event.target);
   const showMapPanel=()=>{$('mapPanel').classList.toggle('hidden',!layoutUi.active);sidebar.refresh();};
   const restoreTableMap=()=>{
     const saveId=state.save?.save.id;if(!saveId||mapUi.restoredFor===saveId)return;
     mapUi.restoredFor=saveId;mapUi.assets=[];mapUi.assetsFor=null;mapUi.triedFor=null;mapUi.revealsFor=null;mapUi.status='';mapUi.live=null;mapUi.seen=new WeakSet();mapUi.moves.clear();mapUi.edits.clear();mapUi.lineJobs.clear();mapUi.linesOpen=false;mapUi.linePreview=null;mapUi.undo=null;mapUi.previewScale=null;setMapTool(null);mapUi.assetShown=null;mapView.setImage(null);
     let held=null;
     try{held=TableForgeLayout.parseView(localStorage.getItem(viewKey(saveId)));}catch{/* Starts in chat. */}
-    Object.assign(layoutUi,{held,active:false,collapsed:true,seenId:latestMessageId(),dismissed:false});
-    $('workarea').classList.remove('map-view','chat-collapsed','tool-open');$('mainChat').inert=false;
+    Object.assign(layoutUi,{held,active:false,floating:false,collapsed:true,seenId:latestMessageId(),dismissed:false});
+    $('workarea').classList.remove('map-view','map-floating','chat-collapsed','tool-open');$('mainChat').inert=false;
+    $('mapChatResize').classList.add('hidden');
     showMapPanel();syncMapLink();
   };
   // Moves are sent one at a time. Until the server answers, this screen keeps
@@ -1278,9 +1279,9 @@
   };
   $('mapSetupButton').onclick=()=>openMapSetup(!$('mapSetupButton').getAttribute('aria-expanded').startsWith('t'));
   document.addEventListener('keydown',event=>{
-    if(document.querySelector('#modalRoot .overlay'))return;
+    if(document.querySelector('#modalRoot .overlay')||!mapHasKeyboard(event))return;
     // An outline in progress takes Enter and Backspace, unless a field has the keyboard.
-    if(mapUi.tool==='polygon'&&mapOpen()&&(event.key==='Enter'||event.key==='Backspace')&&!event.target?.closest?.('input,textarea,select')){
+    if(mapUi.tool==='polygon'&&mapOpen()&&(event.key==='Enter'||event.key==='Backspace')&&!event.target?.closest?.('button,input,textarea,select')){
       event.preventDefault();
       if(event.key==='Enter')finishOutline();else{mapUi.outline.pop();paintOverlay();}
       return;
@@ -1722,7 +1723,7 @@
     const command=TableForgeMap.keyCommand(event);
     // Only while the map is what this screen is showing. Leaving the play screen,
     // as ending a session does, keeps the map panel and its selection as they were.
-    if(!command||!$('play').classList.contains('active')||!mapOpen()||$('workarea').classList.contains('tool-open')||document.querySelector('#modalRoot .overlay'))return;
+    if(!command||!$('play').classList.contains('active')||!mapOpen()||!mapHasKeyboard(event)||$('workarea').classList.contains('tool-open')||document.querySelector('#modalRoot .overlay'))return;
     const button=$(command==='undo'?'mapUndo':'mapRemove');
     if(command==='undo'?button.classList.contains('hidden'):!removableSelection())return;
     event.preventDefault();button.click();
@@ -1776,6 +1777,17 @@
   const FOLLOW_KEY='tableforge-follow-combat';
   const viewKey=saveId=>`tableforge-center-view:${saveId}`;
   const narrowScreen=window.matchMedia?.('(max-width:900px)');
+  const preserveMapCenter=change=>{
+    const middle=mapView.center();
+    change();
+    mapView.focusOn(middle);
+  };
+  const mapLayout=TableForgeLayout.createMapLayout({workarea:$('workarea'),composer:$('composerWrap'),chat:$('mainChat'),
+    divider:$('mapChatResize'),panel:$('mapPanel'),title:$('mapWindowMove'),corner:$('mapWindowResize'),
+    storage,sidebarWidth:sidebar.width,beforeChatResize:()=>feedAnchor.prepare(),preserveMapCenter});
+  $('mapStage').addEventListener('pointerdown',event=>{
+    if(layoutUi.floating&&event.defaultPrevented&&!$('mapStage').contains(document.activeElement))$('mapStage').focus({preventScroll:true});
+  });
   const latestMessageId=()=>state.save?.messages?.at(-1)?.id||0;
   const encounterNow=()=>combatPending()?String(state.save.combat?.id||'combat'):null;
   const holdView=held=>{
@@ -1787,22 +1799,33 @@
     const known=mapUi.assetsFor===`${s.save.id}|${state.identity}`&&!mapUi.loadError;
     const {active,blocked}=TableForgeLayout.centerMap({view:layoutUi.held.view,chosen:layoutUi.held.chosen,shared:sharedMap().assetId,revealed:known?mapUi.assets.length:null});
     const tool=$('mainChat').classList.contains('showing-tool');
-    if(active!==layoutUi.active){
-      feedAnchor.prepare();layoutUi.active=active;
-      // The map view is the map alone; chat can be brought beside it.
-      if(active)layoutUi.collapsed=true;
-      $('workarea').classList.toggle('map-view',active);showMapPanel();
-      if(mapOpen())mapView.fit();
-      syncMapLink();
-    }
+    const floating=active&&layoutUi.held.floating===true;
+    const viewChanged=active!==layoutUi.active,placementChanged=floating!==layoutUi.floating;
+    const middle=placementChanged&&!viewChanged?mapView.center():null;
+    if(viewChanged||placementChanged)feedAnchor.prepare();
+    if(viewChanged&&active)layoutUi.collapsed=true;
+    if(viewChanged&&!active&&$('mapPanel').contains(document.activeElement))$('sidebarToggle').focus();
+    Object.assign(layoutUi,{active,floating});
+    $('workarea').classList.toggle('map-view',active);
+    $('workarea').classList.toggle('map-floating',floating);
     // An open tool takes the center, and shows even while chat is put away.
     $('workarea').classList.toggle('tool-open',active&&tool);
-    $('workarea').classList.toggle('chat-collapsed',active&&layoutUi.collapsed);
-    const hidden=active&&layoutUi.collapsed&&!tool;
+    const docked=active&&!floating;
+    $('workarea').classList.toggle('chat-collapsed',docked&&layoutUi.collapsed);
+    const hidden=docked&&layoutUi.collapsed&&!tool;
+    $('mapChatResize').classList.toggle('hidden',!docked||layoutUi.collapsed||tool);
+    $('mapPopOut').classList.toggle('hidden',floating);
+    if(viewChanged)showMapPanel();
+    if(viewChanged||placementChanged){
+      mapLayout.refresh();
+      if(viewChanged&&active)mapView.fit();
+      else if(middle)mapView.focusOn(middle);
+      if(viewChanged)syncMapLink();
+    }
     $('mainChat').inert=hidden;
     if(!hidden&&!(active&&tool))layoutUi.seenId=latestMessageId();
     const unread=TableForgeLayout.unreadCount(s.messages||[],layoutUi.seenId,state.identity);
-    $('chatToggle').classList.toggle('hidden',!active||tool);
+    $('chatToggle').classList.toggle('hidden',!docked||tool);
     $('chatToggle').textContent=layoutUi.collapsed?(unread?`Show chat (${unread} new)`:'Show chat'):'Hide chat';
     $('chatToggle').classList.toggle('unread',layoutUi.collapsed&&unread>0);
     $('chatToggle').setAttribute('aria-expanded',String(!layoutUi.collapsed));
@@ -1824,23 +1847,34 @@
     holdView({encounter:encounterNow(),view,...(view==='map'?{chosen:true}:{})});applyLayout();
     if(view==='map')syncTableMap(true);
   };
+  const setMapFloating=floating=>{
+    if(!layoutUi.active)return;
+    holdView({...layoutUi.held,view:'map',chosen:true,floating:floating||undefined});
+    applyLayout();
+    $(floating?'mapDock':'mapPopOut').focus({preventScroll:true});
+    if(floating&&state.followLatest!==false)scrollFeedToLatest();
+  };
+  $('mapPopOut').onclick=()=>setMapFloating(true);
+  $('mapDock').onclick=()=>setMapFloating(false);
+  $('mapWindowClose').onclick=()=>chooseView('chat');
   const setChatCollapsed=collapsed=>{
     const middle=mapView.center();
     feedAnchor.prepare();layoutUi.collapsed=collapsed;
     applyLayout();
+    mapLayout.refresh();
     // The map's width changed: keep the same spot in its middle, at the same zoom.
     mapView.focusOn(middle);
     if(!collapsed&&state.followLatest!==false)scrollFeedToLatest();
   };
   $('chatToggle').onclick=()=>setChatCollapsed(!layoutUi.collapsed);
   // Searching is reading chat, so bring it back if it is put away.
-  $('messageSearch').addEventListener('input',()=>{if($('messageSearch').value.trim()&&layoutUi.active&&layoutUi.collapsed)setChatCollapsed(false);});
+  $('messageSearch').addEventListener('input',()=>{if($('messageSearch').value.trim()&&layoutUi.active&&!layoutUi.floating&&layoutUi.collapsed)setChatCollapsed(false);});
   const renderFollowOption=()=>{
     $('followCombat').checked=flag(FOLLOW_KEY,false);
     $('followCombat').onchange=()=>keepFlag(FOLLOW_KEY,$('followCombat').checked);
   };
   $('layoutNoticeClose').onclick=()=>{layoutUi.dismissed=true;applyLayout();};
-  narrowScreen?.addEventListener?.('change',()=>{if(!layoutUi.active)return;applyLayout();mapView.fit();});
+  narrowScreen?.addEventListener?.('change',()=>{if(!layoutUi.active||layoutUi.floating)return;applyLayout();mapView.fit();});
   const showOnTableMap=async assetId=>{
     if(!state.save||!state.identity)return;
     const saveId=state.save.save.id;

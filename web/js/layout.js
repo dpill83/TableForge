@@ -51,13 +51,14 @@
     if(!held)return {encounter,view:encounter&&follow?'map':'chat'};
     if(held.encounter===encounter)return held;
     if(!encounter)return {encounter,view:'chat'};
-    return follow?{encounter,view:'map'}:{...held,encounter};
+    return follow&&!held.floating?{encounter,view:'map'}:{...held,encounter};
   };
   const parseView=raw=>{
     try{
       const value=JSON.parse(raw);
       if(value&&(value.view==='map'||value.view==='chat')&&(value.encounter===null||typeof value.encounter==='string'))
-        return {encounter:value.encounter,view:value.view,...(value.chosen===true?{chosen:true}:{})};
+        return {encounter:value.encounter,view:value.view,...(value.chosen===true?{chosen:true}:{}),
+          ...(value.view==='map'&&value.floating===true?{floating:true}:{})};
     }catch{/* Start fresh. */}
     return null;
   };
@@ -299,6 +300,138 @@
     };
   }
 
-  const api={DEFAULTS,STORAGE_KEY,maxWidth,isOverlay,dragStep,keyWidth,parsePrefs,serializePrefs,combatView,parseView,centerMap,unreadCount,captureAnchor,anchorTop,readingTop,FeedAnchor,createSidebar};
+  function bindLayoutDrag(handle,start){
+    let drag=null;
+    handle.addEventListener('pointerdown',event=>{
+      if(event.button!==0||drag)return;
+      event.preventDefault();
+      handle.focus({preventScroll:true});
+      try{handle.setPointerCapture(event.pointerId);}catch{/* Window listeners still track the drag. */}
+      drag={id:event.pointerId,x:event.clientX,y:event.clientY,...start()};
+      handle.classList.add('active');
+    });
+    const move=event=>drag.update(event.clientX-drag.x,event.clientY-drag.y);
+    root.addEventListener('pointermove',event=>{if(event.pointerId===drag?.id)move(event);});
+    const finish=(event,commit)=>{
+      if(event.pointerId!==drag?.id)return;
+      if(commit)move(event);
+      const gesture=drag;drag=null;handle.classList.remove('active');
+      gesture.finish(commit);
+    };
+    root.addEventListener('pointerup',event=>finish(event,true));
+    root.addEventListener('pointercancel',event=>finish(event,false));
+    handle.addEventListener('lostpointercapture',event=>finish(event,false));
+  }
+
+  function createMapLayout({workarea,composer,chat,divider,panel,title,corner,storage,sidebarWidth,beforeChatResize,preserveMapCenter}){
+    const key='tableforge-map-layout',chatMin=240,mapMin=260,windowMinWidth=300,windowMinHeight=220;
+    let chatWidth=null,preferredWindow=null,displayWindow=null;
+    try{
+      const saved=JSON.parse(storage?.getItem(key));
+      if(Number.isFinite(saved?.chatWidth)&&saved.chatWidth>0)chatWidth=saved.chatWidth;
+      const box=saved?.window;
+      if(box&&[box.x,box.y,box.width,box.height].every(Number.isFinite)&&box.width>0&&box.height>0)preferredWindow=box;
+    }catch{/* Use default sizes. */}
+    const save=()=>{try{storage?.setItem(key,JSON.stringify({chatWidth,window:preferredWindow}));}catch{/* Preferences are unavailable. */}};
+    const chatMax=()=>Math.max(chatMin,workarea.clientWidth-sidebarWidth()-mapMin);
+    workarea.style.setProperty('--split-chat-min',`${chatMin}px`);
+    workarea.style.setProperty('--split-map-min',`${mapMin}px`);
+    const applyChatWidth=width=>{
+      if(width===null)workarea.style.removeProperty('--split-chat-width');
+      else workarea.style.setProperty('--split-chat-width',`${width}px`);
+    };
+    applyChatWidth(chatWidth);
+    divider.setAttribute('aria-valuemin',String(chatMin));
+    const syncDivider=()=>{
+      if(!divider.offsetWidth)return;
+      divider.setAttribute('aria-valuemax',String(chatMax()));
+      divider.setAttribute('aria-valuenow',String(chat.offsetWidth));
+    };
+    const resizeChat=width=>{
+      preserveMapCenter(()=>{beforeChatResize();applyChatWidth(width);});
+      syncDivider();
+    };
+    bindLayoutDrag(divider,()=>{
+      const start=chat.offsetWidth;
+      let next=start;
+      return {
+        update:dx=>{
+          const width=clamp(start-dx,chatMin,chatMax());
+          if(width!==next){next=width;resizeChat(next);}
+        },
+        finish:commit=>{
+          if(commit&&next!==start){chatWidth=next;save();}
+          else resizeChat(chatWidth);
+        }
+      };
+    });
+    const horizontalKeys={ArrowLeft:'ArrowRight',ArrowRight:'ArrowLeft'};
+    divider.addEventListener('keydown',event=>{
+      const width=keyWidth(horizontalKeys[event.key]||event.key,
+        chat.offsetWidth,{min:chatMin,max:chatMax(),keyStep:16},event.shiftKey);
+      if(width===null)return;
+      event.preventDefault();resizeChat(width);chatWidth=width;save();
+    });
+
+    const windowSpace=()=>({width:workarea.clientWidth,height:workarea.clientHeight-composer.offsetHeight});
+    const paintWindow=box=>{
+      const {width,height}=windowSpace();
+      if(width<=0||height<=0||!workarea.classList.contains('map-floating'))return;
+      if(!box){
+        const w=Math.min(660,Math.round(width*0.7)),h=Math.min(540,Math.round(height*0.76));
+        box={x:width-w-16,y:16,width:w,height:h};
+      }
+      const w=clamp(box.width,Math.min(windowMinWidth,width),width),h=clamp(box.height,Math.min(windowMinHeight,height),height);
+      const next={x:clamp(box.x,0,width-w),y:clamp(box.y,0,height-h),width:w,height:h};
+      const old=displayWindow;
+      if(old&&Object.keys(next).every(key=>old[key]===next[key]))return;
+      const sizeChanged=!old||w!==old.width||h!==old.height;
+      const position=()=>{
+        panel.style.setProperty('--map-window-x',`${next.x}px`);
+        panel.style.setProperty('--map-window-y',`${next.y}px`);
+        panel.style.setProperty('--map-window-w',`${w}px`);
+        panel.style.setProperty('--map-window-h',`${h}px`);
+        displayWindow=next;
+      };
+      if(sizeChanged)preserveMapCenter(position);else position();
+    };
+    const changeWindow=(box,dx,dy,resizing)=>{
+      if(!resizing){paintWindow({...box,x:box.x+dx,y:box.y+dy});return;}
+      // Resizing the lower-right corner keeps the top-left corner in place.
+      const space=windowSpace(),width=space.width-box.x,height=space.height-box.y;
+      paintWindow({...box,width:clamp(box.width+dx,Math.min(windowMinWidth,width),width),
+        height:clamp(box.height+dy,Math.min(windowMinHeight,height),height)});
+    };
+    const registerWindowHandle=(handle,resizing)=>{
+      bindLayoutDrag(handle,()=>{
+        const start=displayWindow;
+        return {
+          update:(dx,dy)=>changeWindow(start,dx,dy,resizing),
+          finish:commit=>{
+            if(commit&&displayWindow!==start){preferredWindow=displayWindow;save();}
+            else paintWindow(preferredWindow);
+          }
+        };
+      });
+      handle.addEventListener('keydown',event=>{
+        const steps={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]};
+        if(!Object.hasOwn(steps,event.key)||!displayWindow)return;
+        event.preventDefault();
+        const [x,y]=steps[event.key],step=event.shiftKey?48:16;
+        changeWindow(displayWindow,x*step,y*step,resizing);
+        preferredWindow=displayWindow;save();
+      });
+    };
+    registerWindowHandle(title,false);
+    registerWindowHandle(corner,true);
+    const refresh=()=>{syncDivider();paintWindow(preferredWindow);};
+    if(typeof root.ResizeObserver==='function'){
+      const observer=new root.ResizeObserver(refresh);
+      for(const element of [workarea,composer,chat])observer.observe(element);
+    }else root.addEventListener('resize',refresh);
+    return {refresh};
+  }
+
+  const api={DEFAULTS,STORAGE_KEY,maxWidth,isOverlay,dragStep,keyWidth,parsePrefs,serializePrefs,combatView,parseView,centerMap,unreadCount,captureAnchor,anchorTop,readingTop,FeedAnchor,createSidebar,createMapLayout};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.TableForgeLayout=api;
 })(typeof window==='undefined'?globalThis:window);

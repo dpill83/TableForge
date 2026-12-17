@@ -293,6 +293,15 @@ test('the aftermath returns to chat even without following combat',()=>{
   assert.deepEqual(combatView({encounter:'fight-1',view:'map',chosen:true},{encounter:null,follow:false}),{encounter:null,view:'chat'});
 });
 
+test('a floating map is restored on refresh, stays floating at initiative, and closes after combat',()=>{
+  const saved=parseView('{"view":"map","encounter":null,"chosen":true,"floating":true}');
+  assert.deepEqual(saved,{view:'map',encounter:null,chosen:true,floating:true});
+  const combat=combatView(saved,{encounter:'fight-1',follow:true});
+  assert.deepEqual(combat,{...saved,encounter:'fight-1'});
+  assert.deepEqual(combatView(combat,{encounter:null,follow:true}),{view:'chat',encounter:null});
+  assert.deepEqual(parseView('{"view":"chat","encounter":null,"floating":true}'),{view:'chat',encounter:null});
+});
+
 test('stored views that cannot be trusted are ignored',()=>{
   for(const raw of [null,'','nonsense','{}','{"view":"dice","encounter":null}','{"view":"map","encounter":7}'])assert.equal(parseView(raw),null);
 });
