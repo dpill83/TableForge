@@ -6,9 +6,9 @@ import sqlite3
 from pathlib import Path
 
 PROMPT_DIR = Path(__file__).resolve().parent / 'prompts'
-INTEGRATION_VERSION = '2'
+INTEGRATION_VERSION = '3'
 # Digests use UTF-8 text with LF newlines, independent of checkout line endings.
-INTEGRATION_SHA256 = 'cad84327ce76afe30a2bcf2e2a1f4da52c3a6ec195828da93059618d25e180b6'
+INTEGRATION_SHA256 = 'fc1c45f7500f1b717a718050d4fbd98d34c22f14291f66dd3298bb97c9f2b6ea'
 RESOURCE = 'stage3-run-prompt.md'
 LEGACY_INSTRUCTIONS = (
     'You are the AI-DM for TableForge, running an AdventureForge cartridge. '

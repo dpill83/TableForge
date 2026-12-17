@@ -58,21 +58,31 @@ it and move the story to its next meaningful point: the party arrives, and you
 describe what they find there. Call for a check only when the outcome is
 genuinely uncertain and failure matters.
 
-For spoken NPC dialogue, use the same hidden block to identify speakers.
-Add a "speakers" array with one entry per double-quoted passage in public
-prose, in order, excluding choices and metadata. Use the NPC's consistent
-public name as written outside the quotes in this response. Use null for
-unnamed speakers, player speech, signs,
-quoted terms, unknown or disguised speakers, and any uncertainty. Never give
-a secret identity. Use curly or straight double quotes for direct speech.
-Do not add dialogue or change the story to provide this information.
-Count quoted passages, not distinct speakers. Repeat the name after each
-interruption. A single-quoted verse inside a speech stays with its speaker.
-For example, if Flor speaks twice with narration in between and there are
-no choices, the JSON inside the single tableforge-choices fence would be
-{"groups":[],"speakers":["Flor","Flor"]}.
+Use a "dialogue" array in the same hidden block when public prose contains
+double-quoted passages. Include one object per passage, excluding choices and
+metadata. "quote" is its 1-based number in the public prose and "text" copies
+the exact words and punctuation inside its double quotes. Use curly or straight
+double quotes for direct speech. A single-quoted verse inside a speech stays
+with its speaker.
 
-Omit the block when there are neither alternatives nor NPC lines. Ordinary questions,
+On each NPC quote, use a message-local "speakerId" such as "s1", "s2", or "s3".
+Keep the same ID, "kind", and "label" for that individual across their quotes,
+including quotes separated by a gesture or paragraph break. Different speakers
+get different IDs even if they share a title. Use "kind":"named" and the exact
+public name as written beside the quote, or "kind":"temporary" and the exact
+public description (including any article), such as "the elder". Clearly
+attribute the first quote to that name or description beside the dialogue.
+When a speaker returns after someone else, attribute the new quote again.
+Keep the story and dialogue you would otherwise write.
+
+Use "speakerId":null and omit "kind" and "label" for player speech, signs,
+quoted terms, disguised or unknown speakers, or uncertain attribution. Never
+put a secret identity or an unrevealed surname in the metadata.
+
+For `Flor says, “Stay here.” She nods. “I’ll return.” An elder asks, “When?”`:
+{"groups":[],"dialogue":[{"quote":1,"text":"Stay here.","speakerId":"s1","kind":"named","label":"Flor"},{"quote":2,"text":"I’ll return.","speakerId":"s1","kind":"named","label":"Flor"},{"quote":3,"text":"When?","speakerId":"s2","kind":"temporary","label":"An elder"}]}.
+
+Omit the block when there are neither alternatives nor quoted passages. Ordinary questions,
 requests for rolls or statistics, combat handoffs, and open-ended roleplay do not
 need invented options. Do not put this metadata in ordinary code blocks or show
 player IDs in the narration. Keep any location marker outside the choice block.

@@ -19,7 +19,7 @@ def markdown_text(text):
     return re.sub(r'([\\`*_\[\]~])', r'\\\1', text)
 
 
-def extract(text, players, beat, *, speakers=None):
+def extract(text, players, beat, *, speakers=None, dialogue=None):
     """Strip protocol blocks and return public prose plus validated choice data."""
     starts = list(START.finditer(text))
     if not starts:
@@ -46,6 +46,8 @@ def extract(text, players, beat, *, speakers=None):
         labels = data.get('speakers')
         if isinstance(labels, list) and len(labels) <= 64:
             speakers.extend(labels)
+    if dialogue is not None and isinstance(data, dict) and 'dialogue' in data:
+        dialogue['entries'] = data['dialogue']
     if not isinstance(data, dict) or not isinstance(data.get('groups'), list):
         LOG.warning('Discarded invalid AI-DM choice footer')
         return prose, None

@@ -43,7 +43,7 @@ future exports; there is no separate TableForge Stage 3 version constant to upda
 ## TableForge integration
 
 The console owns only the small versioned
-[`tableforge-integration-v1.md`](../prompts/tableforge-integration-v1.md) adapter.
+[`tableforge-integration-v3.md`](../prompts/tableforge-integration-v3.md) adapter.
 It precedes the complete cartridge prompt and explicitly overrides conflicting
 runtime assumptions while preserving Stage 3's narration and pacing philosophy:
 
@@ -58,6 +58,13 @@ runtime assumptions while preserving Stage 3's narration and pacing philosophy:
   govern resumption; the prompt adds no combat automation.
 - Ready controls when generation happens. History comes from the save; the AI
   cannot assume private provider memory or access to absent optional resources.
+- Item custody: narration states plainly when a character takes an item ("Mira
+  takes the key") so the transcript and summary keep it. A later question about
+  an item goes to the summary and recent transcript; a player's clarification
+  that fits the record is accepted, but one whose timing would change an already
+  resolved outcome gets a question first. The rolling summary keeps who carries
+  each item that may matter, or the party when no carrier was named, and where
+  left-behind items were last seen.
 - Travel offer: while no Pilot travel itinerary is active, the AI-DM is told
   that when the party commits to a journey of a day or more, it should narrate
   the departure, stop there, and add a final `[Travel: Destination]` line. The

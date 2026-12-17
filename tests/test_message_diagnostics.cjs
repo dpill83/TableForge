@@ -12,7 +12,11 @@ const trace = {
   addedLines: ['Choir key. A small steel key. Carried by the party.'],
   itemRecords: [{itemId: 'choir-key', key: 'taken', text: 'Choir key. Carried by the party.', by: 'p1'}],
   refusedRecords: [{itemId: 'choir-key', stage: 'identified', reason: 'ordinary gear needs no identification'}],
-  observations: [], otherEvents: []
+  observations: [], otherEvents: [], voiceDecisions: [
+    {quote: 1, text: 'Come <in>.', mode: 'temporary', publicLabel: 'The guard', speakerId: 's1',
+      voice: 'george', alternate: 'daniel', reason: 'public_attribution'},
+    {quote: 2, text: 'Stop.', mode: 'narrator', reason: 'unverified_speaker'}
+  ]
 };
 
 test('the trace shows raw reply, added lines, records, refusals and failed attempts', () => {
@@ -24,6 +28,9 @@ test('the trace shows raw reply, added lines, records, refusals and failed attem
   assert.match(html, /Failed attempts before this message/);
   assert.match(html, /Broken &lt;reply&gt;/);
   assert.doesNotMatch(html, /<reply>/);
+  assert.match(html, /Read Aloud voice decisions/);
+  assert.match(html, /Come &lt;in&gt;.*Temporary voice · The guard · s1 · george \(daniel alternate\)/);
+  assert.match(html, /Narrator · Public attribution could not be verified/);
 });
 
 test('older messages without a recorded reply say so', () => {
@@ -39,6 +46,7 @@ test('the copied report is plain text with everything needed for a bug report', 
   assert.match(text, /choir-key taken: Choir key\. Carried by the party\. \(George\)/);
   assert.match(text, /Raw AI-DM reply:\nGeorge pockets the key\./);
   assert.match(text, /Broken <reply>/);
+  assert.match(text, /Come <in>.*The guard · s1/);
 });
 
 test('the request log shows a saved raw reply', () => {
