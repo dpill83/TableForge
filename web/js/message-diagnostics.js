@@ -15,6 +15,29 @@ const TableForgeMessageDiagnostics = (() => {
     (entry.by ? ` <span class="muted">(${esc(character(entry.by))})</span>` : '');
   const refusal = entry => `${entry.itemId ? `<strong>${esc(entry.itemId)}</strong>` : 'Record'}` +
     `${entry.stage ? ` · ${esc(entry.stage)}` : ''} · ${esc(entry.reason || 'refused')}`;
+  const voiceReasons = {
+    public_attribution: 'Speaker verified in the public narration',
+    continued_speaker: 'Same speaker as the preceding quote',
+    narrator_requested: 'AI-DM marked the quote for the narrator',
+    missing_entry: 'No speaker entry for this quote',
+    invalid_metadata: 'Dialogue metadata could not be read',
+    duplicate_quote: 'More than one speaker entry for this quote',
+    quote_mismatch: 'The entry could not be matched to the published quote',
+    invalid_speaker: 'Speaker ID or type was invalid',
+    conflicting_speaker: 'Speaker ID was used with conflicting labels or types',
+    unverified_speaker: 'Public attribution could not be verified',
+    voice_unavailable: 'The assigned voice is unavailable',
+    legacy_saved: 'Saved voice from the earlier speaker format',
+    legacy_recovered: 'Voice recovered from the earlier speaker format or published prose',
+    legacy_unverified: 'No verified speaker in the earlier speaker format'
+  };
+  const voiceLine = entry => {
+    const speaker = entry.mode === 'narrator' ? 'Narrator' : [
+      entry.mode === 'temporary' ? 'Temporary voice' : 'Character voice', entry.publicLabel, entry.speakerId
+    ].filter(Boolean).join(' · ');
+    const voices = entry.voice ? ` · ${entry.voice} (${entry.alternate} alternate)` : '';
+    return `Quote ${entry.quote} “${entry.text}” · ${speaker}${voices} · ${voiceReasons[entry.reason] || 'Decision unavailable'}`;
+  };
 
   const render = (trace, {when = value => value || '', character = id => id} = {}) => {
     const request = trace.request;
@@ -26,6 +49,9 @@ const TableForgeMessageDiagnostics = (() => {
       <section class="diagnostics-section"><h4>Item records accepted</h4>${list(trace.itemRecords.map(entry => record(entry, character)),
         'None.')}</section>
       <section class="diagnostics-section"><h4>Item records refused</h4>${list(trace.refusedRecords.map(refusal), 'None.')}</section>
+      <section class="diagnostics-section"><h4>Read Aloud voice decisions</h4>
+        <p class="muted">With Character voices on, the alternate plays if the assigned voice matches your narrator.</p>
+        ${list((trace.voiceDecisions ?? []).map(entry => esc(voiceLine(entry))), 'No quoted passages available for Read Aloud.')}</section>
       ${trace.observations.length ? `<section class="diagnostics-section"><h4>Room observations</h4>${list(
         trace.observations.map(entry => `<strong>${esc(entry.character)}</strong> · ${esc(entry.notice)}`), '')}</section>` : ''}
       ${trace.failedAttempts.length ? `<section class="diagnostics-section"><h4>Failed attempts before this message</h4>${
@@ -50,6 +76,8 @@ const TableForgeMessageDiagnostics = (() => {
       `  - ${entry.itemId} ${entry.key}: ${entry.text}${entry.by ? ` (${character(entry.by)})` : ''}`) : ['  none']));
     lines.push('', 'Item records refused:', ...(trace.refusedRecords.length ? trace.refusedRecords.map(entry =>
       `  - ${entry.itemId || 'record'} ${entry.stage || ''}: ${entry.reason}`) : ['  none']));
+    lines.push('', 'Read Aloud voice decisions:', ...((trace.voiceDecisions ?? []).length
+      ? trace.voiceDecisions.map(entry => `  - ${voiceLine(entry)}`) : ['  none']));
     for (const entry of trace.observations) lines.push(`Observation: ${entry.character}: ${entry.notice}`);
     for (const attempt of trace.failedAttempts) {
       lines.push('', `Failed attempt (${attempt.status}): ${attempt.error || ''}`, attempt.responseText ?? '(raw reply not recorded)');

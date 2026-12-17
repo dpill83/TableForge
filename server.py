@@ -1041,7 +1041,7 @@ def message_diagnostics(conn, save_id, player_id, pilot, message_id):
     require_player(state, player_id)
     if pilot is not True:
         raise ValueError('Enable Pilot Mode to inspect AI-DM messages')
-    message = conn.execute("SELECT id,session_id,body,created_at FROM messages WHERE save_id=? AND id=? AND kind='ai'",
+    message = conn.execute("SELECT id,session_id,body,created_at,choices_json FROM messages WHERE save_id=? AND id=? AND kind='ai'",
                            (save_id, message_id)).fetchone()
     if not message:
         raise ValueError('AI-DM message not found')
@@ -1083,7 +1083,8 @@ def message_diagnostics(conn, save_id, player_id, pilot, message_id):
             'request': request_entry(request) if request else None,
             'failedAttempts': [request_entry(row) for row in failed],
             'addedLines': added, 'itemRecords': reveals, 'refusedRecords': refused, 'itemAudits': audits,
-            'observations': notices, 'otherEvents': other}
+            'observations': notices, 'otherEvents': other,
+            'voiceDecisions': character_voices.diagnostics(conn, save_id, message_id, read_aloud_text(message))}
 
 
 def fail_combat_resume(conn, save_id, context):
@@ -1936,8 +1937,9 @@ def publish_advance(conn, save_id, text, override=None, accepted_combat_outcome=
     repeated_combat = ending_combat and combat_started
     if repeated_combat:
         combat_started = False
-    speakers = []
-    text, choices = narration_choices.extract(text, state['players'], state['save']['beat'] + 1, speakers=speakers)
+    speakers, dialogue = [], {}
+    text, choices = narration_choices.extract(text, state['players'], state['save']['beat'] + 1,
+                                             speakers=speakers, dialogue=dialogue)
     dialogue_source = text
     if combat_started:
         choices = None
@@ -2040,13 +2042,14 @@ def publish_advance(conn, save_id, text, override=None, accepted_combat_outcome=
         'INSERT INTO messages (save_id,session_id,kind,name,body,created_at,choices_json) VALUES (?,?,?,?,?,?,?)',
         (save_id, session['id'], 'ai', 'AI-DM', text, stamp, json.dumps(choices) if choices else None),
     ).lastrowid
-    if speakers:
+    if speakers or dialogue:
         try:
             cast = ai.cast_identity(adventure_for(state).optional_resources.get('cast.json'))
         except (OSError, KeyError, ValueError, zipfile.BadZipFile):
             cast = []
         spoken = read_aloud_text({'body': text, 'choices_json': json.dumps(choices)})
-        character_voices.save(conn, save_id, message_id, spoken, dialogue_source, speakers, state['players'], cast)
+        character_voices.save(conn, save_id, message_id, spoken, dialogue_source, speakers, state['players'], cast,
+                              dialogue=dialogue)
     if reveals:
         conn.execute('INSERT INTO session_events (save_id,session_id,kind,body,created_at) VALUES (?,?,?,?,?)',
                      (save_id, session['id'], treasure.EVENT,
