@@ -1542,6 +1542,11 @@ a.btn{text-decoration:none;display:inline-flex;align-items:center}
 }
 .map-chat-resize:focus-visible{outline:none}
 .map-chat-resize:hover::after,.map-chat-resize:focus-visible::after,.map-chat-resize.active::after{background:var(--accent)}
+@media (width > 900px){
+  .workarea.map-view.chat-on-left:not(.map-floating,.chat-collapsed,.tool-open){grid-template-columns:var(--sidebar-w) var(--chat-w) minmax(0,1fr)}
+  .map-view.chat-on-left:not(.map-floating,.chat-collapsed,.tool-open) .main-chat{grid-column:2;border-left:0;border-right:1px solid var(--border)}
+  .map-view.chat-on-left:not(.map-floating,.chat-collapsed,.tool-open) .map-panel{grid-column:3}
+}
 .map-window-bar,.map-window-resize{display:none}
 .map-floating .map-panel{
   position:absolute;grid-area:auto;z-index:13;left:var(--map-window-x,0px);top:var(--map-window-y,0px);

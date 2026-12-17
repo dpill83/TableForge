@@ -1,5 +1,7 @@
 const assert=require('node:assert/strict');
 const {test}=require('node:test');
+const {readFileSync}=require('node:fs');
+const {runInNewContext}=require('node:vm');
 const layout=require('../web/js/layout.js');
 const {DEFAULTS,maxWidth,isOverlay,dragStep,keyWidth,parsePrefs,serializePrefs,captureAnchor,anchorTop,readingTop,FeedAnchor,createSidebar,combatView,parseView,centerMap,unreadCount}=layout;
 
@@ -73,6 +75,48 @@ class FakeElement{
   focus(){this.ownerDoc&&(this.ownerDoc.activeElement=this);}
   setPointerCapture(){}
 }
+
+test('docked chat swaps sides, remembers its width and side, and resizes toward the map',()=>{
+  const key='tableforge-map-layout';
+  const windowBox={x:80,y:30,width:600,height:400};
+  let saved=JSON.stringify({chatWidth:400,window:windowBox});
+  const storage={getItem:k=>k===key?saved:null,setItem:(k,v)=>{assert.equal(k,key);saved=v;}};
+  const mount=()=>{
+    const win=new FakeElement();
+    runInNewContext(readFileSync(require.resolve('../web/js/layout.js'),'utf8'),{window:win});
+    const workarea=new FakeElement(),chat=new FakeElement(),divider=new FakeElement();
+    workarea.clientWidth=1400;divider.offsetWidth=12;
+    Object.defineProperty(chat,'offsetWidth',{get:()=>parseInt(workarea.style.props['--split-chat-width'])});
+    const api=win.TableForgeLayout.createMapLayout({workarea,chat,divider,storage,
+      composer:new FakeElement(),panel:new FakeElement(),title:new FakeElement(),corner:new FakeElement(),
+      sidebarWidth:()=>260,beforeChatResize:()=>{},preserveMapCenter:change=>change()});
+    const drag=dx=>{
+      divider.dispatch('pointerdown',{clientX:500,clientY:0});
+      win.dispatch('pointermove',{clientX:500+dx,clientY:0});
+      win.dispatch('pointerup',{clientX:500+dx,clientY:0});
+    };
+    return {api,workarea,chat,divider,drag};
+  };
+  let view=mount();
+  assert.equal(view.workarea.classList.contains('chat-on-left'),false);
+  view.drag(-40);
+  assert.equal(view.chat.offsetWidth,440);
+  view.divider.dispatch('keydown',{key:'ArrowRight'});
+  assert.equal(view.chat.offsetWidth,424);
+
+  view.api.swapSides();
+  assert.equal(view.workarea.classList.contains('chat-on-left'),true);
+  assert.deepEqual(JSON.parse(saved),{chatWidth:424,chatOnLeft:true,window:windowBox});
+  view=mount();
+  assert.equal(view.workarea.classList.contains('chat-on-left'),true);
+  view.drag(40);
+  assert.equal(view.chat.offsetWidth,464);
+  view.divider.dispatch('keydown',{key:'ArrowRight'});
+  assert.equal(view.chat.offsetWidth,480);
+  view.api.swapSides();
+  assert.equal(view.workarea.classList.contains('chat-on-left'),false);
+  assert.deepEqual(JSON.parse(saved),{chatWidth:480,chatOnLeft:false,window:windowBox});
+});
 
 // A feed of rows; each row has paragraph blocks of a given height. Text
 // reflow is simulated by changing the per-line height factor.
