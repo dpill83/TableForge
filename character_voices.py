@@ -248,7 +248,7 @@ def dialogue_named_voice(label, known):
     return (matches[0] if matches else label) if len(matches) <= 1 else None
 
 
-def save_dialogue(conn, save_id, message_id, text, original, entries, players):
+def save_dialogue(conn, save_id, message_id, text, original, entries, players, cast):
     lines = quotes(text)
     source = quotes(original)
     known = assignments(conn, save_id)
@@ -312,7 +312,7 @@ def save_dialogue(conn, save_id, message_id, text, original, entries, players):
                 elif speaker_name(public_label, pcs) and not re.match(r'(?:the|an|a|one of) ', public_label, re.I):
                     speaker = dialogue_named_voice(normalized_label(public_label), known)
                     if speaker is not None:
-                        assign(conn, save_id, speaker, [], known)
+                        assign(conn, save_id, speaker, cast, known)
             reason = 'unverified_speaker' if speaker is None else ('continued_speaker' if continues else 'public_attribution')
         decision = {'reason': reason, 'mode': 'narrator'}
         if speaker is not None:
@@ -339,7 +339,7 @@ def assign(conn, save_id, name, cast, known):
 
 def save(conn, save_id, message_id, text, original, labels, players, cast, *, dialogue=None):
     if text and dialogue:
-        save_dialogue(conn, save_id, message_id, text, original, dialogue['entries'], players)
+        save_dialogue(conn, save_id, message_id, text, original, dialogue['entries'], players, cast)
         return
     if not text or not labels:
         return

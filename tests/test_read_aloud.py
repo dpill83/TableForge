@@ -542,6 +542,23 @@ class ReadAloudTest(unittest.TestCase):
             self.assertEqual(character_voices.script(conn, save_id, message['id'], masked), [])
             self.assertEqual(character_voices.roster(conn, save_id), [])
 
+    def test_explicit_dialogue_uses_cast_voice_hints_for_verified_named_speakers(self):
+        save_id = self.ready_save()
+        prose = ('Lon says, "Stay." The elder asks, "Why?" '
+                 'The masked visitor whispers, "Keep moving."')
+        cast = [{'name': 'Lon Elka', 'gender': 'male'}, {'name': 'Garnet', 'gender': 'female'}]
+        with patch('ai.cast_identity', return_value=cast):
+            _, decisions, script = self.explicit_dialogue(save_id, prose, [
+                ('s1', 'named', 'Lon Elka'), ('s2', 'temporary', 'The elder'),
+                ('s3', 'named', 'Garnet')])
+
+        self.assertEqual([entry['mode'] for entry in decisions], ['named', 'temporary', 'narrator'])
+        self.assertEqual(decisions[0]['publicLabel'], 'Lon')
+        self.assertNotIn('publicLabel', decisions[2])
+        self.assertTrue(all(VOICES[voice][1].endswith('Male') for voice in script[0][2:]))
+        with server.db() as conn:
+            self.assertEqual(character_voices.assignments(conn, save_id), {'lon': tuple(script[0][2:])})
+
     def test_explicit_dialogue_rejects_unsafe_or_mismatched_entries_individually(self):
         save_id = self.ready_save()
         prose = ('Lon watches from the door. The masked elder says, “First.”\n\n'

@@ -2043,12 +2043,10 @@ def publish_advance(conn, save_id, text, override=None, accepted_combat_outcome=
         (save_id, session['id'], 'ai', 'AI-DM', text, stamp, json.dumps(choices) if choices else None),
     ).lastrowid
     if speakers or dialogue:
-        cast = []
-        if not dialogue:
-            try:
-                cast = ai.cast_identity(adventure_for(state).optional_resources.get('cast.json'))
-            except (OSError, KeyError, ValueError, zipfile.BadZipFile):
-                pass
+        try:
+            cast = ai.cast_identity(adventure_for(state).optional_resources.get('cast.json'))
+        except (OSError, KeyError, ValueError, zipfile.BadZipFile):
+            cast = []
         spoken = read_aloud_text({'body': text, 'choices_json': json.dumps(choices)})
         character_voices.save(conn, save_id, message_id, spoken, dialogue_source, speakers, state['players'], cast,
                               dialogue=dialogue)
