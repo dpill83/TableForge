@@ -250,6 +250,7 @@
       try{this.stage.setPointerCapture(event.pointerId);}catch{/* Dragging still works inside the stage. */}
       const at=this.local(event);this.pointers.set(event.pointerId,at);
       if(this.pointers.size===1&&this.drawing){
+        this.stage.focus({preventScroll:true});
         const from=this.pointAt(at);this.sketch={from,to:from};this.tap=null;this.onSketch(this.sketch,false);
       }else if(this.pointers.size===1){
         const handle=this.hit(event.target);
