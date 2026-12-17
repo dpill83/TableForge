@@ -1,0 +1,1639 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Loot Forge</title>
+<base href="/tools/loot-box-tests/">
+<link href="https://fonts.googleapis.com/css2?family=Cinzel+Decorative:wght@400;700;900&family=Cinzel:wght@400;600;700&family=Crimson+Text:ital,wght@0,400;0,600;1,400;1,600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/css/loot-card-modal.css">
+<link rel="stylesheet" href="assets/css/base.css">
+<link rel="stylesheet" href="assets/css/scene.css">
+<link rel="stylesheet" href="assets/css/cards.css">
+<link rel="stylesheet" href="assets/css/effects.css">
+<link rel="stylesheet" href="assets/css/responsive.css">
+<style>
+#dm-link {
+  position: fixed;
+  bottom: clamp(0.5rem, 1.5vh, 1rem);
+  right: calc(clamp(0.5rem, 1.5vw, 1.5rem) + 3.5rem);
+  z-index: var(--z-ui, 100);
+  font-family: 'Cinzel', serif;
+  font-size: 0.85rem;
+  color: rgba(201,168,76,0.6);
+  background: transparent;
+  border: 1px solid rgba(201,168,76,0.2);
+  border-radius: 4px;
+  padding: 0.4rem 0.6rem;
+  text-decoration: none;
+  cursor: pointer;
+  transition: all 0.3s;
+}
+#dm-link:hover {
+  color: var(--gold-light, #f0d070);
+  border-color: rgba(201,168,76,0.5);
+  background: rgba(201,168,76,0.06);
+}
+#chest-wrap.pack-claimed {
+  cursor: default;
+}
+#chest-wrap.pack-claimed #chest-hint {
+  opacity: 0 !important;
+  visibility: hidden;
+}
+#chest-wrap.pack-claimed #chest-img-closed,
+#chest-wrap.pack-claimed #chest-img-partial,
+#chest-wrap.pack-claimed #chest-img-open {
+  opacity: 0 !important;
+}
+#chest-wrap.pack-claimed #chest-img-empty {
+  opacity: 1 !important;
+}
+#chest-wrap.pack-claimed #chest-glow {
+  opacity: 0 !important;
+}
+#chest-wrap.pack-claimed {
+  animation: none;
+}
+/* Empty chest layer: same sizing as scene.css chest PNGs; hidden until .pack-claimed */
+#chest-img-empty {
+  opacity: 0;
+  pointer-events: none;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  filter: drop-shadow(0 0 12px rgba(0,0,0,0.45));
+  transition: opacity 0.12s ease;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+#stage.stage--pack-claimed {
+  justify-content: flex-start;
+  padding-top: clamp(1rem, 3vh, 2rem);
+  padding-bottom: clamp(1rem, 3vh, 2rem);
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  gap: clamp(0.65rem, 2vh, 1.1rem);
+}
+.pack-claimed-msg {
+  position: relative;
+  z-index: 5;
+  flex-shrink: 0;
+  max-width: min(94vw, 36rem);
+  margin: 0 auto;
+  padding: 1rem 1.5rem;
+  font-family: 'Cinzel', serif;
+  font-size: clamp(1.2rem, 4.8vw, 1.65rem);
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: 0.02em;
+  color: #fff8e8;
+  text-align: center;
+  text-shadow: 0 1px 3px rgba(0,0,0,0.95), 0 0 18px rgba(0,0,0,0.75);
+  background: rgba(0,0,0,0.78);
+  border: 1px solid rgba(201,168,76,0.45);
+  border-radius: 14px;
+  box-shadow: 0 6px 28px rgba(0,0,0,0.65), inset 0 1px 0 rgba(255,255,255,0.06);
+}
+.pack-jackpot-msg {
+  position: relative;
+  z-index: 5;
+  flex-shrink: 0;
+  max-width: min(94vw, 44rem);
+  margin: 0 auto;
+  padding: 0.65rem 1.1rem;
+  font-family: 'Cinzel', serif;
+  font-size: clamp(0.9rem, 2.8vw, 1.05rem);
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: 0.02em;
+  color: var(--gold-light, #f0d070);
+  text-align: center;
+  text-shadow: 0 1px 2px rgba(0,0,0,0.85);
+  background: rgba(18,10,4,0.82);
+  border: 1px solid rgba(201,168,76,0.38);
+  border-radius: 10px;
+  box-shadow: 0 5px 20px rgba(0,0,0,0.5);
+}
+#slots-row.slots-row--claimed {
+  flex-direction: column;
+  align-items: center;
+  min-height: 0;
+  gap: 1.25rem;
+  margin-top: 0.25rem;
+  width: 100%;
+  max-width: min(98vw, 1600px);
+  position: relative;
+  z-index: 1;
+  overflow-x: visible;
+}
+.pack-history-block {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.5rem;
+}
+.pack-history-block + .pack-history-block {
+  padding-top: 1rem;
+  border-top: 1px solid rgba(201,168,76,0.12);
+}
+.pack-history-meta {
+  font-family: 'Cinzel', serif;
+  font-size: 0.8rem;
+  color: rgba(201,168,76,0.65);
+}
+.pack-history-open {
+  display: flex;
+  flex-wrap: nowrap;
+  justify-content: center;
+  gap: clamp(0.45rem, 1.2vw, 0.85rem);
+  align-items: flex-end;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: visible;
+  padding-bottom: 6px;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-gutter: stable;
+}
+.pack-history-open .item-slot {
+  flex-shrink: 0;
+  opacity: 1;
+  transform: scale(1);
+  animation: none;
+}
+/* Copy / download loot (pack exhausted): fixed bottom, matches #reset-btn look from scene.css */
+#pack-export-actions {
+  position: fixed;
+  bottom: clamp(1rem, 3vh, 2rem);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: var(--z-ui, 100);
+  display: flex;
+  gap: 0.6rem;
+  align-items: center;
+}
+#pack-export-actions[hidden] {
+  display: none !important;
+}
+#pack-copy-btn,
+#pack-download-btn,
+#pack-sort-btn {
+  font-family: 'Cinzel', serif;
+  font-size: clamp(0.55rem, 1.2vw, 0.72rem);
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: rgba(201,168,76,0.6);
+  background: transparent;
+  border: 1px solid rgba(201,168,76,0.2);
+  padding: 0.5rem 1.4rem;
+  cursor: pointer;
+  border-radius: 2px;
+  transition: all 0.3s;
+}
+#pack-copy-btn:hover,
+#pack-download-btn:hover,
+#pack-sort-btn:hover {
+  color: var(--gold-light, #f0d070);
+  border-color: rgba(201,168,76,0.5);
+  background: rgba(201,168,76,0.06);
+}
+
+/* Full item statblock overlay (pack page) */
+#statblock-dim {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  background: rgba(0, 0, 0, 0.72);
+  box-sizing: border-box;
+}
+#statblock-dim.active {
+  display: flex;
+}
+#statblock-panel {
+  position: relative;
+  width: min(680px, 96vw);
+  max-height: 88vh;
+  overflow-y: auto;
+  padding: 1.35rem 1.5rem 1.1rem;
+  border-radius: 12px;
+  border: 2px solid rgba(201, 168, 76, 0.48);
+  background: linear-gradient(165deg, rgba(28, 18, 8, 0.97) 0%, rgba(8, 5, 2, 0.98) 55%, rgba(14, 10, 6, 0.99) 100%);
+  box-shadow:
+    0 12px 48px rgba(0, 0, 0, 0.75),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  box-sizing: border-box;
+}
+#statblock-close {
+  position: absolute;
+  top: 0.55rem;
+  right: 0.55rem;
+  z-index: 1;
+  width: 2.1rem;
+  height: 2.1rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: 'Cinzel', serif;
+  font-size: 1rem;
+  line-height: 1;
+  color: rgba(201, 168, 76, 0.65);
+  background: transparent;
+  border: 1px solid rgba(201, 168, 76, 0.25);
+  border-radius: 4px;
+  cursor: pointer;
+  transition: color 0.2s, border-color 0.2s, background 0.2s;
+}
+#statblock-close:hover {
+  color: var(--gold-light, #f0d070);
+  border-color: rgba(201, 168, 76, 0.55);
+  background: rgba(201, 168, 76, 0.08);
+}
+#statblock-content {
+  padding-right: 1.75rem;
+}
+.statblock-name {
+  font-family: 'Cinzel Decorative', serif;
+  font-weight: 700;
+  font-size: clamp(1.15rem, 3.2vw, 1.65rem);
+  color: var(--gold-light, #f0d070);
+  text-align: center;
+  line-height: 1.25;
+  margin-bottom: 0.35rem;
+  text-shadow: 0 0 14px rgba(255, 213, 79, 0.25);
+}
+.statblock-rarity {
+  font-family: 'Cinzel', serif;
+  font-size: clamp(0.72rem, 1.8vw, 0.88rem);
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  text-align: center;
+  margin-bottom: 0.25rem;
+}
+.statblock-rarity.statblock-rarity--empty {
+  color: rgba(160, 140, 110, 0.55);
+}
+.statblock-category {
+  font-family: 'Crimson Text', serif;
+  font-size: clamp(0.95rem, 2.2vw, 1.05rem);
+  font-style: italic;
+  color: rgba(200, 185, 155, 0.88);
+  text-align: center;
+  margin-bottom: 0.65rem;
+}
+.statblock-rule {
+  border: none;
+  height: 1px;
+  margin: 0.55rem 0;
+  background: linear-gradient(to right, transparent, rgba(255, 213, 79, 0.45), transparent);
+}
+.statblock-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 1.25rem;
+  justify-content: space-between;
+  align-items: flex-start;
+  margin: 0.35rem 0 0.5rem;
+}
+.statblock-stat {
+  flex: 1 1 42%;
+  min-width: 8rem;
+}
+.statblock-label {
+  display: block;
+  font-family: 'Cinzel', serif;
+  font-size: 0.68rem;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: rgba(201, 168, 76, 0.75);
+  margin-bottom: 0.2rem;
+}
+.statblock-stat-body {
+  font-family: 'Cinzel', serif;
+  font-size: 0.92rem;
+  color: rgba(255, 248, 232, 0.92);
+}
+.statblock-section {
+  margin: 0.65rem 0 0.5rem;
+}
+.statblock-section-title {
+  font-family: 'Cinzel', serif;
+  font-size: 0.72rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: rgba(201, 168, 76, 0.8);
+  margin-bottom: 0.35rem;
+}
+.statblock-section-body {
+  font-family: 'Crimson Text', serif;
+  font-size: clamp(0.92rem, 2vw, 1.02rem);
+  line-height: 1.55;
+  color: rgba(210, 195, 165, 0.95);
+}
+.statblock-req .statblock-section-body {
+  font-style: italic;
+  color: rgba(179, 157, 219, 0.88);
+}
+.statblock-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 0.5rem 1rem;
+  margin-top: 0.75rem;
+  padding-top: 0.35rem;
+}
+.statblock-footer-author {
+  font-family: 'Cinzel', serif;
+  font-size: 0.72rem;
+  letter-spacing: 0.06em;
+  color: rgba(160, 130, 80, 0.8);
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.statblock-footer-id {
+  font-family: 'Cinzel', serif;
+  font-size: 0.65rem;
+  letter-spacing: 0.04em;
+  color: rgba(120, 105, 85, 0.65);
+  flex-shrink: 0;
+}
+.statblock-no-data {
+  font-family: 'Crimson Text', serif;
+  font-style: italic;
+  color: rgba(130, 118, 98, 0.55);
+}
+
+#card-modal .card-modal-details-btn {
+  position: absolute;
+  left: 50%;
+  bottom: 4.5%;
+  transform: translateX(-50%);
+  z-index: 2;
+  font-family: 'Cinzel', serif;
+  font-size: clamp(0.58rem, 1.35vw, 0.78rem);
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #f0d070;
+  background: rgba(12, 8, 4, 0.92);
+  border: 1px solid rgba(240, 208, 112, 0.65);
+  padding: 0.55rem 1.15rem;
+  border-radius: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+  min-height: 2.35rem;
+  box-shadow:
+    0 2px 10px rgba(0, 0, 0, 0.75),
+    0 0 12px rgba(201, 168, 76, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
+  transition: color 0.2s, border-color 0.2s, background 0.2s, box-shadow 0.2s, transform 0.2s;
+}
+#card-modal .card-modal-details-btn:hover {
+  color: #fff4c8;
+  border-color: rgba(255, 220, 120, 0.9);
+  background: rgba(28, 18, 6, 0.96);
+  box-shadow:
+    0 3px 14px rgba(0, 0, 0, 0.8),
+    0 0 18px rgba(201, 168, 76, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+#card-modal .card-modal-details-btn:active {
+  transform: translateX(-50%) scale(0.98);
+  background: rgba(40, 28, 10, 0.98);
+}
+
+/* ── Pack mobile: portrait stack + short-landscape compact ── */
+
+/* Shared solid export bar (portrait phones + short landscape) */
+@media (orientation: portrait) and (max-width: 900px),
+       (orientation: landscape) and (max-height: 560px) {
+  #stage.stage--pack-claimed {
+    justify-content: flex-start;
+    padding-top: max(0.5rem, env(safe-area-inset-top, 0px));
+    padding-bottom: calc(5.75rem + env(safe-area-inset-bottom, 0px));
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    gap: 0.55rem;
+  }
+
+  .pack-claimed-msg {
+    max-width: min(96vw, 28rem);
+    padding: 0.55rem 0.85rem;
+    font-size: clamp(0.85rem, 3.8vw, 1.05rem);
+    line-height: 1.3;
+    border-radius: 10px;
+    letter-spacing: 0.01em;
+  }
+  .pack-jackpot-msg {
+    max-width: min(96vw, 28rem);
+    padding: 0.45rem 0.75rem;
+    font-size: clamp(0.75rem, 3.2vw, 0.9rem);
+  }
+
+  .pack-history-block {
+    gap: 0.35rem;
+  }
+  .pack-history-block + .pack-history-block {
+    padding-top: 0.75rem;
+  }
+  .pack-history-meta {
+    font-size: 0.72rem;
+  }
+
+  #pack-export-actions {
+    left: 0;
+    right: 0;
+    bottom: 0;
+    transform: none;
+    width: 100%;
+    box-sizing: border-box;
+    justify-content: center;
+    gap: 0.65rem;
+    padding: 0.7rem 0.85rem calc(0.7rem + env(safe-area-inset-bottom, 0px));
+    background: linear-gradient(180deg, rgba(8, 5, 2, 0.55) 0%, rgba(8, 5, 2, 0.92) 35%, rgba(5, 3, 0, 0.97) 100%);
+    border-top: 1px solid rgba(201, 168, 76, 0.28);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+  }
+  #pack-copy-btn,
+  #pack-download-btn,
+  #pack-sort-btn {
+    flex: 1 1 0;
+    max-width: 11rem;
+    min-height: 2.75rem;
+    font-size: 0.78rem;
+    letter-spacing: 0.14em;
+    color: var(--gold-light, #f0d070);
+    background: rgba(201, 168, 76, 0.12);
+    border: 1px solid rgba(201, 168, 76, 0.45);
+    border-radius: 6px;
+    padding: 0.65rem 0.85rem;
+  }
+  #pack-copy-btn:active,
+  #pack-download-btn:active,
+  #pack-sort-btn:active {
+    background: rgba(201, 168, 76, 0.22);
+  }
+
+  body:has(#pack-export-actions:not([hidden])) #dm-link,
+  body:has(#pack-export-actions:not([hidden])) #loot-table-btn {
+    bottom: calc(4.85rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  #statblock-panel {
+    width: min(680px, 100%);
+    max-height: min(88vh, calc(100dvh - 2rem));
+    padding: 1.1rem 1rem 1rem;
+    border-radius: 10px;
+  }
+  #statblock-dim {
+    padding: 0.5rem;
+    align-items: flex-end;
+  }
+  #statblock-close {
+    width: 2.4rem;
+    height: 2.4rem;
+  }
+  #card-modal .card-modal-details-btn {
+    font-size: 0.68rem;
+    padding: 0.55rem 1rem;
+    min-height: 2.5rem;
+    letter-spacing: 0.1em;
+  }
+}
+
+/* Portrait: one card per line */
+@media (orientation: portrait) and (max-width: 900px) {
+  #chest-wrap.pack-claimed {
+    width: min(28vw, 96px);
+    height: min(22vw, 76px);
+    margin: 0 auto;
+    flex-shrink: 0;
+  }
+
+  #slots-row,
+  #slots-row.slots-row--claimed {
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 0.85rem;
+    margin-top: 0;
+    overflow-x: visible;
+    overflow-y: visible;
+    width: 100%;
+    min-height: 0;
+  }
+
+  .pack-history-open {
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 0.75rem;
+    overflow-x: visible;
+    scroll-snap-type: none;
+    padding-left: 0;
+    padding-right: 0;
+  }
+
+  #slots-row .item-slot,
+  .pack-history-open .item-slot {
+    width: min(78vw, 210px);
+    height: min(106vw, 286px);
+    flex-shrink: 0;
+    scroll-snap-align: none;
+  }
+
+  #slots-row .slot-icon,
+  .pack-history-open .slot-icon {
+    font-size: clamp(1.6rem, 7vw, 2.4rem);
+  }
+  #slots-row .card-front-face .slot .slot-icon img,
+  .pack-history-open .card-front-face .slot .slot-icon img {
+    max-width: 4rem !important;
+  }
+  #slots-row .slot-name,
+  .pack-history-open .slot-name {
+    font-size: clamp(0.62rem, 3.2vw, 0.82rem);
+  }
+}
+
+/* Phone landscape (short height): vh-sized cards — vw makes them too tall */
+@media (orientation: landscape) and (max-height: 560px) {
+  #stage {
+    padding-top: 0.25rem;
+    padding-bottom: calc(3.6rem + env(safe-area-inset-bottom, 0px));
+    gap: 0.25rem;
+  }
+  #stage.stage--pack-claimed {
+    padding-top: max(0.25rem, env(safe-area-inset-top, 0px));
+    padding-bottom: calc(3.6rem + env(safe-area-inset-bottom, 0px));
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    gap: 0.25rem;
+  }
+
+  .pack-claimed-msg {
+    max-width: min(92vw, 40rem);
+    padding: 0.28rem 0.65rem;
+    font-size: clamp(0.65rem, 3.2vh, 0.82rem);
+  }
+  .pack-jackpot-msg {
+    padding: 0.25rem 0.55rem;
+    font-size: clamp(0.6rem, 2.8vh, 0.75rem);
+  }
+
+  /* Opening chest: small; claimed chest: hide to free vertical space */
+  #chest-wrap {
+    width: min(22vh, 88px);
+    height: min(17vh, 68px);
+  }
+  #chest-wrap.pack-claimed {
+    display: none;
+  }
+  #chest-hint {
+    font-size: 0.5rem;
+    bottom: -14px;
+  }
+
+  #slots-row,
+  #slots-row.slots-row--claimed {
+    flex-direction: row;
+    flex-wrap: nowrap;
+    align-items: center;
+    justify-content: center;
+    gap: 0.45rem;
+    overflow-x: auto;
+    overflow-y: visible;
+    -webkit-overflow-scrolling: touch;
+    min-height: 0;
+    max-height: none;
+    flex: 1 1 auto;
+  }
+
+  .pack-history-open {
+    flex-direction: row;
+    flex-wrap: nowrap;
+    justify-content: center;
+    align-items: center;
+    gap: 0.45rem;
+    overflow-x: auto;
+    scroll-snap-type: x proximity;
+    width: 100%;
+  }
+  .pack-history-open .item-slot {
+    scroll-snap-align: start;
+  }
+
+  /* Size by vh (short axis), not vw — keeps cards from dominating height */
+  #slots-row .item-slot,
+  .pack-history-open .item-slot {
+    width: min(26vh, 100px);
+    height: min(36vh, 138px);
+    flex-shrink: 0;
+  }
+  #slots-row .slot-icon,
+  .pack-history-open .slot-icon {
+    font-size: clamp(0.95rem, 4.5vh, 1.35rem);
+  }
+  #slots-row .card-front-face .slot .slot-icon img,
+  .pack-history-open .card-front-face .slot .slot-icon img {
+    max-width: 2.1rem !important;
+  }
+  #slots-row .slot-name,
+  .pack-history-open .slot-name {
+    font-size: clamp(0.42rem, 2.4vh, 0.55rem);
+    letter-spacing: 0;
+    line-height: 1.15;
+  }
+
+  #pack-export-actions {
+    gap: 0.55rem;
+    padding: 0.35rem 0.75rem calc(0.35rem + env(safe-area-inset-bottom, 0px));
+  }
+  #pack-copy-btn,
+  #pack-download-btn,
+  #pack-sort-btn {
+    flex: 0 0 auto;
+    width: 8.25rem;
+    max-width: 38vw;
+    min-height: 2.25rem;
+    font-size: 0.68rem;
+    letter-spacing: 0.12em;
+    padding: 0.4rem 0.7rem;
+  }
+
+  body:has(#pack-export-actions:not([hidden])) #dm-link,
+  body:has(#pack-export-actions:not([hidden])) #loot-table-btn {
+    bottom: calc(3.35rem + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+@media (max-width: 480px) and (orientation: portrait) {
+  #chest-wrap.pack-claimed {
+    display: none;
+  }
+  .pack-claimed-msg {
+    font-size: clamp(0.8rem, 4vw, 0.98rem);
+    padding: 0.5rem 0.7rem;
+  }
+}
+
+</style>
+</head>
+<body>
+<!-- Atmospheric BG -->
+<div id="dungeon-bg"></div>
+
+<!-- Torches -->
+<div class="torch torch-left">
+  <div class="torch-glow"></div>
+  <div class="torch-wall-bracket"></div>
+  <div class="torch-head">
+    <div class="torch-flame"></div>
+  </div>
+</div>
+<div class="torch torch-right">
+  <div class="torch-glow"></div>
+  <div class="torch-wall-bracket"></div>
+  <div class="torch-head">
+    <div class="torch-flame"></div>
+  </div>
+</div>
+
+<!-- Particles -->
+<div id="particles"></div>
+
+<!-- Screen flash -->
+<div id="flash"></div>
+
+<!-- Dim overlay -->
+<div id="dim-overlay"></div>
+
+<!-- Card detail modal -->
+<div id="zoom-dim">
+  <div id="card-modal"></div>
+</div>
+
+<div id="statblock-dim">
+  <div id="statblock-panel" role="dialog" aria-modal="true">
+    <button type="button" id="statblock-close" aria-label="Close full details">✕</button>
+    <div id="statblock-content"></div>
+  </div>
+</div>
+
+<!-- Main Stage -->
+<div id="stage" class="flex-center-col">
+
+  <div id="pack-jackpot-msg" class="pack-jackpot-msg" hidden></div>
+  <div id="pack-claimed-msg" class="pack-claimed-msg" hidden></div>
+
+  <!-- Chest -->
+  <div id="chest-wrap" tabindex="0" role="button" aria-label="Open chest">
+    <div id="chest-glow"></div>
+    <img id="chest-img-closed"  class="abs-fill" src="assets/images/chest-closed.png"  alt="Closed chest"  draggable="false"/>
+    <img id="chest-img-partial" class="abs-fill" src="assets/images/chest-partial.png" alt="Opening chest" draggable="false"/>
+    <img id="chest-img-open"    class="abs-fill" src="assets/images/chest-open.png"    alt="Open chest"    draggable="false"/>
+    <img id="chest-img-empty"   class="abs-fill" src="assets/images/chest-empty.png"   alt="Empty chest"   draggable="false"/>
+    <div id="chest-hint">✦ CLICK TO OPEN ✦</div>
+  </div>
+
+  <!-- Item slots -->
+  <div id="slots-row"></div>
+
+</div>
+
+<!-- Card flip overlay -->
+<div id="card-flip-wrap" class="flex-center-col">
+  <!-- Light rays SVG -->
+  <svg id="light-rays" class="abs-fill" viewBox="0 0 100 100">
+    <g transform="translate(50,50)">
+      <rect class="ray" x="0" y="-1.5" width="80" height="3" transform="rotate(0)" style="transform-origin:0 0"/>
+      <rect class="ray" x="0" y="-1.5" width="80" height="3" transform="rotate(22.5)" style="transform-origin:0 0"/>
+      <rect class="ray" x="0" y="-1.5" width="80" height="3" transform="rotate(45)" style="transform-origin:0 0"/>
+      <rect class="ray" x="0" y="-1.5" width="80" height="3" transform="rotate(67.5)" style="transform-origin:0 0"/>
+      <rect class="ray" x="0" y="-1.5" width="80" height="3" transform="rotate(90)" style="transform-origin:0 0"/>
+      <rect class="ray" x="0" y="-1.5" width="80" height="3" transform="rotate(112.5)" style="transform-origin:0 0"/>
+      <rect class="ray" x="0" y="-1.5" width="80" height="3" transform="rotate(135)" style="transform-origin:0 0"/>
+      <rect class="ray" x="0" y="-1.5" width="80" height="3" transform="rotate(157.5)" style="transform-origin:0 0"/>
+      <rect class="ray" x="0" y="-1.5" width="80" height="3" transform="rotate(180)" style="transform-origin:0 0"/>
+      <rect class="ray" x="0" y="-1.5" width="80" height="3" transform="rotate(202.5)" style="transform-origin:0 0"/>
+      <rect class="ray" x="0" y="-1.5" width="80" height="3" transform="rotate(225)" style="transform-origin:0 0"/>
+      <rect class="ray" x="0" y="-1.5" width="80" height="3" transform="rotate(247.5)" style="transform-origin:0 0"/>
+      <rect class="ray" x="0" y="-1.5" width="80" height="3" transform="rotate(270)" style="transform-origin:0 0"/>
+      <rect class="ray" x="0" y="-1.5" width="80" height="3" transform="rotate(292.5)" style="transform-origin:0 0"/>
+      <rect class="ray" x="0" y="-1.5" width="80" height="3" transform="rotate(315)" style="transform-origin:0 0"/>
+      <rect class="ray" x="0" y="-1.5" width="80" height="3" transform="rotate(337.5)" style="transform-origin:0 0"/>
+    </g>
+  </svg>
+
+  <div id="flip-card-scene">
+    <div id="flip-card">
+      <!-- Back -->
+      <div class="card-face card-back abs-fill">
+        <div class="card-back-symbol">✦</div>
+        <div class="card-back-label">Rare...</div>
+      </div>
+      <!-- Front (legendary item) -->
+      <div class="card-face card-front abs-fill">
+        <div class="card-rarity-badge">Legendary</div>
+        <div class="card-icon">🗡️</div>
+        <div class="card-divider"></div>
+        <div class="card-item-name">Cloak of Elvenkind</div>
+        <div class="card-item-value">— gp</div>
+        <div class="card-desc-divider"></div>
+        <div class="card-item-desc">Once per long rest:<br>Turn invisible</div>
+      </div>
+    </div>
+  </div>
+
+  <div id="found-text">YOU FOUND A THING!</div>
+</div>
+
+<!-- Reset button hidden on pack page (no re-open) -->
+<button id="reset-btn" style="display:none">✦ Open Another ✦</button>
+<div id="pack-export-actions" hidden>
+  <button type="button" id="pack-copy-btn" aria-label="Copy all loot to clipboard">Copy</button>
+  <button type="button" id="pack-download-btn" aria-label="Download all loot as pack.txt">Download</button>
+  <button type="button" id="pack-sort-btn" aria-label="Open Loot Sorter with this pack">Sort loot</button>
+</div>
+<a href="loot-table.html" id="loot-table-btn" title="Loot Table" aria-label="Loot Table"><img src="assets/images/chest-closed.png" alt=""></a>
+<a href="dm" id="dm-link" title="DM Dashboard">DM ↗</a>
+
+<script src="assets/js/loot-constants.js"></script>
+<script src="assets/js/loot-gsb-import.js"></script>
+<script src="assets/js/loot-display.js"></script>
+<script src="assets/js/loot-audio.js"></script>
+<script src="assets/js/loot-animation.js"></script>
+<script>
+(function() {
+
+  const API_BASE = '/tools/loot-box-tests/api';
+  let packId = null;
+  let packReady = false;
+  let currentRoll = null;
+  let state = 'idle';
+
+  const chestWrap  = document.getElementById('chest-wrap');
+  const chestHint  = document.getElementById('chest-hint');
+  const slotsRow   = document.getElementById('slots-row');
+  const stage      = document.getElementById('stage');
+  const cardWrap   = document.getElementById('card-flip-wrap');
+  const flipCard   = document.getElementById('flip-card');
+  const cardFront  = flipCard.querySelector('.card-front');
+  const cardBack   = flipCard.querySelector('.card-back');
+  const foundText  = document.getElementById('found-text');
+  const lightRays  = document.getElementById('light-rays');
+  const flashEl    = document.getElementById('flash');
+  const dimOverlay = document.getElementById('dim-overlay');
+  const zoomDim    = document.getElementById('zoom-dim');
+  const cardModal = document.getElementById('card-modal');
+  const statblockDim = document.getElementById('statblock-dim');
+  const statblockContent = document.getElementById('statblock-content');
+  const statblockClose = document.getElementById('statblock-close');
+  const particlesContainer = document.getElementById('particles');
+  const packJackpotMsg = document.getElementById('pack-jackpot-msg');
+  const packClaimedMsg = document.getElementById('pack-claimed-msg');
+  const packExportActions = document.getElementById('pack-export-actions');
+  const packCopyBtn = document.getElementById('pack-copy-btn');
+  const packDownloadBtn = document.getElementById('pack-download-btn');
+  const packSortBtn = document.getElementById('pack-sort-btn');
+  const LOOT_SORTER_HANDOFF_KEY = 'loot-forge-sorter-handoff';
+  let copyLootOpens = null;
+  let copyLootLabel = '';
+  let lootTableCache = null;
+
+  function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+  function formatOpenedAt(at) {
+    if (!at) return '';
+    try {
+      var normalized = String(at).replace(' ', 'T');
+      var d = new Date(normalized);
+      if (isNaN(d.getTime())) return String(at);
+      return d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+    } catch (e) {
+      return String(at);
+    }
+  }
+
+  function normalizeForClipboard(s) {
+    if (s == null || s === '') return '';
+    return String(s).replace(/\r\n/g, '\n').replace(/\r/g, '\n').replace(/\n+/g, ' ').trim();
+  }
+
+  function formatItemForClipboard(item) {
+    if (!item) return '';
+    var cat = item.category ? String(item.category) : '';
+    var idPart = item.id != null && item.id !== '' ? ' [id ' + item.id + ']' : '';
+    var lines = [
+      '- ' + (item.name || '(unnamed)') + ' — ' + (item.rarity || '') + (cat ? ' — ' + cat : '') + idPart,
+      '  Value: ' + itemValueStr(item)
+    ];
+    var desc = (window.LootGsbImport && window.LootGsbImport.itemBodyText)
+      ? window.LootGsbImport.itemBodyText(item)
+      : (item.properties || item.description || '');
+    if (desc) lines.push('  ' + normalizeForClipboard(desc));
+    if (item.requirements) lines.push('  Requirements: ' + normalizeForClipboard(item.requirements));
+    if (item.author != null && String(item.author).trim()) lines.push('  Author: ' + normalizeForClipboard(item.author));
+    return lines.join('\n');
+  }
+
+  function buildPackLootClipboardText(label, pid, opens) {
+    var out = [];
+    if (label) out.push('Pack: ' + label);
+    if (pid) out.push('Pack ID: ' + pid);
+    out.push('URL: ' + location.href);
+    out.push('');
+    var list = Array.isArray(opens) ? opens : [];
+    var multi = list.length > 1;
+    for (var i = 0; i < list.length; i++) {
+      var open = list[i];
+      if (multi) {
+        var hdr = '--- Open ' + (i + 1);
+        if (open.opened_at) hdr += ' — ' + formatOpenedAt(open.opened_at);
+        hdr += ' ---';
+        out.push(hdr);
+      } else if (open.opened_at) {
+        out.push('Opened: ' + formatOpenedAt(open.opened_at));
+      }
+      var mundane = Array.isArray(open.mundane) ? open.mundane : [];
+      if (mundane.length) {
+        out.push('Mundane:');
+        for (var m = 0; m < mundane.length; m++) {
+          out.push(formatItemForClipboard(mundane[m]));
+        }
+      }
+      out.push('Reveal:');
+      if (open.reveal) out.push(formatItemForClipboard(open.reveal));
+      else out.push('- (none)');
+      if (i < list.length - 1) out.push('');
+    }
+    return out.join('\n');
+  }
+
+  function copyTextToClipboard(text) {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      return navigator.clipboard.writeText(text);
+    }
+    return new Promise(function(resolve, reject) {
+      var ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.left = '-9999px';
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        if (document.execCommand('copy')) resolve();
+        else reject(new Error('copy failed'));
+      } catch (err) {
+        reject(err);
+      } finally {
+        document.body.removeChild(ta);
+      }
+    });
+  }
+
+  function hidePackCopy() {
+    copyLootOpens = null;
+    copyLootLabel = '';
+    if (packExportActions) packExportActions.setAttribute('hidden', '');
+  }
+
+  function setPackCopyAvailable(opens, label) {
+    if (!packExportActions) return;
+    var list = Array.isArray(opens) ? opens : [];
+    if (!list.length) {
+      hidePackCopy();
+      return;
+    }
+    copyLootOpens = list;
+    copyLootLabel = label != null ? String(label) : '';
+    packExportActions.removeAttribute('hidden');
+  }
+
+  async function onPackCopyClick() {
+    if (!packCopyBtn || !copyLootOpens || !copyLootOpens.length) return;
+    var text = buildPackLootClipboardText(copyLootLabel, packId, copyLootOpens);
+    try {
+      await copyTextToClipboard(text);
+      var orig = packCopyBtn.textContent;
+      packCopyBtn.textContent = 'Copied!';
+      setTimeout(function() { packCopyBtn.textContent = orig; }, 1500);
+    } catch (_e) {}
+  }
+
+  function onPackDownloadClick() {
+    if (!packDownloadBtn || !copyLootOpens || !copyLootOpens.length) return;
+    var text = buildPackLootClipboardText(copyLootLabel, packId, copyLootOpens);
+    var blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = 'pack.txt';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    var orig = packDownloadBtn.textContent;
+    packDownloadBtn.textContent = 'Saved!';
+    setTimeout(function() { packDownloadBtn.textContent = orig; }, 1500);
+  }
+
+  function onPackSortClick() {
+    if (!packSortBtn || !copyLootOpens || !copyLootOpens.length) return;
+    var text = buildPackLootClipboardText(copyLootLabel, packId, copyLootOpens);
+    try {
+      sessionStorage.setItem(LOOT_SORTER_HANDOFF_KEY, JSON.stringify({
+        text: text,
+        packId: packId,
+        at: new Date().toISOString()
+      }));
+    } catch (_e) {}
+    window.location.href = '../loot-sorter/loot-sorter.html';
+  }
+
+  async function getLootTable() {
+    if (lootTableCache && Array.isArray(lootTableCache.items)) return lootTableCache;
+    try {
+      const res = await fetch('/api/loot-table', { cache: 'no-cache' });
+      if (!res.ok) return null;
+      const data = await res.json();
+      lootTableCache = data;
+      return data;
+    } catch (_e) {
+      return null;
+    }
+  }
+
+  async function resolveJackpotItemName(guaranteedItemId, opens) {
+    var gid = Number(guaranteedItemId);
+    if (Number.isNaN(gid)) return '';
+
+    var list = Array.isArray(opens) ? opens : [];
+    for (var i = 0; i < list.length; i++) {
+      var reveal = list[i] && list[i].reveal ? list[i].reveal : null;
+      if (!reveal) continue;
+      var rid = Number(reveal.id);
+      if (!Number.isNaN(rid) && rid === gid && reveal.name) {
+        return String(reveal.name);
+      }
+    }
+
+    var loot = await getLootTable();
+    var items = loot && Array.isArray(loot.items) ? loot.items : [];
+    for (var j = 0; j < items.length; j++) {
+      var item = items[j];
+      if (!item) continue;
+      var iid = Number(item.id);
+      if (!Number.isNaN(iid) && iid === gid && item.name) return String(item.name);
+    }
+    return 'Item #' + String(gid);
+  }
+
+  async function updateJackpotBanner(_packData) {
+    // Hidden until we have a proper post-win jackpot celebration (don't spoil the item).
+    if (!packJackpotMsg) return;
+    packJackpotMsg.hidden = true;
+    packJackpotMsg.textContent = '';
+  }
+
+  function wireRevealedSlot(slot) {
+    function activate() {
+      openCardModal(slot);
+    }
+    slot.addEventListener('click', activate);
+    slot.addEventListener('keydown', function(e) {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        activate();
+      }
+    });
+  }
+
+  function renderOpensIntoSlots(opens) {
+    slotsRow.innerHTML = '';
+    slotsRow.classList.add('slots-row--claimed');
+    opens.forEach(function(open) {
+      var mundane = Array.isArray(open.mundane) ? open.mundane : [];
+      var currentRoll = { mundane: mundane, reveal: open.reveal || null };
+      var block = document.createElement('div');
+      block.className = 'pack-history-block';
+      if (opens.length > 1 && open.opened_at) {
+        var meta = document.createElement('div');
+        meta.className = 'pack-history-meta';
+        meta.textContent = formatOpenedAt(open.opened_at);
+        block.appendChild(meta);
+      }
+      var row = document.createElement('div');
+      row.className = 'pack-history-open';
+      for (var i = 0; i < mundane.length; i++) {
+        var slot = createSlot(mundane[i], false, currentRoll);
+        var inner = slot.querySelector('.card-inner');
+        if (inner) inner.classList.add('flipped');
+        wireRevealedSlot(slot);
+        row.appendChild(slot);
+      }
+      var mysterySlot = createSlot(null, true, currentRoll);
+      var innerM = mysterySlot.querySelector('.card-inner');
+      if (innerM) innerM.classList.add('flipped');
+      wireRevealedSlot(mysterySlot);
+      row.appendChild(mysterySlot);
+      block.appendChild(row);
+      slotsRow.appendChild(block);
+    });
+  }
+
+  function showClaimedState(label, opens) {
+    packReady = false;
+    state = 'claimed';
+    stage.classList.add('stage--pack-claimed');
+    chestWrap.classList.add('pack-claimed');
+    chestWrap.style.pointerEvents = 'none';
+    chestWrap.setAttribute('aria-disabled', 'true');
+    chestWrap.setAttribute('aria-label', 'Chest has been looted');
+    chestHint.textContent = '';
+    packClaimedMsg.hidden = false;
+    packClaimedMsg.textContent = (label ? label + ' — ' : '') + 'This chest has already been claimed.';
+    var list = Array.isArray(opens) ? opens : [];
+    if (list.length) {
+      renderOpensIntoSlots(list);
+    } else {
+      slotsRow.innerHTML = '';
+      slotsRow.classList.remove('slots-row--claimed');
+    }
+    setPackCopyAvailable(list, label);
+  }
+
+  function showEmptyScreen(message) {
+    hidePackCopy();
+    stage.classList.remove('stage--pack-claimed');
+    packClaimedMsg.hidden = true;
+    packClaimedMsg.textContent = '';
+    chestWrap.classList.remove('pack-claimed');
+    chestWrap.style.display = 'none';
+    slotsRow.innerHTML = '';
+    slotsRow.classList.remove('slots-row--claimed');
+    const empty = document.createElement('div');
+    empty.className = 'flex-center-col';
+    empty.style.cssText = 'text-align:center; padding:2rem;';
+    empty.innerHTML = '<img src="assets/images/chest-closed.png" alt="" style="max-width:200px; margin-bottom:1rem; opacity:0.9;">' +
+      '<p style="font-family:\'Cinzel\',serif; color:#c9a84c; font-size:clamp(1rem,4vw,1.25rem);">' + String(message).replace(/</g, '&lt;') + '</p>';
+    stage.appendChild(empty);
+  }
+
+  function scrollSlotIntoView(slot) {
+    if (!slot) return;
+    slot.scrollIntoView({ block: 'nearest', behavior: 'auto' });
+  }
+
+  function flipSlotFaceUp(slot) {
+    const inner = slot.querySelector('.card-inner');
+    if (!inner || inner.classList.contains('flipped')) return;
+    playFlipSound();
+    inner.classList.add('flipped');
+  }
+
+  function openCardModal(slot) {
+    const item = slot._item;
+    if (!item) return;
+    const rm = RARITY_META[item.rarity] || RARITY_META['Common'];
+    const frameBg = rm.frame ? `url('${rm.frame}'), linear-gradient(160deg, #1c1200 0%, #0d0900 100%)` : '';
+    cardModal.style.backgroundImage = frameBg || '';
+    cardModal.style.borderColor = rm.color;
+    cardModal.style.boxShadow = `0 0 30px ${rm.glow}, 0 0 60px rgba(0,0,0,0.4)`;
+
+    const descSrc = (window.LootGsbImport && window.LootGsbImport.itemBodyText)
+      ? window.LootGsbImport.itemBodyText(item)
+      : (item.properties || item.description || '');
+    const desc = String(descSrc || '').replace(/</g, '&lt;').replace(/\n/g, '<br>');
+    const descBlock = desc
+      ? `<div class="card-modal-desc-divider"></div><div class="card-modal-desc">${desc}</div>`
+      : '';
+    const reqHtml = item.requirements ? `<div class="card-modal-req">${item.requirements}</div>` : '';
+    const authorRaw = item.author != null ? String(item.author).trim() : '';
+    const authorHtml = authorRaw
+      ? `<div class="card-modal-author">${authorRaw.replace(/</g, '&lt;')}</div>`
+      : '';
+
+    cardModal.innerHTML = `
+      <div class="card-modal-content">
+        <br>
+        <div class="card-modal-rarity" style="color:${rm.color}">${item.rarity}</div>
+        <div class="card-modal-icon">${itemIconHTML(item, 'clamp(3rem,9vw,5rem)')}</div>
+        <div class="card-modal-divider"></div>
+        <div class="card-modal-name">${item.name}</div>
+        <div class="card-modal-value">${itemValueStr(item)}</div>
+        ${descBlock}
+        ${reqHtml}
+        ${authorHtml}
+      </div>
+      <button type="button" class="card-modal-details-btn">✦ Full Details ✦</button>
+    `;
+    var detailsBtn = cardModal.querySelector('.card-modal-details-btn');
+    if (detailsBtn) {
+      detailsBtn.addEventListener('click', function(e) {
+        e.preventDefault();
+        e.stopPropagation();
+        closeCardModal();
+        openStatblock(item);
+      });
+    }
+    zoomDim.classList.add('active');
+  }
+
+  function closeCardModal() {
+    zoomDim.classList.remove('active');
+    cardModal.innerHTML = '';
+  }
+
+  function escapeHtml(s) {
+    return String(s)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+  }
+
+  function noData(val) {
+    if (val == null || val === '') return '<span class="statblock-no-data">— No Data —</span>';
+    if (typeof val === 'string' && val.trim() === '') return '<span class="statblock-no-data">— No Data —</span>';
+    return escapeHtml(typeof val === 'string' ? val : String(val));
+  }
+
+  function weightHasUnit(s) {
+    var t = String(s).toLowerCase();
+    return /\blbs?\b/.test(t) || /\bkg\b/.test(t) || /\boz\b/.test(t) || /\d\s*g\b/.test(t);
+  }
+
+  function formatWeight(item) {
+    if (!item) return noData(null);
+    var w = item.weight;
+    if (w == null || w === '') return noData(null);
+    var s = String(w).trim();
+    if (s === '') return noData(null);
+    if (!weightHasUnit(s)) s = s + ' lb';
+    return escapeHtml(s);
+  }
+
+  function statblockValueHtml(item) {
+    var v = itemValueStr(item);
+    if (v === '— gp') return '<span class="statblock-no-data">— No Data —</span>';
+    return escapeHtml(v);
+  }
+
+  function openStatblock(item) {
+    if (!item || !statblockContent) return;
+    var rarityRaw = item.rarity != null ? String(item.rarity).trim() : '';
+    var rm = rarityRaw ? (RARITY_META[item.rarity] || RARITY_META['Common']) : null;
+    var rarityClass = rarityRaw ? 'statblock-rarity' : 'statblock-rarity statblock-rarity--empty';
+    var rarityStyle = rm && rarityRaw ? ' style="color:' + rm.color + '"' : '';
+    var rarityHtml = rarityRaw ? escapeHtml(rarityRaw) : noData(null);
+
+    var Imp = window.LootGsbImport;
+    var descTrim = Imp && Imp.itemDescriptionText
+      ? Imp.itemDescriptionText(item)
+      : String(item.description || '').trim();
+    var rulesTrim = Imp?.itemRulesText?.(item) ?? '';
+    var propsTrim = Imp && Imp.itemPropertiesText
+      ? Imp.itemPropertiesText(item)
+      : String(
+          Array.isArray(item.properties)
+            ? item.properties.join('\n')
+            : (item.properties != null ? item.properties : '')
+        ).trim();
+
+    var bodySections = '';
+    if (descTrim) {
+      bodySections +=
+        '<div class="statblock-section">' +
+        '<div class="statblock-section-title">Description</div>' +
+        '<div class="statblock-section-body">' + escapeHtml(descTrim).replace(/\n/g, '<br>') + '</div>' +
+        '</div>';
+    }
+    if (rulesTrim) {
+      if (bodySections) bodySections += '<hr class="statblock-rule">';
+      bodySections +=
+        '<div class="statblock-section">' +
+        '<div class="statblock-section-title">Rules text</div>' +
+        '<div class="statblock-section-body">' + escapeHtml(rulesTrim).replace(/\n/g, '<br>') + '</div>' +
+        '</div>';
+    }
+    if (propsTrim) {
+      if (bodySections) bodySections += '<hr class="statblock-rule">';
+      bodySections +=
+        '<div class="statblock-section">' +
+        '<div class="statblock-section-title">Properties</div>' +
+        '<div class="statblock-section-body">' + escapeHtml(propsTrim).replace(/\n/g, '<br>') + '</div>' +
+        '</div>';
+    }
+    if (!bodySections) {
+      bodySections =
+        '<div class="statblock-section">' +
+        '<div class="statblock-section-title">Description</div>' +
+        '<div class="statblock-section-body">' + noData(null) + '</div>' +
+        '</div>';
+    }
+
+    var reqRaw = item.requirements;
+    var reqStr = reqRaw != null ? String(reqRaw) : '';
+    var reqTrim = reqStr.trim();
+    var reqSection = '';
+    if (reqTrim) {
+      reqSection =
+        '<hr class="statblock-rule">' +
+        '<div class="statblock-section statblock-req">' +
+        '<div class="statblock-section-title">Requirements</div>' +
+        '<div class="statblock-section-body">' + escapeHtml(reqStr).replace(/\n/g, '<br>') + '</div>' +
+        '</div>';
+    }
+
+    var idRaw = item.id;
+    var idStr = idRaw != null && String(idRaw).trim() !== '' ? String(idRaw) : '';
+    var idFooter = idStr
+      ? '<span class="statblock-footer-id">#' + escapeHtml(idStr) + '</span>'
+      : '<span class="statblock-footer-id">' + noData(null) + '</span>';
+
+    statblockContent.innerHTML =
+      '<div class="statblock-name">' + noData(item.name) + '</div>' +
+      '<div class="' + rarityClass + '"' + rarityStyle + '>' + rarityHtml + '</div>' +
+      '<div class="statblock-category">' + noData(item.category) + '</div>' +
+      '<hr class="statblock-rule">' +
+      '<div class="statblock-stats">' +
+        '<div class="statblock-stat">' +
+        '<span class="statblock-label">Value</span>' +
+        '<div class="statblock-stat-body">' + statblockValueHtml(item) + '</div></div>' +
+        '<div class="statblock-stat">' +
+        '<span class="statblock-label">Weight</span>' +
+        '<div class="statblock-stat-body">' + formatWeight(item) + '</div></div>' +
+      '</div>' +
+      '<hr class="statblock-rule">' +
+      bodySections +
+      reqSection +
+      '<hr class="statblock-rule">' +
+      '<div class="statblock-footer">' +
+        '<div class="statblock-footer-author">' + noData(item.author != null ? String(item.author).trim() : '') + '</div>' +
+        idFooter +
+      '</div>';
+
+    if (statblockDim) statblockDim.classList.add('active');
+  }
+
+  function closeStatblock() {
+    if (statblockDim) statblockDim.classList.remove('active');
+    if (statblockContent) statblockContent.innerHTML = '';
+  }
+
+  function buildCardBack(revealItem) {
+    const rm = revealItem ? (RARITY_META[revealItem.rarity] || RARITY_META['Rare']) : RARITY_META['Rare'];
+    const frameUrl = rm.frame ? `url('${rm.frame}')` : '';
+    cardBack.style.backgroundImage = frameUrl ? `${frameUrl}, linear-gradient(135deg, #1a0830 0%, #0d0520 100%)` : '';
+    cardBack.style.borderColor = rm.color;
+    cardBack.style.boxShadow = `0 0 30px ${rm.glow}, 0 0 80px ${rm.glow.replace('0.8','0.3')}, inset 0 0 30px ${rm.glow.replace('0.8','0.1')}`;
+    const labelEl = cardBack.querySelector('.card-back-label');
+    if (labelEl) labelEl.textContent = (revealItem ? revealItem.rarity : 'Rare') + '…';
+  }
+
+  async function runReveal() {
+    if (state !== 'idle' || !packReady || !packId) return;
+
+    const openRes = await fetch(API_BASE + '/pack/' + packId + '/open', { method: 'POST' });
+    if (openRes.status === 410) {
+      var body410 = null;
+      try {
+        body410 = await openRes.json();
+      } catch (e) {}
+      var label410 = body410 && body410.label ? String(body410.label) : '';
+      var opens410 = body410 && Array.isArray(body410.opens) ? body410.opens : [];
+      showClaimedState(label410, opens410);
+      return;
+    }
+    if (!openRes.ok) {
+      showEmptyScreen('Could not open chest. Try again.');
+      return;
+    }
+    const openData = await openRes.json();
+    // API returns { mundane, reveal }
+    currentRoll = openData;
+
+    state = 'opening';
+
+    chestWrap.classList.add('chest-shake');
+    await wait(2600);
+    chestWrap.classList.remove('chest-shake');
+
+    getAudioCtx();
+
+    chestHint.style.opacity = '0';
+    chestWrap.style.cursor = 'default';
+    setTimeout(() => { chestHint.style.animation = 'none'; }, 650);
+
+    const imgClosed  = document.getElementById('chest-img-closed');
+    const imgPartial = document.getElementById('chest-img-partial');
+    const imgOpen    = document.getElementById('chest-img-open');
+
+    playCreak();
+    chestWrap.classList.add('lid-creak');
+    spawnSparks(6, particlesContainer);
+
+    await wait(300);
+    if (imgClosed)  imgClosed.style.opacity  = '0';
+    if (imgPartial) imgPartial.style.opacity = '1';
+
+    await wait(250);
+
+    chestWrap.classList.add('lid-open');
+    if (imgPartial) imgPartial.style.opacity = '0';
+    if (imgOpen)    imgOpen.style.opacity    = '1';
+    spawnSparks(18, particlesContainer);
+    await wait(300);
+
+    await wait(900);
+
+    const pitches = [700, 820, 940, 1060];
+    const mundaneItems = currentRoll ? currentRoll.mundane : [];
+
+    for (let i = 0; i < mundaneItems.length; i++) {
+      const slot = createSlot(mundaneItems[i], false, currentRoll);
+      slot.style.opacity = '0';
+      slot.style.transform = 'scale(0.8)';
+      slotsRow.appendChild(slot);
+    }
+
+    const mysterySlot = createSlot(null, true, currentRoll);
+    mysterySlot.style.opacity = '0';
+    mysterySlot.style.transform = 'scale(0.8)';
+    slotsRow.appendChild(mysterySlot);
+
+    stage.classList.add('stage--pack-claimed');
+    slotsRow.offsetHeight;
+
+    const allSlots = slotsRow.querySelectorAll('.item-slot');
+
+    for (let i = 0; i < mundaneItems.length; i++) {
+      const slot = allSlots[i];
+
+      scrollSlotIntoView(slot);
+      await flyItemToSlot(mundaneItems[i], slot, chestWrap);
+
+      playPop(pitches[i]);
+      spawnSparks(5, particlesContainer);
+      slot.style.transition = 'opacity 0.12s ease, transform 0.35s cubic-bezier(0.34,1.56,0.64,1)';
+      slot.style.opacity = '1';
+      slot.style.transform = 'scale(1)';
+      slot.classList.add('revealed');
+      scrollSlotIntoView(slot);
+
+      function handleSlotActivate(s) {
+        const inner = s.querySelector('.card-inner');
+        if (!inner) return;
+        if (!inner.classList.contains('flipped')) {
+          flipSlotFaceUp(s);
+        } else {
+          openCardModal(s);
+        }
+      }
+      slot.addEventListener('click', () => handleSlotActivate(slot));
+      slot.addEventListener('keydown', function(e) {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          handleSlotActivate(slot);
+        }
+      });
+
+      await wait(480);
+    }
+
+    await wait(300);
+
+    scrollSlotIntoView(mysterySlot);
+    await new Promise(resolve => {
+      const chestRect = chestWrap.getBoundingClientRect();
+      const slotRect  = mysterySlot.getBoundingClientRect();
+      const startX = chestRect.left + chestRect.width / 2;
+      const startY = chestRect.top + chestRect.height * 0.2;
+      const endX   = slotRect.left + slotRect.width / 2;
+      const endY   = slotRect.top  + slotRect.height / 2;
+      const peakY  = Math.min(startY, endY) - window.innerHeight * 0.22;
+
+      const flyer = document.createElement('div');
+      flyer.className = 'flying-item';
+      flyer.style.cssText = `left:${startX}px;top:${startY}px;transform:translate(-50%,-50%) scale(1.4);font-size:clamp(2rem,4.5vw,3.5rem);filter:drop-shadow(0 0 20px rgba(179,157,219,0.9))`;
+      flyer.innerHTML = `<span style="color:rgba(179,157,219,0.8);font-family:'Cinzel Decorative',serif;animation:mystery-pulse 0.4s ease-in-out infinite alternate">?</span>`;
+      document.body.appendChild(flyer);
+
+      const steps = 80;
+      let frame = 0;
+      const tick = () => {
+        frame++;
+        const t = frame / steps;
+        const ease = t < 0.5 ? 2*t*t : -1+(4-2*t)*t;
+        const bx = startX + (endX - startX) * t;
+        const by = (1-t)*(1-t)*startY + 2*(1-t)*t*peakY + t*t*endY;
+        const scale = 1.4 - 0.45 * ease;
+        flyer.style.left = bx + 'px';
+        flyer.style.top  = by + 'px';
+        flyer.style.transform = `translate(-50%,-50%) scale(${scale})`;
+        flyer.style.opacity = t > 0.8 ? (1 - (t-0.8)/0.2).toString() : '1';
+        if (frame < steps) requestAnimationFrame(tick);
+        else { flyer.remove(); resolve(); }
+      };
+      requestAnimationFrame(tick);
+    });
+
+    playPop(1040);
+    spawnSparks(8, particlesContainer);
+    mysterySlot.style.transition = 'opacity 0.12s ease, transform 0.4s cubic-bezier(0.34,1.56,0.64,1)';
+    mysterySlot.style.opacity = '1';
+    mysterySlot.style.transform = 'scale(1)';
+    mysterySlot.classList.add('revealed');
+    scrollSlotIntoView(mysterySlot);
+
+    function handleMysterySlotActivate() {
+      const inner = mysterySlot.querySelector('.card-inner');
+      if (!inner) return;
+      if (!inner.classList.contains('flipped')) {
+        flipSlotFaceUp(mysterySlot);
+      } else {
+        openCardModal(mysterySlot);
+      }
+    }
+    mysterySlot.addEventListener('click', handleMysterySlotActivate);
+    mysterySlot.addEventListener('keydown', function(e) {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        handleMysterySlotActivate();
+      }
+    });
+
+    state = 'done';
+
+    try {
+      if (packId) {
+        var pr = await fetch(API_BASE + '/pack/' + packId, { cache: 'no-cache' });
+        if (pr.ok) {
+          var pj = await pr.json();
+          var qAfter = Number(pj.quantity ?? 0);
+          if (qAfter < 1 && Array.isArray(pj.opens) && pj.opens.length) {
+            chestWrap.classList.add('pack-claimed');
+            chestWrap.style.pointerEvents = 'none';
+            chestWrap.setAttribute('aria-disabled', 'true');
+            chestWrap.setAttribute('aria-label', 'Chest has been looted');
+            setPackCopyAvailable(pj.opens, pj.label != null ? String(pj.label) : '');
+          } else {
+            hidePackCopy();
+          }
+        } else {
+          hidePackCopy();
+        }
+      }
+    } catch (_e) {
+      hidePackCopy();
+    }
+  }
+
+  // ── Init: disable chest until GET pack resolves ──
+  (async function init() {
+    packId = location.pathname.match(/\/pack\/([a-z0-9]+)/)?.[1];
+    chestWrap.style.pointerEvents = 'none';
+    chestWrap.setAttribute('aria-disabled', 'true');
+    chestHint.textContent = '⟳ Loading…';
+
+    if (!packId) {
+      hidePackCopy();
+      showEmptyScreen('Pack not found.');
+      return;
+    }
+
+    const res = await fetch(API_BASE + '/pack/' + packId);
+    if (res.status === 404) {
+      showEmptyScreen('Pack not found.');
+      return;
+    }
+    if (res.status === 410) {
+      var data410 = await res.json().catch(function() { return {}; });
+      var labelGone = data410.label ? String(data410.label) : '';
+      var opensGone = Array.isArray(data410.opens) ? data410.opens : [];
+      showClaimedState(labelGone, opensGone);
+      return;
+    }
+    if (!res.ok) {
+      showEmptyScreen('Could not load pack. Try again.');
+      return;
+    }
+
+    const packData = await res.json();
+    await updateJackpotBanner(packData);
+    var qty = Number(packData.quantity ?? 0);
+    if (qty < 1) {
+      var labelEx = packData.label ? String(packData.label) : '';
+      var opensEx = Array.isArray(packData.opens) ? packData.opens : [];
+      showClaimedState(labelEx, opensEx);
+      return;
+    }
+
+    stage.classList.remove('stage--pack-claimed');
+    hidePackCopy();
+    packReady = true;
+    chestWrap.style.pointerEvents = '';
+    chestWrap.removeAttribute('aria-disabled');
+    chestHint.textContent = '✦ CLICK TO OPEN ✦';
+  })();
+
+  if (packCopyBtn) packCopyBtn.addEventListener('click', onPackCopyClick);
+  if (packDownloadBtn) packDownloadBtn.addEventListener('click', onPackDownloadClick);
+  if (packSortBtn) packSortBtn.addEventListener('click', onPackSortClick);
+
+  chestWrap.addEventListener('click', runReveal);
+  chestWrap.addEventListener('keydown', function(e) {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      runReveal();
+    }
+  });
+
+  zoomDim.addEventListener('click', () => closeCardModal());
+
+  if (statblockDim) {
+    statblockDim.addEventListener('click', function(e) {
+      if (e.target === statblockDim) closeStatblock();
+    });
+  }
+  if (statblockClose) statblockClose.addEventListener('click', function() { closeStatblock(); });
+  document.addEventListener('keydown', function(e) {
+    if (e.key !== 'Escape' || !statblockDim || !statblockDim.classList.contains('active')) return;
+    e.preventDefault();
+    closeStatblock();
+  });
+
+  setInterval(() => {
+    if (Math.random() > 0.6) spawnSparks(1, particlesContainer);
+  }, 800);
+
+  var idleTimer = null;
+  var idleDelay = 3000;
+  function goIdle() {
+    document.body.classList.add('idle');
+    idleTimer = null;
+  }
+  function clearIdle() {
+    document.body.classList.remove('idle');
+    if (idleTimer) clearTimeout(idleTimer);
+    idleTimer = setTimeout(goIdle, idleDelay);
+  }
+  idleTimer = setTimeout(goIdle, idleDelay);
+  document.body.addEventListener('mousemove', clearIdle, { passive: true });
+  document.body.addEventListener('keydown', clearIdle, { passive: true });
+  document.body.addEventListener('touchstart', clearIdle, { passive: true });
+  document.body.addEventListener('scroll', clearIdle, { passive: true });
+
+})();
+</script>
+</body>
+</html>

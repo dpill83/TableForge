@@ -1,0 +1,2903 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Loot Forge — Pack Builder</title>
+<link href="https://fonts.googleapis.com/css2?family=Cinzel+Decorative:wght@400;700;900&family=Cinzel:wght@400;600;700&family=Crimson+Text:ital,wght@0,400;0,600;1,400;1,600&display=swap" rel="stylesheet">
+<script>
+(function () {
+  try {
+    var t = localStorage.getItem('loot-forge-dm-theme');
+    if (t !== 'light' && t !== 'dark') t = 'light';
+    document.documentElement.setAttribute('data-theme', t);
+  } catch (e) {
+    document.documentElement.setAttribute('data-theme', 'light');
+  }
+})();
+</script>
+<style>
+:root,
+[data-theme="dark"] {
+  --gold:            #c9a84c;
+  --gold-light:      #f0d070;
+  --gold-dim:        #8a6f30;
+  --gold-glow:       rgba(201,168,76,0.5);
+  --gold-glow-soft:  rgba(201,168,76,0.15);
+
+  --common:     #9aa0a6;
+  --uncommon:   #4fc3f7;
+  --rare:       #b39ddb;
+  --very-rare:  #ff8a65;
+  --legendary:  #ffd54f;
+
+  --bg:         #08050200;
+  --bg-deep:    #060300;
+  --surface:    rgba(20,11,4,0.92);
+  --surface-2:  rgba(30,16,6,0.80);
+  --surface-3:  rgba(40,22,8,0.60);
+
+  --input-bg:   rgba(10,6,2,0.8);
+  --option-bg:  #110800;
+  --inset-bg:   rgba(10,6,2,0.6);
+  --card-bg:    rgba(10,5,2,0.85);
+  --overlay-bg: rgba(0,0,0,0.75);
+  --modal-shadow: 0 24px 60px rgba(0,0,0,0.6), 0 0 0 1px var(--border-dim);
+
+  --border:     rgba(201,168,76,0.30);
+  --border-dim: rgba(201,168,76,0.15);
+  --border-hot: rgba(201,168,76,0.65);
+
+  --text:       rgba(240,215,140,0.95);
+  --text-dim:   rgba(201,168,76,0.65);
+  --text-muted: rgba(160,130,80,0.50);
+
+  --reveal-color: #b39ddb;
+  --reveal-glow:  rgba(179,157,219,0.55);
+
+  --atm-1: rgba(100,60,10,0.18);
+  --atm-2: rgba(60,20,5,0.15);
+  --atm-3: rgba(80,30,10,0.12);
+  --noise-opacity: 0.5;
+  --title-shadow: 0 0 20px var(--gold-glow);
+  --value-shadow: 0 0 12px var(--gold-glow);
+
+  --font-display: 'Cinzel Decorative', serif;
+  --font-heading: 'Cinzel', serif;
+  --font-body:    'Crimson Text', Georgia, serif;
+
+  --r-sm: 4px;
+  --r-md: 6px;
+  --r-lg: 10px;
+}
+
+[data-theme="light"] {
+  --gold:            #9a7a28;
+  --gold-light:      #7a5f18;
+  --gold-dim:        #b8943a;
+  --gold-glow:       rgba(154,122,40,0.35);
+  --gold-glow-soft:  rgba(154,122,40,0.12);
+
+  --bg:         #f4efe600;
+  --bg-deep:    #f4efe6;
+  --surface:    rgba(255,252,245,0.96);
+  --surface-2:  rgba(245,238,225,0.95);
+  --surface-3:  rgba(235,225,205,0.85);
+
+  --input-bg:   rgba(255,255,255,0.92);
+  --option-bg:  #fffdf8;
+  --inset-bg:   rgba(240,232,215,0.85);
+  --card-bg:    rgba(250,245,235,0.95);
+  --overlay-bg: rgba(40,28,12,0.45);
+  --modal-shadow: 0 24px 60px rgba(60,40,15,0.18), 0 0 0 1px var(--border-dim);
+
+  --border:     rgba(140,110,50,0.40);
+  --border-dim: rgba(140,110,50,0.22);
+  --border-hot: rgba(120,90,30,0.70);
+
+  --text:       #2a1f12;
+  --text-dim:   #5c4a32;
+  --text-muted: #7a6550;
+
+  --atm-1: rgba(180,140,60,0.10);
+  --atm-2: rgba(160,120,50,0.06);
+  --atm-3: rgba(140,100,40,0.05);
+  --noise-opacity: 0.18;
+  --title-shadow: none;
+  --value-shadow: none;
+}
+
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+body {
+  font-family: var(--font-body);
+  background: var(--bg-deep);
+  min-height: 100vh;
+  color: var(--text);
+  overflow-x: hidden;
+}
+
+/* ── Atmospheric background ── */
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  background:
+    radial-gradient(ellipse 60% 40% at 50% 0%, var(--atm-1) 0%, transparent 70%),
+    radial-gradient(ellipse 40% 30% at 20% 80%, var(--atm-2) 0%, transparent 60%),
+    radial-gradient(ellipse 40% 30% at 80% 70%, var(--atm-3) 0%, transparent 60%);
+  pointer-events: none;
+  z-index: 0;
+}
+
+/* Noise texture overlay */
+body::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.75' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.035'/%3E%3C/svg%3E");
+  pointer-events: none;
+  z-index: 0;
+  opacity: var(--noise-opacity);
+}
+
+#app {
+  position: relative;
+  z-index: 1;
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 2rem 1.5rem 4rem;
+}
+
+/* ══════════════════════════════
+   LAYOUT UTILITIES
+══════════════════════════════ */
+.hidden { display: none !important; }
+.visible { display: flex; }
+.visible-block { display: block; }
+
+.field-group--fill { flex: 1; min-width: 180px; }
+.field-group--grow { flex: 1; min-width: 160px; }
+.field-label-optional { color: var(--text-muted); font-size: 12px; letter-spacing: 0.05em; }
+
+.form-row { display: flex; align-items: flex-end; gap: 1.25rem; flex-wrap: wrap; }
+.form-group-stack { display: flex; flex-direction: column; gap: 4px; }
+.form-group-inline { display: flex; align-items: center; gap: 10px; }
+.pos-relative { position: relative; }
+
+.field-input--compact { font-size: 15px; padding: 7px 10px; }
+.field-input--search { font-size: 15px; padding: 6px 10px; width: 200px; }
+
+.panel-box--pad { padding: 1rem 1.25rem; }
+.mode-hint-text { font-size: 14px; color: var(--text-muted); font-style: italic; line-height: 1.6; }
+.mode-hint-accent { color: var(--gold-light); font-style: normal; }
+
+.packs-toolbar-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.packs-filters { display: flex; gap: 5px; }
+.link-cta { color: var(--gold-light); cursor: pointer; }
+
+.modal-body-col { flex: 1; display: flex; flex-direction: column; gap: 8px; }
+.modal-qr-col { display: flex; flex-direction: column; gap: 6px; align-items: center; }
+.qr-placeholder { font-size: 13px; color: var(--text-muted); }
+
+.slot-pinned--mt { margin-top: 2px; }
+
+/* ══════════════════════════════
+   HEADER
+══════════════════════════════ */
+.dm-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 2.5rem;
+  padding-bottom: 1rem;
+  border-bottom: 1px solid var(--border-dim);
+}
+
+.dm-wordmark {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.dm-wordmark-title {
+  font-family: var(--font-display);
+  font-size: 15px;
+  letter-spacing: 0.12em;
+  color: var(--gold-light);
+  text-shadow: var(--title-shadow);
+}
+
+.dm-wordmark-sub {
+  font-family: var(--font-heading);
+  font-size: 13px;
+  letter-spacing: 0.25em;
+  color: var(--text-muted);
+  text-transform: uppercase;
+}
+
+.dm-header-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.header-btn {
+  font-family: var(--font-heading);
+  font-size: 14px;
+  letter-spacing: 0.06em;
+  padding: 5px 14px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  transition: all 0.2s;
+}
+.header-btn:hover {
+  border-color: var(--gold);
+  color: var(--gold-light);
+  background: var(--gold-glow-soft);
+}
+a.header-btn {
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+}
+
+.dm-key-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dm-key-input-wrap {
+  display: none;
+  align-items: center;
+  gap: 6px;
+}
+.dm-key-input-wrap.open { display: flex; }
+
+.dm-key-input {
+  font-family: var(--font-body);
+  font-size: 15px;
+  padding: 5px 10px;
+  width: 160px;
+  background: var(--input-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  color: var(--text);
+}
+.dm-key-input:focus { outline: none; border-color: var(--gold); box-shadow: 0 0 0 2px var(--gold-glow-soft); }
+.dm-key-input::placeholder { color: var(--text-muted); }
+
+@keyframes shakeX {
+  0%, 100% { transform: translateX(0); }
+  10%, 30%, 50%, 70%, 90% { transform: translateX(-6px); }
+  20%, 40%, 60%, 80% { transform: translateX(6px); }
+}
+.shake {
+  animation: shakeX 380ms ease-in-out;
+}
+
+.dm-key-pill {
+  font-family: var(--font-heading);
+  font-size: 14px;
+  letter-spacing: 0.04em;
+  color: var(--gold-light);
+  background: var(--gold-glow-soft);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  padding: 5px 10px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dm-key-clear {
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 13px;
+  padding: 0;
+  line-height: 1;
+}
+.dm-key-clear:hover { color: var(--very-rare); }
+
+/* ══════════════════════════════
+   PACK META ROW
+══════════════════════════════ */
+.pack-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  align-items: end;
+  margin-bottom: 2rem;
+  padding: 1.25rem 1.5rem;
+  background: var(--surface);
+  border: 1px solid var(--border-dim);
+  border-radius: var(--r-lg);
+}
+
+/* Must beat .field-group { display: flex } on the same element */
+.field-group.player-field { display: none; }
+.field-group.player-field.visible { display: flex; flex-direction: column; gap: 5px; }
+
+.field-group {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.field-label {
+  font-family: var(--font-heading);
+  font-size: 13px;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.field-input {
+  font-family: var(--font-body);
+  font-size: 16px;
+  padding: 8px 12px;
+  background: var(--input-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  color: var(--text);
+  transition: border-color 0.2s, box-shadow 0.2s;
+  width: 100%;
+}
+.field-input:focus {
+  outline: none;
+  border-color: var(--gold);
+  box-shadow: 0 0 0 2px var(--gold-glow-soft);
+}
+.field-input::placeholder { color: var(--text-muted); }
+
+select.field-input {
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' stroke='%23c9a84c' stroke-width='1.5' fill='none' stroke-linecap='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  padding-right: 30px;
+  cursor: pointer;
+}
+select.field-input option { background: var(--option-bg); color: var(--text); }
+
+.type-pills {
+  display: flex;
+  gap: 6px;
+}
+
+.type-pill {
+  font-family: var(--font-heading);
+  font-size: 14px;
+  letter-spacing: 0.04em;
+  padding: 7px 14px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  transition: all 0.2s;
+  white-space: nowrap;
+}
+.type-pill:hover { color: var(--text); border-color: var(--border-hot); }
+.type-pill.active {
+  background: var(--gold-glow-soft);
+  border-color: var(--gold);
+  color: var(--gold-light);
+}
+
+/* ══════════════════════════════
+   BUILDER BODY
+══════════════════════════════ */
+.builder-body {
+  display: grid;
+  grid-template-columns: 240px 1fr;
+  gap: 1.5rem;
+  align-items: start;
+}
+
+/* ── LEFT PANEL ── */
+.left-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.panel-box {
+  background: var(--surface);
+  border: 1px solid var(--border-dim);
+  border-radius: var(--r-lg);
+  padding: 1.25rem;
+}
+
+.panel-box-title {
+  font-family: var(--font-heading);
+  font-size: 13px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  margin-bottom: 1rem;
+  padding-bottom: 0.6rem;
+  border-bottom: 1px solid var(--border-dim);
+}
+
+/* Slider */
+.slider-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.slider-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+
+.slider-label {
+  font-family: var(--font-heading);
+  font-size: 14px;
+  letter-spacing: 0.06em;
+  color: var(--text-dim);
+}
+
+.slider-value {
+  font-family: var(--font-display);
+  font-size: 18px;
+  color: var(--gold-light);
+  text-shadow: var(--value-shadow);
+  min-width: 24px;
+  text-align: right;
+}
+
+.slider-sub {
+  font-size: 14px;
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+input[type=range] {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 3px;
+  background: linear-gradient(to right, var(--gold) 0%, var(--gold) var(--pct, 0%), rgba(201,168,76,0.2) var(--pct, 0%), rgba(201,168,76,0.2) 100%);
+  border-radius: 2px;
+  outline: none;
+  cursor: pointer;
+}
+input[type=range]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--gold-light);
+  border: 2px solid var(--bg-deep);
+  box-shadow: 0 0 8px var(--gold-glow);
+  cursor: pointer;
+  transition: box-shadow 0.2s;
+}
+input[type=range]::-webkit-slider-thumb:hover {
+  box-shadow: 0 0 14px var(--gold-glow);
+}
+
+/* Categories */
+.cat-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.cat-chip {
+  font-family: var(--font-heading);
+  font-size: 13px;
+  letter-spacing: 0.04em;
+  padding: 4px 9px;
+  border-radius: 20px;
+  border: 1px solid var(--border-dim);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: all 0.18s;
+}
+.cat-chip:hover { color: var(--text-dim); border-color: var(--border); }
+.cat-chip.on {
+  background: var(--gold-glow-soft);
+  border-color: var(--gold);
+  color: var(--gold-light);
+}
+
+#author-grid {
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+#sources-panel.sources-error .panel-box-title {
+  color: var(--very-rare);
+}
+
+/* ── RIGHT PANEL ── */
+.right-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+}
+
+/* ── CARD STAGE ── */
+.card-stage {
+  background: var(--surface);
+  border: 1px solid var(--border-dim);
+  border-radius: var(--r-lg);
+  padding: 1.5rem;
+  min-height: 340px;
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.stage-label {
+  font-family: var(--font-heading);
+  font-size: 13px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  padding-bottom: 0.6rem;
+  border-bottom: 1px solid var(--border-dim);
+}
+
+.card-row {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+
+/* ── CARD SLOT ── */
+.card-slot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 100px;
+  max-width: 140px;
+  transition: opacity 0.3s;
+}
+
+.card-slot.disabled {
+  opacity: 0.22;
+  pointer-events: none;
+}
+
+.card-frame {
+  width: 100%;
+  aspect-ratio: 2/3;
+  border-radius: var(--r-md);
+  border: 1px solid var(--border);
+  background: var(--card-bg);
+  position: relative;
+  overflow: hidden;
+  transition: border-color 0.2s, box-shadow 0.2s;
+  cursor: pointer;
+}
+
+.card-frame::before {
+  content: '';
+  position: absolute;
+  inset: 3px;
+  border-radius: 4px;
+  border: 1px solid var(--border-dim);
+  pointer-events: none;
+}
+
+/* Corner ornaments */
+.card-frame::after {
+  content: '◆';
+  position: absolute;
+  top: 6px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 8px;
+  color: var(--text-muted);
+  opacity: 0.6;
+}
+
+.card-frame:hover {
+  border-color: var(--gold);
+  box-shadow: 0 0 12px var(--gold-glow-soft), inset 0 0 20px rgba(201,168,76,0.04);
+}
+
+.card-slot-number {
+  position: absolute;
+  bottom: 28px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-family: var(--font-display);
+  font-size: 12px;
+  color: var(--text-muted);
+  letter-spacing: 0.05em;
+  opacity: 0.5;
+}
+
+.card-slot-icon {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -60%);
+  font-size: 22px;
+  opacity: 0.25;
+}
+
+/* Reveal card special */
+.card-slot.reveal .card-frame {
+  border-color: var(--reveal-color);
+  box-shadow: 0 0 18px var(--reveal-glow), inset 0 0 30px rgba(179,157,219,0.05);
+}
+
+.card-slot.reveal .card-frame::after {
+  color: var(--reveal-color);
+  opacity: 0.8;
+  text-shadow: 0 0 8px var(--reveal-glow);
+}
+
+.card-slot.reveal .card-frame::before {
+  border-color: rgba(179,157,219,0.25);
+}
+
+.reveal-label {
+  font-family: var(--font-heading);
+  font-size: 12px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--reveal-color);
+  text-shadow: 0 0 8px var(--reveal-glow);
+  opacity: 0.9;
+}
+
+.slot-label {
+  font-family: var(--font-heading);
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+  text-transform: uppercase;
+}
+
+/* ── RARITY DROPDOWNS (inline under each card) ── */
+.slot-rarity {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.rarity-range-sep {
+  text-align: center;
+  font-size: 12px;
+  color: var(--text-muted);
+  letter-spacing: 0.1em;
+}
+
+.rarity-select {
+  font-family: var(--font-body);
+  font-size: 14px;
+  padding: 4px 22px 4px 8px;
+  background: var(--input-bg);
+  border: 1px solid var(--border-dim);
+  border-radius: var(--r-sm);
+  color: var(--text-dim);
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%238a6f30' stroke-width='1.2' fill='none' stroke-linecap='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 7px center;
+  cursor: pointer;
+  width: 100%;
+  transition: border-color 0.2s;
+}
+
+.rarity-select:focus {
+  outline: none;
+  border-color: var(--gold);
+}
+
+.rarity-select option { background: var(--option-bg); color: var(--text); }
+
+.rarity-select[data-rarity="mundane"]   { color: var(--text-muted); }
+.rarity-select[data-rarity="common"]    { color: var(--common); border-color: rgba(154,160,166,0.3); }
+.rarity-select[data-rarity="uncommon"]  { color: var(--uncommon); border-color: rgba(79,195,247,0.3); }
+.rarity-select[data-rarity="rare"]      { color: var(--rare); border-color: rgba(179,157,219,0.35); }
+.rarity-select[data-rarity="very-rare"] { color: var(--very-rare); border-color: rgba(255,138,101,0.35); }
+.rarity-select[data-rarity="legendary"] { color: var(--legendary); border-color: rgba(255,213,79,0.35); }
+
+.card-slot.reveal .rarity-select {
+  border-color: rgba(179,157,219,0.3);
+  color: var(--reveal-color);
+}
+
+.jackpot-results {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  margin-top: 3px;
+  z-index: 100;
+  max-height: 180px;
+  overflow-y: auto;
+  display: none;
+}
+.jackpot-results.open { display: block; }
+.jackpot-result-item {
+  font-family: var(--font-body);
+  font-size: 15px;
+  padding: 7px 12px;
+  color: var(--text-dim);
+  cursor: pointer;
+  border-bottom: 1px solid var(--border-dim);
+  transition: background 0.15s;
+}
+.jackpot-result-item:last-child { border-bottom: none; }
+.jackpot-result-item:hover { background: var(--surface-3); color: var(--gold-light); }
+
+.pin-results {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  margin-top: 3px;
+  z-index: 100;
+  max-height: 180px;
+  overflow-y: auto;
+  display: none;
+}
+.pin-results.open { display: block; }
+.pin-result-item {
+  font-family: var(--font-body);
+  font-size: 14px;
+  padding: 7px 10px;
+  color: var(--text-dim);
+  cursor: pointer;
+  border-bottom: 1px solid var(--border-dim);
+  transition: background 0.15s;
+}
+.pin-result-item:last-child { border-bottom: none; }
+.pin-result-item:hover { background: var(--surface-3); color: var(--gold-light); }
+
+/* ── MODE PANELS ── */
+.mode-panel { display: none; }
+.mode-panel.visible { display: block; }
+
+.pack-count-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.pack-count-input {
+  font-family: var(--font-display);
+  font-size: 22px;
+  width: 68px;
+  text-align: center;
+  padding: 6px 4px;
+  background: var(--input-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  color: var(--gold-light);
+  text-shadow: var(--value-shadow);
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+.pack-count-input::-webkit-outer-spin-button,
+.pack-count-input::-webkit-inner-spin-button { -webkit-appearance: none; }
+.pack-count-input:focus { outline: none; border-color: var(--gold); box-shadow: 0 0 0 2px var(--gold-glow-soft); }
+
+.pack-count-label { font-family: var(--font-heading); font-size: 14px; letter-spacing: 0.06em; color: var(--text-dim); }
+.pack-count-hint  { font-size: 14px; color: var(--text-muted); font-style: italic; }
+
+/* Curated: per-slot pin */
+.slot-pin-btn {
+  font-family: var(--font-heading);
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  padding: 3px 8px;
+  border-radius: 20px;
+  border: 1px solid var(--border-dim);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: all 0.18s;
+  width: 100%;
+}
+.slot-pin-btn:hover { border-color: var(--border); color: var(--text-dim); }
+
+.slot-pin-area { width: 100%; display: none; flex-direction: column; gap: 4px; }
+.slot-pin-area.open { display: flex; }
+
+.slot-pin-search {
+  font-family: var(--font-body);
+  font-size: 14px;
+  padding: 4px 8px;
+  background: var(--input-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  color: var(--text);
+  width: 100%;
+}
+.slot-pin-search:focus { outline: none; border-color: var(--gold); }
+.slot-pin-search::placeholder { color: var(--text-muted); }
+
+.slot-pinned {
+  font-size: 13px;
+  color: var(--gold-light);
+  background: rgba(201,168,76,0.08);
+  border: 1px solid rgba(201,168,76,0.25);
+  border-radius: var(--r-sm);
+  padding: 3px 8px;
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  width: 100%;
+}
+.slot-pinned.visible { display: flex; }
+.slot-pinned-name { font-family: var(--font-heading); font-size: 12px; letter-spacing: 0.04em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+.slot-pinned-clear { background: none; border: none; color: var(--text-muted); cursor: pointer; font-size: 13px; padding: 0 2px; flex-shrink: 0; }
+.slot-pinned-clear:hover { color: var(--very-rare); }
+
+.card-slot.pinned .card-frame {
+  border-color: var(--gold);
+  box-shadow: 0 0 14px var(--gold-glow-soft), inset 0 0 20px rgba(201,168,76,0.05);
+}
+
+/* ── FOOTER ACTIONS ── */
+.builder-footer {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 10px;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border-dim);
+}
+
+.footer-hint {
+  font-size: 14px;
+  color: var(--text-muted);
+  font-style: italic;
+  flex: 1;
+}
+
+.btn {
+  font-family: var(--font-heading);
+  font-size: 14px;
+  letter-spacing: 0.06em;
+  padding: 8px 20px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  transition: all 0.2s;
+}
+.btn:hover {
+  border-color: var(--border-hot);
+  color: var(--text);
+}
+
+.btn-create {
+  border-color: var(--gold-dim);
+  color: var(--gold-light);
+  background: rgba(201,168,76,0.06);
+  position: relative;
+  overflow: hidden;
+}
+.btn-create::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(135deg, transparent 40%, rgba(240,208,112,0.06) 100%);
+  pointer-events: none;
+}
+.btn-create:hover {
+  border-color: var(--gold);
+  background: rgba(201,168,76,0.12);
+  box-shadow: 0 0 16px var(--gold-glow-soft);
+}
+
+/* Divider ornament */
+.ornament-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-muted);
+  font-size: 13px;
+  letter-spacing: 0.2em;
+  margin: 0.25rem 0;
+}
+.ornament-divider::before,
+.ornament-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--border-dim);
+}
+
+/* ══════════════════════════════
+   SCROLLBAR
+══════════════════════════════ */
+::-webkit-scrollbar { width: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: var(--border-hot); }
+
+/* ══════════════════════════════
+   ANIMATIONS
+══════════════════════════════ */
+@keyframes fadeSlideIn {
+  from { opacity: 0; transform: translateY(8px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+.card-slot {
+  animation: fadeSlideIn 0.3s ease both;
+}
+.card-slot:nth-child(1) { animation-delay: 0.00s; }
+.card-slot:nth-child(2) { animation-delay: 0.04s; }
+.card-slot:nth-child(3) { animation-delay: 0.08s; }
+.card-slot:nth-child(4) { animation-delay: 0.12s; }
+.card-slot:nth-child(5) { animation-delay: 0.16s; }
+.card-slot:nth-child(6) { animation-delay: 0.20s; }
+
+@keyframes revealPulse {
+  0%, 100% { box-shadow: 0 0 18px var(--reveal-glow), inset 0 0 30px rgba(179,157,219,0.05); }
+  50%       { box-shadow: 0 0 28px var(--reveal-glow), inset 0 0 40px rgba(179,157,219,0.09); }
+}
+.card-slot.reveal .card-frame {
+  animation: revealPulse 3s ease-in-out infinite;
+}
+
+/* ── PACK MODE PILLS ── */
+.mode-pills { display: flex; flex-direction: column; gap: 6px; }
+
+.mode-pill {
+  display: flex; align-items: center; gap: 10px;
+  padding: 9px 12px; border-radius: var(--r-md);
+  border: 1px solid var(--border-dim); background: transparent;
+  cursor: pointer; text-align: left; transition: all 0.2s; width: 100%;
+}
+.mode-pill:hover { border-color: var(--border); background: rgba(201,168,76,0.04); }
+.mode-pill.active { border-color: var(--gold); background: var(--gold-glow-soft); }
+
+.mode-pill-icon { font-size: 15px; flex-shrink: 0; opacity: 0.8; }
+.mode-pill-text { display: flex; flex-direction: column; gap: 2px; }
+.mode-pill-name { font-family: var(--font-heading); font-size: 14px; letter-spacing: 0.06em; color: var(--text-dim); }
+.mode-pill.active .mode-pill-name { color: var(--gold-light); }
+.mode-pill-desc { font-size: 13px; color: var(--text-muted); font-style: italic; }
+
+/* ── CURATED RESULT TAG ── */
+.curated-result {
+  display: none; align-items: center; justify-content: space-between;
+  margin-top: 6px; padding: 5px 8px;
+  background: rgba(179,157,219,0.1); border: 1px solid rgba(179,157,219,0.3);
+  border-radius: var(--r-sm);
+}
+.curated-result.visible { display: flex; }
+.curated-result-name { font-size: 14px; color: var(--rare); font-family: var(--font-heading); letter-spacing: 0.04em; }
+.curated-clear { background: none; border: none; color: var(--text-muted); cursor: pointer; font-size: 13px; padding: 0 2px; transition: color 0.15s; }
+.curated-clear:hover { color: var(--very-rare); }
+
+/* ── MODE HINT ── */
+.mode-hint {
+  margin-top: 12px; font-size: 13px; color: var(--text-muted);
+  font-style: italic; line-height: 1.5;
+  border-top: 1px solid var(--border-dim); padding-top: 10px;
+}
+
+
+/* ══════════════════════════════
+   MY PACKS VIEW
+══════════════════════════════ */
+#view-builder, #view-packs { transition: opacity 0.2s; }
+
+#app-packs {
+  position: relative;
+  z-index: 1;
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 2rem 1.5rem 4rem;
+}
+
+.packs-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 1rem;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.packs-summary {
+  font-size: 14px;
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.packs-table-wrap {
+  background: var(--surface);
+  border: 1px solid var(--border-dim);
+  border-radius: var(--r-lg);
+  overflow: hidden;
+}
+
+.packs-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 15px;
+}
+
+.packs-table thead tr {
+  border-bottom: 1px solid var(--border-dim);
+}
+
+.packs-table th {
+  font-family: var(--font-heading);
+  font-size: 12px;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  padding: 10px 14px;
+  text-align: left;
+  font-weight: 400;
+}
+
+.packs-table td {
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border-dim);
+  color: var(--text-dim);
+  vertical-align: middle;
+}
+
+.packs-table tbody tr:last-child td { border-bottom: none; }
+
+.packs-table tbody tr {
+  transition: background 0.15s;
+  cursor: pointer;
+}
+.packs-table tbody tr:hover { background: rgba(201,168,76,0.04); }
+
+.pack-row-label {
+  font-family: var(--font-heading);
+  font-size: 15px;
+  letter-spacing: 0.02em;
+  color: var(--text);
+}
+
+.pack-row-player {
+  display: block;
+  margin-top: 2px;
+  font-size: 13px;
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.pack-row-mode {
+  font-size: 14px;
+  padding: 2px 9px;
+  border-radius: 20px;
+  border: 1px solid;
+  display: inline-block;
+}
+.pack-row-mode.curated {
+  color: var(--rare);
+  border-color: rgba(179,157,219,0.35);
+  background: rgba(179,157,219,0.08);
+}
+.pack-row-mode.gamble {
+  color: var(--legendary);
+  border-color: rgba(255,213,79,0.3);
+  background: rgba(255,213,79,0.06);
+}
+.pack-row-mode.shared {
+  color: var(--rare);
+  border-color: rgba(179,157,219,0.35);
+  background: rgba(179,157,219,0.08);
+}
+.pack-row-mode.personal {
+  color: var(--legendary);
+  border-color: rgba(255,213,79,0.3);
+  background: rgba(255,213,79,0.06);
+}
+
+.status-badge {
+  font-size: 13px;
+  padding: 2px 8px;
+  border-radius: 20px;
+  font-weight: 500;
+  display: inline-block;
+}
+.status-badge.active {
+  background: rgba(29,158,117,0.2);
+  color: #7dd3a8;
+  border: 1px solid rgba(29,158,117,0.35);
+}
+.status-badge.exhausted {
+  background: rgba(154,160,166,0.15);
+  color: var(--common);
+  border: 1px solid rgba(154,160,166,0.25);
+}
+
+.jackpot-opened-badge {
+  margin-left: 8px;
+  background: rgba(255,213,79,0.12);
+  color: var(--legendary);
+  border: 1px solid rgba(255,213,79,0.35);
+  font-size: 13px;
+  padding: 2px 8px;
+  border-radius: 20px;
+  font-weight: 600;
+  display: inline-block;
+}
+
+.pack-row-actions {
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
+}
+
+.btn-sm {
+  font-size: 14px;
+  padding: 4px 10px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--border-dim);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  font-family: var(--font-heading);
+  letter-spacing: 0.04em;
+  transition: all 0.18s;
+}
+.btn-sm:hover { border-color: var(--gold); color: var(--gold-light); background: var(--gold-glow-soft); }
+.btn-sm.danger:hover { border-color: var(--very-rare); color: var(--very-rare); background: rgba(255,138,101,0.08); }
+
+.packs-empty {
+  display: none;
+  text-align: center;
+  padding: 3rem 1rem;
+  font-size: 15px;
+  color: var(--text-muted);
+  font-style: italic;
+}
+.packs-empty.visible { display: block; }
+
+/* ══════════════════════════════
+   PACK DETAIL MODAL
+══════════════════════════════ */
+.pack-modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: var(--overlay-bg);
+  z-index: 500;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 1.5rem;
+  -webkit-backdrop-filter: blur(2px);
+  backdrop-filter: blur(2px);
+}
+.pack-modal-overlay.open { display: flex; }
+
+.modal-history-wrap { display: none; }
+.modal-history-title { margin-bottom: 0.75rem; }
+.modal-history-list { display: flex; flex-direction: column; gap: 6px; }
+.modal-history-row { display: flex; justify-content: space-between; gap: 10px; }
+.modal-history-row-item { color: var(--text-dim); }
+.modal-history-row-when { color: var(--text-muted); font-size: 15px; }
+
+.pack-modal-inner {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  width: 100%;
+  max-width: 560px;
+  min-width: 0;
+  box-shadow: var(--modal-shadow);
+  animation: fadeSlideIn 0.2s ease both;
+}
+
+/* Wider modal when viewing a Gamble batch (long URLs + many rows). */
+.pack-modal-inner.pack-modal-inner--gamble-batch {
+  max-width: min(92vw, 760px);
+}
+
+.pack-modal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  padding: 1.25rem 1.5rem 1rem;
+  border-bottom: 1px solid var(--border-dim);
+}
+
+.pack-modal-title {
+  font-family: var(--font-heading);
+  font-size: 15px;
+  letter-spacing: 0.04em;
+  color: var(--gold-light);
+  margin-bottom: 3px;
+}
+
+.pack-modal-sub {
+  font-size: 14px;
+  color: var(--text-muted);
+}
+
+.pack-modal-close {
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  font-size: 16px;
+  cursor: pointer;
+  padding: 2px 4px;
+  line-height: 1;
+  transition: color 0.15s;
+}
+.pack-modal-close:hover { color: var(--very-rare); }
+
+.pack-modal-body {
+  padding: 1.25rem 1.5rem 1.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+  min-width: 0;
+}
+
+.modal-stats {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.modal-stat-pill {
+  font-size: 14px;
+  color: var(--text-muted);
+  background: var(--inset-bg);
+  border: 1px solid var(--border-dim);
+  border-radius: 20px;
+  padding: 3px 10px;
+}
+
+.modal-link-row {
+  display: flex;
+  gap: 1.25rem;
+  align-items: flex-start;
+  min-width: 0;
+}
+
+.modal-link-row .modal-body-col {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Gamble batch: full width for URL list (QR is not useful per-pack). */
+.modal-link-row.modal-link-row--gamble-batch .modal-body-col {
+  flex: 1 1 100%;
+  max-width: 100%;
+}
+
+.modal-link-row.modal-link-row--gamble-batch .modal-qr-col {
+  display: none;
+}
+
+.link-box {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  background: var(--inset-bg);
+  border: 1px solid var(--border-dim);
+  border-radius: var(--r-md);
+  padding: 8px 10px;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.link-url-line {
+  min-width: 0;
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.link-url-line .link-url {
+  flex: 1;
+  min-width: 0;
+}
+
+.link-url-line .link-reveal-btn {
+  flex-shrink: 0;
+}
+
+.link-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.link-row-actions .btn-sm {
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+.modal-links-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 220px;
+  overflow-y: auto;
+  min-width: 0;
+  width: 100%;
+}
+
+.link-box.is-used {
+  opacity: 0.6;
+  border-color: rgba(154,160,166,0.35);
+}
+
+.link-box.is-handed-out {
+  border-color: rgba(201,168,76,0.45);
+  background: rgba(201,168,76,0.08);
+}
+
+.link-status {
+  font-size: 13px;
+  border: 1px solid var(--border-dim);
+  border-radius: 20px;
+  padding: 2px 7px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.link-status.opened {
+  color: var(--common);
+  border-color: rgba(154,160,166,0.35);
+  background: rgba(154,160,166,0.12);
+}
+
+.link-status.open {
+  color: #7dd3a8;
+  border-color: rgba(29,158,117,0.35);
+  background: rgba(29,158,117,0.15);
+}
+
+.link-status.handed {
+  color: var(--gold-light);
+  border-color: rgba(201,168,76,0.45);
+  background: rgba(201,168,76,0.12);
+}
+
+.link-url {
+  font-size: 14px;
+  color: var(--text-muted);
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  white-space: normal;
+  word-break: break-all;
+  overflow-wrap: anywhere;
+  font-family: monospace;
+  line-height: 1.45;
+}
+
+.link-url.is-masked {
+  color: var(--text-muted);
+  letter-spacing: 0.04em;
+  font-style: italic;
+  word-break: normal;
+  overflow-wrap: normal;
+}
+
+/* Strikethrough only after the pack was actually opened (chest claimed), not merely revealed in the modal. */
+.link-url.is-pack-opened {
+  text-decoration: line-through;
+  text-decoration-color: var(--text-dim);
+  text-decoration-thickness: 1px;
+}
+
+.modal-qr-box {
+  width: 80px;
+  height: 80px;
+  background: var(--inset-bg);
+  border: 1px solid var(--border-dim);
+  border-radius: var(--r-md);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.modal-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--border-dim);
+}
+
+.modal-actions--end { justify-content: flex-end; }
+
+.btn-danger {
+  border-color: rgba(255,138,101,0.3);
+  color: var(--very-rare);
+}
+.btn-danger:hover {
+  border-color: var(--very-rare);
+  background: rgba(255,138,101,0.08);
+}
+
+/* ══════════════════════════════
+   RESPONSIVE (768px)
+══════════════════════════════ */
+@media (max-width: 768px) {
+  .builder-body {
+    grid-template-columns: 1fr;
+  }
+  .card-row {
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    padding-bottom: 6px;
+  }
+  .packs-table-wrap {
+    overflow-x: auto;
+  }
+}
+
+</style>
+</head>
+<body>
+
+<div id="view-builder">
+<div id="app">
+
+  <!-- ── HEADER ── -->
+  <header class="dm-header">
+    <div class="dm-wordmark">
+      <span class="dm-wordmark-title">Loot Forge</span>
+      <span class="dm-wordmark-sub">Pack Builder · DM Tools</span>
+    </div>
+    <div class="dm-header-right">
+      <div class="dm-key-wrap" id="dm-key-wrap">
+        <div class="dm-key-input-wrap open" id="dm-key-input-wrap">
+          <input type="text" class="dm-key-input" id="dm-key-input" placeholder="⚿ DM Key…" onkeydown="onKeySubmit(event)" autocomplete="off" spellcheck="false">
+          <button class="header-btn" onclick="submitKey()">Set</button>
+        </div>
+        <span class="dm-key-pill hidden" id="dm-key-pill">⚿ <span id="dm-key-display"></span> <button class="dm-key-clear" onclick="clearKey()">✕</button></span>
+      </div>
+      <button type="button" class="header-btn theme-toggle" onclick="toggleTheme()" aria-label="Toggle color theme">Dark</button>
+      <a href="loot-editor.html" class="header-btn">Loot Editor</a>
+      <button class="header-btn" data-view="packs" onclick="showView('packs')">◈ My Packs</button>
+    </div>
+  </header>
+
+  <!-- ── PACK META ROW ── -->
+  <div class="pack-meta-row">
+    <div class="field-group">
+      <span class="field-label">Pack Mode</span>
+      <div class="type-pills">
+        <button class="type-pill active" data-mode="curated">✦ Curated</button>
+        <button class="type-pill" data-mode="gamble">⚄ Gamble</button>
+      </div>
+    </div>
+    <div class="field-group field-group--fill">
+      <span class="field-label">Pack Label</span>
+      <input type="text" class="field-input" placeholder="e.g. Dungeon Delver's Cache" id="pack-label">
+    </div>
+    <div class="field-group player-field visible" id="player-field">
+      <span class="field-label">Player <span class="field-label-optional">(optional)</span></span>
+      <input type="text" class="field-input" placeholder="Player name" id="pack-player">
+    </div>
+  </div>
+
+  <!-- ── BUILDER BODY ── -->
+  <div class="builder-body">
+
+    <!-- LEFT PANEL -->
+    <aside class="left-panel">
+
+      <!-- Slot count slider -->
+      <div class="panel-box">
+        <div class="panel-box-title">Pack Size</div>
+        <div class="slider-wrap">
+          <div class="slider-header">
+            <span class="slider-label">Filler Cards</span>
+            <span class="slider-value" id="slider-display">3</span>
+          </div>
+          <input type="range" id="slot-slider" min="0" max="4" value="3" aria-label="Filler cards">
+          <span class="slider-sub" id="slider-sub">3 filler + 1 reveal = 4 cards total</span>
+        </div>
+      </div>
+
+      <!-- Categories -->
+      <div class="panel-box">
+        <div class="panel-box-title">Categories</div>
+        <div class="cat-grid" id="cat-grid">
+          <button type="button" class="cat-chip on">Adventuring Gear</button>
+          <button type="button" class="cat-chip on">Armor</button>
+          <button type="button" class="cat-chip on">Book</button>
+          <button type="button" class="cat-chip on">Potion</button>
+          <button type="button" class="cat-chip on">Quest Hook</button>
+          <button type="button" class="cat-chip on">Ring</button>
+          <button type="button" class="cat-chip on">Treasure</button>
+          <button type="button" class="cat-chip on">Weapon</button>
+          <button type="button" class="cat-chip on">Wondrous Item</button>
+        </div>
+      </div>
+
+      <!-- Sources (item.author) -->
+      <div class="panel-box" id="sources-panel">
+        <div class="panel-box-title">Sources</div>
+        <div class="cat-grid" id="author-grid">
+          <!-- Populated from loot table authors -->
+        </div>
+      </div>
+
+      <!-- Filler rarity preset -->
+      <div class="panel-box">
+        <div class="panel-box-title">Filler Rarity Preset</div>
+        <div class="form-group-stack">
+          <span class="mode-hint-text">Applies to filler slots only (skips pinned slots).</span>
+          <div class="form-row">
+            <div class="field-group field-group--grow">
+              <span class="field-label">Min</span>
+              <select class="field-input field-input--compact" id="filler-min" aria-label="Filler rarity min"></select>
+            </div>
+            <div class="field-group field-group--grow">
+              <span class="field-label">Max</span>
+              <select class="field-input field-input--compact" id="filler-max" aria-label="Filler rarity max"></select>
+            </div>
+            <button class="btn btn-sm" type="button" onclick="applyFillerPreset()">Apply</button>
+          </div>
+        </div>
+      </div>
+
+    </aside>
+
+    <!-- RIGHT PANEL -->
+    <div class="right-panel">
+
+      <!-- Card Stage -->
+      <div class="card-stage">
+        <div class="stage-label">Card Slots — click a slot to configure</div>
+
+        <div class="card-row" id="card-row">
+          <!-- Generated by JS -->
+        </div>
+      </div>
+
+      <!-- Gamble: pack count (visible in gamble mode) -->
+      <div class="panel-box panel-box--pad mode-panel" id="panel-gamble">
+        <div class="form-row">
+          <div class="form-group-stack">
+            <span class="field-label">Packs to Generate</span>
+            <div class="form-group-inline">
+              <input type="number" class="pack-count-input" id="gamble-count" min="2" value="10" oninput="updateGambleHint()">
+              <span class="pack-count-hint" id="gamble-hint">1 jackpot hidden in 10 packs</span>
+            </div>
+          </div>
+          <div class="form-group-stack field-group--grow">
+            <span class="field-label">Jackpot Item</span>
+            <div class="pos-relative">
+              <input type="text" class="field-input field-input--compact" id="jackpot-search" placeholder="Search for jackpot item…" autocomplete="off" oninput="onJackpotSearch(this)">
+              <div class="jackpot-results" id="jackpot-results"></div>
+            </div>
+            <div class="slot-pinned slot-pinned--mt" id="jackpot-pinned">
+              <span class="slot-pinned-name" id="jackpot-pinned-name"></span>
+              <button class="slot-pinned-clear" onclick="clearJackpotItem()">✕</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Curated: hint (visible in curated mode) -->
+      <div class="panel-box panel-box--pad mode-panel visible" id="panel-curated">
+        <span class="mode-hint-text">
+          Click <span class="mode-hint-accent">+ Pin Item</span> on any card slot to guarantee a specific item in that slot.
+        </span>
+      </div>
+
+      <!-- Footer actions -->
+      <div class="builder-footer">
+        <span class="footer-hint">Pack will generate <span id="footer-count">4</span> cards.</span>
+        <button class="btn">Reset</button>
+        <button class="btn btn-create" onclick="onCreatePack()">◆ Create Pack</button>
+      </div>
+
+    </div>
+  </div>
+
+</div><!-- /app -->
+</div><!-- /view-builder -->
+
+<!-- ══════════════════════════════
+     MY PACKS VIEW
+══════════════════════════════ -->
+<div id="view-packs" class="hidden">
+  <div id="app-packs">
+
+    <header class="dm-header">
+      <div class="dm-wordmark">
+        <span class="dm-wordmark-title">Loot Forge</span>
+        <span class="dm-wordmark-sub">My Packs</span>
+      </div>
+      <div class="dm-header-right">
+        <button type="button" class="header-btn theme-toggle" onclick="toggleTheme()" aria-label="Toggle color theme">Dark</button>
+        <a href="loot-editor.html" class="header-btn">Loot Editor</a>
+        <button class="header-btn" onclick="showView('builder')">← Back to Builder</button>
+      </div>
+    </header>
+
+    <!-- Toolbar -->
+    <div class="packs-toolbar">
+      <div class="packs-toolbar-row">
+        <input type="text" class="field-input field-input--search" id="packs-search" placeholder="Search packs…" oninput="filterPacks()">
+        <div class="packs-filters" id="status-filters">
+          <button class="cat-chip on" data-filter="all" onclick="setStatusFilter('all',this)">All</button>
+          <button class="cat-chip" data-filter="active" onclick="setStatusFilter('active',this)">Active</button>
+          <button class="cat-chip" data-filter="exhausted" onclick="setStatusFilter('exhausted',this)">Exhausted</button>
+        </div>
+      </div>
+      <span class="packs-summary" id="packs-summary">0 packs</span>
+    </div>
+
+    <!-- Pack list table -->
+    <div class="packs-table-wrap">
+      <table class="packs-table">
+        <thead>
+          <tr>
+            <th>Pack Label</th>
+            <th>Mode</th>
+            <th>Cards</th>
+            <th>Opened</th>
+            <th>Status</th>
+            <th>Created</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody id="packs-tbody">
+          <!-- Populated by JS -->
+        </tbody>
+      </table>
+      <div class="packs-empty" id="packs-empty">No packs yet. <span class="link-cta" onclick="showView('builder')">Create your first pack →</span></div>
+    </div>
+
+  </div>
+</div>
+
+<!-- ══════════════════════════════
+     PACK DETAIL MODAL
+══════════════════════════════ -->
+<div id="pack-modal" class="pack-modal-overlay" onclick="closePackModal(event)">
+  <div class="pack-modal-inner">
+    <div class="pack-modal-header">
+      <div>
+        <div class="pack-modal-title" id="modal-title"></div>
+        <div class="pack-modal-sub" id="modal-sub"></div>
+      </div>
+      <button class="pack-modal-close" onclick="closeModal()">✕</button>
+    </div>
+
+    <div class="pack-modal-body">
+      <!-- Stats row -->
+      <div class="modal-stats" id="modal-stats"></div>
+
+      <!-- History -->
+      <div class="panel-box panel-box--pad modal-history-wrap" id="modal-history-wrap">
+        <div class="panel-box-title modal-history-title">Open History</div>
+        <div id="modal-history" class="modal-history-list"></div>
+      </div>
+
+      <!-- Link + QR -->
+      <div class="modal-link-row" id="modal-link-row">
+        <div class="modal-body-col">
+          <span class="field-label">Pack URLs</span>
+          <div id="modal-links-list" class="modal-links-list"></div>
+        </div>
+        <div class="modal-qr-col">
+          <span class="field-label">QR Code</span>
+          <div class="modal-qr-box" id="modal-qr">
+            <span class="qr-placeholder">QR</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Actions -->
+      <div class="modal-actions">
+        <button class="btn" onclick="duplicatePack()">⧉ Duplicate</button>
+        <button class="btn btn-danger" id="modal-delete" onclick="confirmDeletePack()">⌫ Delete Pack</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ══════════════════════════════
+     DELETE CONFIRMATION MODAL
+══════════════════════════════ -->
+<div id="delete-modal" class="pack-modal-overlay" onclick="closeDeleteModal(event)">
+  <div class="pack-modal-inner">
+    <div class="pack-modal-header">
+      <div>
+        <div class="pack-modal-title" id="delete-modal-title">Delete Pack</div>
+        <div class="pack-modal-sub" id="delete-modal-sub"></div>
+      </div>
+      <button class="pack-modal-close" onclick="closeDeleteModal()">✕</button>
+    </div>
+    <div class="pack-modal-body">
+      <div class="modal-stats" id="delete-modal-stats"></div>
+      <div class="modal-actions modal-actions--end">
+        <button class="btn" onclick="closeDeleteModal()">Cancel</button>
+        <button class="btn btn-danger" onclick="deleteActivePack()">Delete</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+
+<script>
+const THEME_STORAGE_KEY = 'loot-forge-dm-theme';
+
+function getTheme() {
+  const t = document.documentElement.getAttribute('data-theme');
+  return t === 'dark' ? 'dark' : 'light';
+}
+
+function applyTheme(theme) {
+  const next = theme === 'dark' ? 'dark' : 'light';
+  document.documentElement.setAttribute('data-theme', next);
+  try { localStorage.setItem(THEME_STORAGE_KEY, next); } catch (e) { /* ignore */ }
+  document.querySelectorAll('.theme-toggle').forEach(function (btn) {
+    // Label is the theme you switch TO
+    btn.textContent = next === 'light' ? 'Dark' : 'Light';
+  });
+}
+
+function toggleTheme() {
+  applyTheme(getTheme() === 'light' ? 'dark' : 'light');
+}
+
+applyTheme(getTheme());
+
+const RARITIES = [
+  { value: 'mundane',   label: 'Mundane',   color: '#888' },
+  { value: 'common',    label: 'Common',    color: '#9aa0a6' },
+  { value: 'uncommon',  label: 'Uncommon',  color: '#4fc3f7' },
+  { value: 'rare',      label: 'Rare',      color: '#b39ddb' },
+  { value: 'very-rare', label: 'Very Rare', color: '#ff8a65' },
+  { value: 'legendary', label: 'Legendary', color: '#ffd54f' },
+];
+
+const API_BASE = '/tools/loot-box-tests/api';
+const DM_KEY_STORAGE_KEY = 'lootForgeDmKey';
+const MAX_GAMBLE_PACKS = 100;
+/** Persist DM "handed out" (Reveal) per pack id across modal sessions. */
+const HANDOUT_PACK_STORAGE_PREFIX = 'lootForgeHandout:';
+/** Persist Pack Builder Sources chip selection. */
+const SOURCES_STORAGE_KEY = 'loot-forge-pack-builder-sources';
+const NO_AUTHOR_LABEL = '(No author)';
+
+function isPackHandedOutStored(packId) {
+  if (!packId) return false;
+  try {
+    return window.localStorage.getItem(HANDOUT_PACK_STORAGE_PREFIX + String(packId)) === '1';
+  } catch (_e) {
+    return false;
+  }
+}
+
+function markPackHandedOutStored(packId) {
+  if (!packId) return;
+  try {
+    window.localStorage.setItem(HANDOUT_PACK_STORAGE_PREFIX + String(packId), '1');
+  } catch (_e) {}
+}
+
+let LOOT = null; // loaded from GET /api/loot-table (R2)
+
+const ICONS = ['⚔','🛡','🧪','📜','💍','🔮','🪄','🗡','🏹','✨'];
+
+const slider      = document.getElementById('slot-slider');
+const sliderDisp  = document.getElementById('slider-display');
+const sliderSub   = document.getElementById('slider-sub');
+const cardRow     = document.getElementById('card-row');
+const footerCount = document.getElementById('footer-count');
+const playerField = document.getElementById('player-field');
+
+let slotRarities = [];
+let currentMode  = 'curated';
+let pinnedItems  = {};
+let dmKey = (window.sessionStorage.getItem(DM_KEY_STORAGE_KEY) || '').trim();
+let jackpotItem = null; // { id:number, name:string } | null
+
+function initSlotRarities(fillerCount) {
+  const existing = [...slotRarities];
+  slotRarities = [];
+  for (let i = 0; i < fillerCount; i++) {
+    slotRarities[i] = existing[i] || { min: 'mundane', max: 'common' };
+  }
+  slotRarities[fillerCount] = existing[fillerCount] || { min: 'rare', max: 'legendary' };
+}
+
+function raritySelectHTML(slotIndex, which, value, isLocked) {
+  const opts = RARITIES.map(r =>
+    `<option value="${r.value}" ${r.value === value ? 'selected' : ''}>${r.label}</option>`
+  ).join('');
+  const disabled = isLocked ? 'disabled' : '';
+  return `<select class="rarity-select" data-slot="${slotIndex}" data-which="${which}" data-rarity="${value}"
+    onchange="onRarityChange(this)" ${disabled}>${opts}</select>`;
+}
+
+function onRarityChange(sel) {
+  const slot = parseInt(sel.dataset.slot);
+  if (pinnedItems?.[slot]) return;
+  const which = sel.dataset.which;
+  const val = sel.value;
+  slotRarities[slot][which] = val;
+  sel.dataset.rarity = val;
+}
+
+function tierToRarityValue(tier) {
+  switch (Number(tier)) {
+    case 0: return 'mundane';
+    case 1: return 'common';
+    case 2: return 'uncommon';
+    case 3: return 'rare';
+    case 4: return 'very-rare';
+    case 5: return 'legendary';
+    default: return 'common';
+  }
+}
+
+function getLootItemById(id) {
+  const needle = Number(id);
+  if (!LOOT?.items?.length || Number.isNaN(needle)) return null;
+  return LOOT.items.find(it => Number(it?.id) === needle) || null;
+}
+
+function getPinnedRarityValue(item) {
+  const it = item?.id != null ? getLootItemById(item.id) : null;
+  if (!it) return null;
+  if (it.tier != null) return tierToRarityValue(it.tier);
+  return null;
+}
+
+function curatedExtrasHTML(slotIndex) {
+  const pinned = pinnedItems[slotIndex];
+  return `
+    <button class="slot-pin-btn" onclick="togglePinArea(${slotIndex})">+ Pin Item</button>
+    <div class="slot-pin-area" id="pin-area-${slotIndex}">
+      <div class="pos-relative">
+        <input class="slot-pin-search" placeholder="Search item…"
+          oninput="onPinSearch(${slotIndex}, this)" autocomplete="off">
+        <div class="pin-results" id="pin-results-${slotIndex}"></div>
+      </div>
+    </div>
+    <div class="slot-pinned ${pinned ? 'visible' : ''}" id="pinned-${slotIndex}">
+      <span class="slot-pinned-name" id="pinned-name-${slotIndex}">${pinned?.name || ''}</span>
+      <button class="slot-pinned-clear" onclick="clearPin(${slotIndex})">✕</button>
+    </div>`;
+}
+
+function buildCardRow(fillerCount) {
+  initSlotRarities(fillerCount);
+  const total = fillerCount + 1;
+
+  let html = '';
+  for (let i = 0; i < fillerCount; i++) {
+    const icon = ICONS[i % ICONS.length];
+    const pinned = pinnedItems[i];
+    const pinnedRarity = pinned ? getPinnedRarityValue(pinned) : null;
+    const sr = slotRarities[i];
+    const isLocked = Boolean(pinned && pinnedRarity);
+    const minVal = pinnedRarity || sr.min;
+    const maxVal = pinnedRarity || sr.max;
+    if (isLocked) slotRarities[i] = { min: minVal, max: maxVal };
+    const classes = ['card-slot', pinnedItems[i] ? 'pinned' : ''].filter(Boolean).join(' ');
+    const extras = currentMode === 'gamble' ? '' : curatedExtrasHTML(i);
+    html += `
+      <div class="${classes}" data-slot="${i}">
+        <div class="card-frame">
+          <span class="card-slot-icon">${icon}</span>
+          <span class="card-slot-number">Slot ${i+1}</span>
+        </div>
+        <span class="slot-label">Slot ${i+1}</span>
+        <div class="slot-rarity">
+          ${raritySelectHTML(i, 'min', minVal, isLocked)}
+          <div class="rarity-range-sep">to</div>
+          ${raritySelectHTML(i, 'max', maxVal, isLocked)}
+        </div>
+        ${extras}
+      </div>`;
+  }
+
+  const pinnedReveal = pinnedItems[fillerCount];
+  const pinnedRevealRarity = pinnedReveal ? getPinnedRarityValue(pinnedReveal) : null;
+  const rr = slotRarities[fillerCount];
+  const revealLocked = Boolean(pinnedReveal && pinnedRevealRarity);
+  const revealMinVal = pinnedRevealRarity || rr.min;
+  const revealMaxVal = pinnedRevealRarity || rr.max;
+  if (revealLocked) slotRarities[fillerCount] = { min: revealMinVal, max: revealMaxVal };
+  const revealClasses = ['card-slot','reveal', pinnedItems[fillerCount] ? 'pinned' : ''].filter(Boolean).join(' ');
+  const revealExtras = currentMode === 'gamble' ? '' : curatedExtrasHTML(fillerCount);
+  html += `
+    <div class="${revealClasses}" data-slot="${fillerCount}">
+      <div class="card-frame">
+        <span class="card-slot-icon">✨</span>
+        <span class="card-slot-number">Reveal</span>
+      </div>
+      <span class="reveal-label">✦ Reveal</span>
+      <div class="slot-rarity">
+        ${raritySelectHTML(fillerCount, 'min', revealMinVal, revealLocked)}
+        <div class="rarity-range-sep">to</div>
+        ${raritySelectHTML(fillerCount, 'max', revealMaxVal, revealLocked)}
+      </div>
+      ${revealExtras}
+    </div>`;
+
+  cardRow.innerHTML = html;
+  footerCount.textContent = total;
+  sliderSub.textContent = `${fillerCount} filler + 1 reveal = ${total} cards total`;
+}
+
+function togglePinArea(slotIndex) {
+  const area = document.getElementById(`pin-area-${slotIndex}`);
+  if (!area) return;
+  area.classList.toggle('open');
+  if (area.classList.contains('open')) area.querySelector('.slot-pin-search')?.focus();
+}
+
+function onPinSearch(slotIndex, input) {
+  const q = input.value.trim().toLowerCase();
+  const results = document.getElementById(`pin-results-${slotIndex}`);
+  if (!results) return;
+  if (!q) { results.classList.remove('open'); results.innerHTML = ''; return; }
+  const matches = findLootMatches(q, 8);
+  if (!matches.length) { results.classList.remove('open'); results.innerHTML = ''; return; }
+
+  results.innerHTML = matches.map(m => {
+    const safeName = escapeHtml(m.name);
+    return `<div class="pin-result-item" onclick="selectPinItem(${slotIndex}, ${Number(m.id)})">${safeName}</div>`;
+  }).join('');
+  results.classList.add('open');
+}
+
+function selectPinItem(slotIndex, id) {
+  const item = getLootItemById(id);
+  if (!item) return;
+  const areaInput = document.querySelector(`#pin-area-${slotIndex} .slot-pin-search`);
+  const results = document.getElementById(`pin-results-${slotIndex}`);
+  if (areaInput) areaInput.value = '';
+  if (results) { results.classList.remove('open'); results.innerHTML = ''; }
+  pinItem(slotIndex, { id: Number(item.id), name: String(item.name || '') });
+  buildCardRow(parseInt(slider.value));
+}
+
+function pinItem(slotIndex, item) {
+  pinnedItems[slotIndex] = item;
+  const area   = document.getElementById(`pin-area-${slotIndex}`);
+  const pinned = document.getElementById(`pinned-${slotIndex}`);
+  const pname  = document.getElementById(`pinned-name-${slotIndex}`);
+  const slot   = document.querySelector(`.card-slot[data-slot="${slotIndex}"]`);
+  if (area)   area.classList.remove('open');
+  if (pinned) pinned.classList.add('visible');
+  if (pname)  pname.textContent = item?.name || '';
+  if (slot)   slot.classList.add('pinned');
+}
+
+function clearPin(slotIndex) {
+  delete pinnedItems[slotIndex];
+  const pinned = document.getElementById(`pinned-${slotIndex}`);
+  const pname  = document.getElementById(`pinned-name-${slotIndex}`);
+  const results = document.getElementById(`pin-results-${slotIndex}`);
+  const slot   = document.querySelector(`.card-slot[data-slot="${slotIndex}"]`);
+  if (pinned) pinned.classList.remove('visible');
+  if (pname) pname.textContent = '';
+  if (results) { results.classList.remove('open'); results.innerHTML = ''; }
+  if (slot)   slot.classList.remove('pinned');
+  buildCardRow(parseInt(slider.value));
+}
+
+function onJackpotSearch(input) {
+  const q = input.value.trim().toLowerCase();
+  const results = document.getElementById('jackpot-results');
+  if (!q) { results.classList.remove('open'); results.innerHTML = ''; return; }
+  const matches = findLootMatches(q, 8);
+  if (!matches.length) { results.classList.remove('open'); return; }
+  results.innerHTML = matches.map(m => {
+    const safeName = escapeHtml(m.name);
+    return `<div class="jackpot-result-item" onclick="selectJackpotItem(${Number(m.id)})">${safeName}</div>`;
+  }).join('');
+  results.classList.add('open');
+}
+
+function selectJackpotItem(id) {
+  const item = getLootItemById(id);
+  if (!item) return;
+  const pinned     = document.getElementById('jackpot-pinned');
+  const pinnedName = document.getElementById('jackpot-pinned-name');
+  const search     = document.getElementById('jackpot-search');
+  const results    = document.getElementById('jackpot-results');
+  jackpotItem = { id: Number(item.id), name: String(item.name || '') };
+  pinnedName.textContent = jackpotItem.name;
+  pinned.classList.add('visible');
+  search.value = '';
+  results.classList.remove('open');
+  results.innerHTML = '';
+}
+
+function clearJackpotItem() {
+  const pinned = document.getElementById('jackpot-pinned');
+  const pinnedName = document.getElementById('jackpot-pinned-name');
+  pinned.classList.remove('visible');
+  pinnedName.textContent = '';
+  jackpotItem = null;
+}
+
+// Close jackpot results on outside click
+document.addEventListener('click', e => {
+  if (!e.target.closest('#panel-gamble')) {
+    document.getElementById('jackpot-results')?.classList.remove('open');
+  }
+  document.querySelectorAll('.pin-results.open').forEach(el => {
+    if (!e.target.closest('.slot-pin-area')) el.classList.remove('open');
+  });
+});
+
+// ── DM Key ──
+function submitKey() {
+  const input = document.getElementById('dm-key-input');
+  const key = input.value.trim();
+  if (!key) return;
+  dmKey = key;
+  window.sessionStorage.setItem(DM_KEY_STORAGE_KEY, dmKey);
+  const masked = key.length > 4 ? key.slice(0, 4) + '···' : key;
+  document.getElementById('dm-key-display').textContent = masked;
+  document.getElementById('dm-key-pill').classList.remove('hidden');
+  input.value = '';
+  renderPackList(); // refresh from API
+}
+
+function onKeySubmit(e) {
+  if (e.key === 'Enter') submitKey();
+}
+
+function clearKey() {
+  document.getElementById('dm-key-pill').classList.add('hidden');
+  document.getElementById('dm-key-input').value = '';
+  document.getElementById('dm-key-input').focus();
+  dmKey = '';
+  window.sessionStorage.removeItem(DM_KEY_STORAGE_KEY);
+  renderPackList();
+}
+
+function updateGambleHint() {
+  const el = document.getElementById('gamble-hint');
+  const v  = parseInt(document.getElementById('gamble-count')?.value) || 10;
+  if (el) el.textContent = `1 jackpot hidden in ${v} packs`;
+}
+
+function updateSlider() {
+  const v = parseInt(slider.value);
+  const min = parseInt(slider.min);
+  const max = parseInt(slider.max);
+  const pct = (max === min) ? 0 : ((v - min) / (max - min)) * 100;
+  slider.style.setProperty('--pct', pct + '%');
+  sliderDisp.textContent = v;
+  buildCardRow(v);
+}
+
+slider.addEventListener('input', updateSlider);
+
+function buildRarityOptionsHTML(selectedValue) {
+  return RARITIES.map(r =>
+    `<option value="${r.value}" ${r.value === selectedValue ? 'selected' : ''}>${r.label}</option>`
+  ).join('');
+}
+
+function initFillerPresetUI() {
+  const minSel = document.getElementById('filler-min');
+  const maxSel = document.getElementById('filler-max');
+  if (!minSel || !maxSel) return;
+  minSel.innerHTML = buildRarityOptionsHTML('mundane');
+  maxSel.innerHTML = buildRarityOptionsHTML('common');
+}
+
+function applyFillerPreset() {
+  const minSel = document.getElementById('filler-min');
+  const maxSel = document.getElementById('filler-max');
+  if (!minSel || !maxSel) return;
+  const minV = minSel.value;
+  const maxV = maxSel.value;
+
+  // Ensure min <= max by tier.
+  const minT = rarityToTier(minV);
+  const maxT = rarityToTier(maxV);
+  const finalMin = minT <= maxT ? minV : maxV;
+  const finalMax = minT <= maxT ? maxV : minV;
+  if (finalMin !== minV) minSel.value = finalMin;
+  if (finalMax !== maxV) maxSel.value = finalMax;
+
+  const fillerCount = parseInt(slider.value) || 0;
+  for (let i = 0; i < fillerCount; i++) {
+    if (pinnedItems?.[i]) continue; // keep pinned slots locked to their item rarity
+    slotRarities[i] = { min: finalMin, max: finalMax };
+  }
+  buildCardRow(fillerCount);
+}
+
+// Mode pills
+document.querySelectorAll('.type-pill').forEach(pill => {
+  pill.addEventListener('click', () => {
+    document.querySelectorAll('.type-pill').forEach(p => p.classList.remove('active'));
+    pill.classList.add('active');
+    currentMode = pill.dataset.mode;
+    const isGamble = currentMode === 'gamble';
+    document.getElementById('panel-gamble')?.classList.toggle('visible', isGamble);
+    document.getElementById('panel-curated')?.classList.toggle('visible', !isGamble);
+    playerField.classList.toggle('visible', !isGamble);
+    buildCardRow(parseInt(slider.value));
+  });
+});
+
+// Category chips (scoped — do not bind My Packs status chips)
+document.querySelectorAll('#cat-grid .cat-chip').forEach(chip => {
+  chip.addEventListener('click', () => chip.classList.toggle('on'));
+});
+
+initFillerPresetUI();
+updateSlider();
+const gambleCountEl = document.getElementById('gamble-count');
+if (gambleCountEl) gambleCountEl.max = MAX_GAMBLE_PACKS;
+
+// ══════════════════════════════
+// PACK DATA & HELPERS
+// ══════════════════════════════
+
+function escapeHtml(s) {
+  return String(s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function normalizeAuthor(author) {
+  return String(author ?? '').trim();
+}
+
+function collectUniqueAuthors(items) {
+  const named = new Set();
+  let hasBlank = false;
+  for (const it of items || []) {
+    const a = normalizeAuthor(it?.author);
+    if (!a) hasBlank = true;
+    else named.add(a);
+  }
+  const list = [...named].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+  if (hasBlank) list.push('');
+  return list;
+}
+
+function readStoredSources() {
+  try {
+    const raw = window.localStorage.getItem(SOURCES_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      if (parsed.all === true) return { all: true };
+      if (Array.isArray(parsed.authors)) {
+        return { all: false, authors: parsed.authors.map(normalizeAuthor) };
+      }
+    }
+    // Legacy: plain array of author strings = subset
+    if (Array.isArray(parsed)) {
+      return { all: false, authors: parsed.map(normalizeAuthor) };
+    }
+  } catch (_e) { /* ignore */ }
+  return null;
+}
+
+function saveSourcesSelection() {
+  const chips = Array.from(document.querySelectorAll('#author-grid .cat-chip'));
+  if (!chips.length) return;
+  const selected = chips.filter(c => c.classList.contains('on'));
+  try {
+    if (selected.length === chips.length) {
+      window.localStorage.setItem(SOURCES_STORAGE_KEY, JSON.stringify({ all: true }));
+    } else {
+      window.localStorage.setItem(SOURCES_STORAGE_KEY, JSON.stringify({
+        all: false,
+        authors: selected.map(c => c.dataset.author ?? ''),
+      }));
+    }
+  } catch (_e) { /* ignore */ }
+}
+
+function buildAuthorChips() {
+  const grid = document.getElementById('author-grid');
+  if (!grid) return;
+
+  const authors = collectUniqueAuthors(LOOT?.items || []);
+  const stored = readStoredSources();
+  const available = new Set(authors);
+
+  let selectedSet = null; // null = all on
+  if (stored && !stored.all && Array.isArray(stored.authors)) {
+    const restored = stored.authors.filter(a => available.has(a));
+    if (restored.length > 0) selectedSet = new Set(restored);
+  }
+
+  grid.innerHTML = authors.map(a => {
+    const label = a === '' ? NO_AUTHOR_LABEL : a;
+    const on = !selectedSet || selectedSet.has(a);
+    return `<button type="button" class="cat-chip${on ? ' on' : ''}" data-author="${escapeHtml(a)}">${escapeHtml(label)}</button>`;
+  }).join('');
+
+  grid.querySelectorAll('.cat-chip').forEach(chip => {
+    chip.addEventListener('click', () => {
+      chip.classList.toggle('on');
+      document.getElementById('sources-panel')?.classList.remove('sources-error');
+      saveSourcesSelection();
+    });
+  });
+
+  saveSourcesSelection();
+}
+
+/**
+ * Authors for slot_config.
+ * - [] when all chips on (or no chips yet) = no author filter
+ * - null when zero chips selected = invalid UI state
+ * - string[] for a subset (may include "" for blank authors)
+ */
+function getAuthorsForSlotConfig() {
+  const chips = Array.from(document.querySelectorAll('#author-grid .cat-chip'));
+  if (!chips.length) return [];
+  const selected = chips.filter(c => c.classList.contains('on'));
+  if (selected.length === 0) return null;
+  if (selected.length === chips.length) return [];
+  return selected.map(c => c.dataset.author ?? '');
+}
+
+async function loadLoot() {
+  if (LOOT) return LOOT;
+  const res = await fetch('/api/loot-table', { cache: 'no-cache' });
+  if (!res.ok) throw new Error('Could not load loot table from API');
+  LOOT = await res.json();
+  return LOOT;
+}
+
+function findLootMatches(q, limit = 8) {
+  if (!LOOT?.items?.length) return [];
+  const query = String(q || '').trim().toLowerCase();
+  if (!query) return [];
+  const out = [];
+  for (const it of LOOT.items) {
+    if (!it?.name || it.archived) continue;
+    if (String(it.name).toLowerCase().includes(query)) {
+      out.push({ id: it.id, name: it.name });
+      if (out.length >= limit) break;
+    }
+  }
+  return out;
+}
+
+function findLootMatch(q) {
+  const matches = findLootMatches(q, 1);
+  return matches[0] || null;
+}
+
+function getPackLink(packId) {
+  const origin = window.location.origin || '';
+  return origin + '/tools/loot-box-tests/pack/' + String(packId || '');
+}
+
+function rarityToTier(r) {
+  switch (r) {
+    case 'mundane': return 0;
+    case 'common': return 1;
+    case 'uncommon': return 2;
+    case 'rare': return 3;
+    case 'very-rare': return 4;
+    case 'legendary': return 5;
+    default: return 1;
+  }
+}
+
+async function apiGet(path) {
+  const res = await fetch(API_BASE + path, { method: 'GET' });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw data?.error ? new Error(data.error) : new Error('Request failed');
+  return data;
+}
+
+async function apiPost(path, body) {
+  const res = await fetch(API_BASE + path, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body || {}),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw data?.error ? new Error(data.error) : new Error('Request failed');
+  return data;
+}
+
+function buildPackConfig() {
+  const labelInput  = document.getElementById('pack-label');
+  const playerInput = document.getElementById('pack-player');
+  const label  = (labelInput?.value || '').trim();
+  const player = (playerInput?.value || '').trim();
+
+  const fillerCount  = parseInt(slider.value) || 0;
+  const cardsPerPack = fillerCount + 1;
+
+  const categories = Array.from(document.querySelectorAll('#cat-grid .cat-chip.on'))
+    .map(c => c.textContent.trim())
+    .filter(Boolean);
+
+  const authors = getAuthorsForSlotConfig();
+
+  const gambleCountInput = document.getElementById('gamble-count');
+  let gambleCount = parseInt(gambleCountInput?.value) || 10;
+  if (gambleCount < 2) gambleCount = 2;
+  if (gambleCount > MAX_GAMBLE_PACKS) gambleCount = MAX_GAMBLE_PACKS;
+
+  const jackpotPinnedNameEl = document.getElementById('jackpot-pinned-name');
+  const jackpotItemText = (jackpotPinnedNameEl?.textContent || '').trim();
+
+  const config = {
+    mode: currentMode,
+    label,
+    player,
+    fillerCount,
+    cardsPerPack,
+    slotRarities: slotRarities.map(sr => ({ ...sr })),
+    pinnedItems: { ...pinnedItems },
+    categories,
+    authors,
+    gambleCount,
+    jackpotItem: jackpotItemText || null,
+  };
+
+  return { config, cardsPerPack, label, player, mode: currentMode };
+}
+
+async function onCreatePack() {
+  const { config, label, player } = buildPackConfig();
+  if (!dmKey) {
+    const wrap = document.getElementById('dm-key-input-wrap');
+    const input = document.getElementById('dm-key-input');
+    if (wrap) {
+      wrap.classList.remove('shake');
+      // force reflow so the animation can restart
+      void wrap.offsetWidth;
+      wrap.classList.add('shake');
+    }
+    input?.focus();
+    return;
+  }
+
+  if (!label) {
+    const input = document.getElementById('pack-label');
+    if (input) {
+      input.classList.remove('shake');
+      // force reflow so the animation can restart
+      void input.offsetWidth;
+      input.classList.add('shake');
+      input.focus();
+    }
+    return;
+  }
+
+  // Curated packs are always personal: player name is required.
+  if (config.mode === 'curated' && !player) {
+    const input = document.getElementById('pack-player');
+    if (input) {
+      input.classList.remove('shake');
+      // force reflow so the animation can restart
+      void input.offsetWidth;
+      input.classList.add('shake');
+      input.focus();
+    }
+    return;
+  }
+
+  // Require at least one Sources chip; never treat "none selected" as all.
+  if (config.authors === null) {
+    const panel = document.getElementById('sources-panel');
+    if (panel) {
+      panel.classList.add('sources-error');
+      panel.classList.remove('shake');
+      void panel.offsetWidth;
+      panel.classList.add('shake');
+    }
+    return;
+  }
+
+  const fillerCount = config.fillerCount;
+  const revealRange = config.slotRarities?.[fillerCount] || { min: 'rare', max: 'legendary' };
+
+  const quantity = config.mode === 'gamble' ? (config.gambleCount || 10) : 1;
+  const type = config.mode === 'curated' ? 'personal' : 'shared';
+
+  const slot_config = {
+    mundane_count: fillerCount,
+    filler_slots: Array.from({ length: fillerCount }).map((_, i) => {
+      const sr = config.slotRarities?.[i] || { min: 'mundane', max: 'common' };
+      return { min_tier: rarityToTier(sr.min), max_tier: rarityToTier(sr.max) };
+    }),
+    pinned_mundane_item_ids: Array.from({ length: fillerCount }).map((_, i) => {
+      const pinned = config.pinnedItems?.[i] || null;
+      return pinned?.id != null ? Number(pinned.id) : null;
+    }),
+    reveal_tier_min: rarityToTier(revealRange.min),
+    reveal_tier_max: rarityToTier(revealRange.max),
+    categories: config.categories || [],
+    authors: Array.isArray(config.authors) ? config.authors : [],
+  };
+
+  // Gamble + jackpot: jackpot appears in exactly one random opening (0-based index).
+  if (config.mode === 'gamble' && quantity > 0) {
+    slot_config.jackpot_open_index = Math.floor(Math.random() * quantity);
+  }
+
+  const revealPinned = config.pinnedItems?.[fillerCount] || null;
+  const guaranteed_item_id =
+    revealPinned?.id != null ? Number(revealPinned.id)
+    : jackpotItem?.id != null ? Number(jackpotItem.id)
+    : null;
+
+  const created = await apiPost('/pack/create', {
+    dm_key: dmKey,
+    label,
+    type,
+    player_name: config.mode === 'curated' ? player : undefined,
+    quantity,
+    slot_config,
+    guaranteed_item_id,
+  });
+
+  if (config.mode === 'gamble') {
+    if (!Array.isArray(created?.pack_urls) || created.pack_urls.length !== quantity) {
+      throw new Error('Invalid Gamble batch response');
+    }
+  } else if (!created?.id) {
+    throw new Error('Invalid Curated create response');
+  }
+
+  await renderPackList();
+  showView('packs');
+}
+
+// ══════════════════════════════
+// MY PACKS — view + data
+// ══════════════════════════════
+
+let PACKS = [];
+let activePackId   = null;
+let activeFilter   = 'all';
+let DISPLAY_PACKS = [];
+let activeModalLinks = [];
+
+function renderModalLinks(linkEntries) {
+  const listEl = document.getElementById('modal-links-list');
+  if (!listEl) return;
+  const entries = Array.isArray(linkEntries) ? linkEntries : [];
+  listEl.innerHTML = entries.map((entry, idx) => {
+    const url = String(entry?.url || '');
+    const isUsed = Boolean(entry?.used);
+    const isRevealed = Boolean(entry?.revealed);
+    const urlVisible = isRevealed || isUsed;
+    const displayUrl = urlVisible ? url : 'Hidden until revealed';
+    const showActions = isRevealed || isUsed;
+    let actionsHtml = '';
+    if (showActions) {
+      if (isUsed) actionsHtml += '<span class="link-status opened">Opened</span>';
+      if (isRevealed) actionsHtml += '<span class="link-status handed">Handed Out</span>';
+      actionsHtml += `<button type="button" class="btn-sm" data-copy-idx="${idx}" onclick="handleModalLinkCopy(${idx})">Copy</button>`;
+    }
+    const revealBtn =
+      !urlVisible
+        ? `<button type="button" class="btn-sm link-reveal-btn" onclick="handleModalLinkReveal(${idx})">Reveal</button>`
+        : '';
+    return `
+      <div class="link-box${isUsed ? ' is-used' : ''}${isRevealed ? ' is-handed-out' : ''}">
+        <div class="link-url-line">
+          <span class="link-url ${urlVisible ? 'is-visible' : 'is-masked'}${isUsed ? ' is-pack-opened' : ''}" title="${urlVisible ? escapeHtml(url) : ''}">${escapeHtml(displayUrl)}</span>
+          ${revealBtn}
+        </div>
+        <div class="link-row-actions">${actionsHtml}</div>
+      </div>
+    `;
+  }).join('');
+}
+
+// ── View switching ──
+function showView(view) {
+  document.getElementById('view-builder').classList.toggle('hidden', view !== 'builder');
+  document.getElementById('view-packs').classList.toggle('hidden', view !== 'packs');
+  if (view === 'packs') renderPackList();
+}
+
+// Wire My Packs button
+document.querySelector('.header-btn[data-view="packs"]')?.addEventListener('click', () => showView('packs'));
+
+// ── Render pack list ──
+function buildDisplayPacks(rawPacks) {
+  const normalized = rawPacks.map(p => {
+    const qty = Number(p.quantity ?? 0);
+    const opensUsed = Number(p.opens_used ?? 0);
+    const isOpened = qty <= 0 || opensUsed > 0;
+    return {
+      id: p.id,
+      batch_id: p.batch_id || null,
+      label: p.label,
+      type: p.type,
+      player_name: p.player_name,
+      quantity: qty,
+      opens_used: opensUsed,
+      guaranteed_item_id: p.guaranteed_item_id ?? null,
+      cards: (p.slot_config?.mundane_count ?? 0) + 1,
+      created_at: p.created_at,
+      slot_config: p.slot_config,
+      jackpot_opened: Boolean(p.jackpot_opened),
+      is_opened: isOpened,
+    };
+  });
+
+  const grouped = [];
+  const gambleRows = normalized.filter(p => p.type === 'shared' && p.batch_id);
+  const curatedRows = normalized.filter(p => !(p.type === 'shared' && p.batch_id));
+  const byBatch = new Map();
+  for (const row of gambleRows) {
+    if (!byBatch.has(row.batch_id)) byBatch.set(row.batch_id, []);
+    byBatch.get(row.batch_id).push(row);
+  }
+  byBatch.forEach((rows, batchId) => {
+    rows.sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
+    const representative = rows[0];
+    const total = rows.length;
+    const opened = rows.filter(r => r.is_opened).length;
+    const created_at = rows.reduce((latest, r) => {
+      if (!latest) return r.created_at;
+      return new Date(r.created_at) > new Date(latest) ? r.created_at : latest;
+    }, representative?.created_at || null);
+    grouped.push({
+      id: representative.id,
+      kind: 'gambleBatch',
+      batch_id: batchId,
+      label: representative.label,
+      type: 'shared',
+      cards: representative.cards,
+      opened,
+      total,
+      quantity: Math.max(0, total - opened),
+      status: opened < total ? 'active' : 'exhausted',
+      created_at,
+      slot_config: representative.slot_config,
+      jackpot_opened: rows.some(r => r.guaranteed_item_id != null && r.is_opened),
+      rows,
+      links: rows.map(r => getPackLink(r.id)),
+    });
+  });
+
+  const curated = curatedRows.map(p => {
+    const total = p.opens_used + p.quantity;
+    return {
+      id: p.id,
+      kind: 'pack',
+      batch_id: null,
+      label: p.label,
+      type: p.type,
+      player_name: p.player_name,
+      cards: p.cards,
+      opened: p.opens_used,
+      total,
+      quantity: p.quantity,
+      status: p.quantity > 0 ? 'active' : 'exhausted',
+      created_at: p.created_at,
+      slot_config: p.slot_config,
+      guaranteed_item_id: p.guaranteed_item_id,
+      jackpot_opened: Boolean(p.jackpot_opened),
+      row: p,
+      links: [getPackLink(p.id)],
+    };
+  });
+
+  const all = grouped.concat(curated);
+  all.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+  return all;
+}
+
+async function renderPackList() {
+  const search    = (document.getElementById('packs-search')?.value || '').toLowerCase();
+  const tbody     = document.getElementById('packs-tbody');
+  const emptyMsg  = document.getElementById('packs-empty');
+  const summary   = document.getElementById('packs-summary');
+
+  if (!dmKey) {
+    PACKS = [];
+    DISPLAY_PACKS = [];
+    summary.textContent = '0 packs';
+    tbody.innerHTML = '';
+    emptyMsg.classList.add('visible');
+    return;
+  }
+
+  try {
+    const data = await apiGet('/dm/packs?dm_key=' + encodeURIComponent(dmKey));
+    PACKS = Array.isArray(data?.packs) ? data.packs : [];
+  } catch (e) {
+    PACKS = [];
+  }
+
+  const normalized = buildDisplayPacks(PACKS);
+  DISPLAY_PACKS = normalized;
+
+  let filtered = normalized.filter(p => {
+    const q = search;
+    const matchSearch = !q
+      || String(p.label || '').toLowerCase().includes(q)
+      || String(p.player_name || '').toLowerCase().includes(q);
+    const matchStatus = activeFilter === 'all' || p.status === activeFilter;
+    return matchSearch && matchStatus;
+  });
+
+  summary.textContent = `${filtered.length} row${filtered.length !== 1 ? 's' : ''}`;
+
+  if (!filtered.length) {
+    tbody.innerHTML = '';
+    emptyMsg.classList.add('visible');
+    return;
+  }
+  emptyMsg.classList.remove('visible');
+
+  tbody.innerHTML = filtered.map(p => `
+    <tr onclick="openPackModal('${p.id}')">
+      <td>
+        <span class="pack-row-label">${escapeHtml(p.label)}</span>
+        ${p.player_name ? `<span class="pack-row-player">${escapeHtml(p.player_name)}</span>` : ''}
+      </td>
+      <td><span class="pack-row-mode ${p.kind === 'gambleBatch' ? 'gamble' : 'curated'}">${p.kind === 'gambleBatch' ? '⚄ Gamble' : '✦ Curated'}</span></td>
+      <td>${p.cards}</td>
+      <td>${p.opened}/${p.total}</td>
+      <td>
+        <span class="status-badge ${p.status}">${p.status.charAt(0).toUpperCase() + p.status.slice(1)}</span>
+        ${p.jackpot_opened ? '<span class="jackpot-opened-badge">Jackpot Opened</span>' : ''}
+      </td>
+      <td>${formatDate(p.created_at)}</td>
+      <td onclick="event.stopPropagation()">
+        <div class="pack-row-actions">
+          <button class="btn-sm" onclick="openPackModal('${p.id}')">Open</button>
+        </div>
+      </td>
+    </tr>`).join('');
+}
+
+function formatDate(d) {
+  const date = new Date(d);
+  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+function filterPacks() { renderPackList(); }
+
+function setStatusFilter(filter, btn) {
+  activeFilter = filter;
+  document.querySelectorAll('#status-filters .cat-chip').forEach(c => c.classList.remove('on'));
+  btn.classList.add('on');
+  renderPackList();
+}
+
+// ── Modal ──
+function openPackModal(id) {
+  const pack = DISPLAY_PACKS.find(p => p.id === id);
+  if (!pack) return;
+  activePackId = id;
+
+  const cards = (pack.slot_config?.mundane_count ?? 0) + 1;
+  const isBatch = pack.kind === 'gambleBatch';
+  activeModalLinks = isBatch
+    ? (pack.rows || []).map((row) => ({
+        packId: row.id,
+        url: getPackLink(row.id),
+        used: Boolean(row.is_opened),
+        revealed: isPackHandedOutStored(row.id),
+      }))
+    : [{
+        packId: pack.id,
+        url: getPackLink(pack.id),
+        used: Boolean((pack.opened ?? 0) > 0 || (pack.quantity ?? 0) <= 0),
+        revealed: isPackHandedOutStored(pack.id),
+      }];
+  document.getElementById('modal-title').textContent = pack.label;
+  const playerBit = (!isBatch && pack.player_name) ? ` · ${pack.player_name}` : '';
+  document.getElementById('modal-sub').textContent = `${isBatch ? '⚄ Gamble Batch' : '✦ Curated'}${playerBit} · ${cards} cards · Created ${formatDate(pack.created_at)}`;
+  renderModalLinks(activeModalLinks);
+  const linkRow = document.getElementById('modal-link-row');
+  const modalInner = document.querySelector('#pack-modal > .pack-modal-inner');
+  if (linkRow) linkRow.classList.toggle('modal-link-row--gamble-batch', isBatch);
+  if (modalInner) modalInner.classList.toggle('pack-modal-inner--gamble-batch', isBatch);
+  document.getElementById('modal-stats').innerHTML   = `
+    <span class="modal-stat-pill">${cards} cards</span>
+    <span class="modal-stat-pill">${isBatch ? '⚄ Gamble' : '✦ Curated'}</span>
+    ${(!isBatch && pack.player_name) ? `<span class="modal-stat-pill">${escapeHtml(pack.player_name)}</span>` : ''}
+    <span class="modal-stat-pill">${isBatch ? `Packs: ${pack.total}` : `Openings: ${pack.quantity ?? 0}`}</span>
+    <span class="modal-stat-pill">Opened: ${pack.opened ?? 0}/${pack.total ?? pack.quantity ?? 0}</span>`;
+
+  const duplicateBtn = document.querySelector('.modal-actions .btn');
+  if (duplicateBtn) duplicateBtn.style.display = isBatch ? 'none' : '';
+
+  document.getElementById('pack-modal').classList.add('open');
+  loadPackHistoryIntoModal(id);
+}
+
+function closeModal() {
+  document.getElementById('pack-modal').classList.remove('open');
+  activePackId = null;
+  activeModalLinks = [];
+  renderModalLinks([]);
+  document.getElementById('modal-link-row')?.classList.remove('modal-link-row--gamble-batch');
+  document.querySelector('#pack-modal > .pack-modal-inner')?.classList.remove('pack-modal-inner--gamble-batch');
+}
+
+function closePackModal(e) {
+  if (e.target === document.getElementById('pack-modal')) closeModal();
+}
+
+function handleModalLinkReveal(index) {
+  const entry = activeModalLinks[index];
+  if (!entry || entry.revealed || entry.used) return;
+  if (entry.packId) markPackHandedOutStored(entry.packId);
+  entry.revealed = true;
+  renderModalLinks(activeModalLinks);
+}
+
+function handleModalLinkCopy(index) {
+  const entry = activeModalLinks[index];
+  if (!entry) return;
+  const visible = entry.revealed || entry.used;
+  if (!visible) return;
+  const url = entry.url;
+  if (!url) return;
+  navigator.clipboard?.writeText(url).catch(() => {});
+  const btn = document.querySelector(`#modal-links-list button[data-copy-idx="${index}"]`);
+  if (btn) {
+    const prev = btn.textContent;
+    btn.textContent = 'Copied!';
+    setTimeout(() => { btn.textContent = prev; }, 1200);
+  }
+}
+
+async function duplicatePack() {
+  const pack = DISPLAY_PACKS.find(p => p.id === activePackId);
+  if (!pack) return;
+  if (pack.kind === 'gambleBatch') return;
+  if (!dmKey) return;
+
+  await apiPost('/pack/create', {
+    dm_key: dmKey,
+    label: (pack.label || 'Untitled Pack') + ' (Copy)',
+    type: pack.type || 'shared',
+    player_name: pack.player_name || undefined,
+    quantity: pack.quantity ?? 1,
+    slot_config: pack.slot_config || {},
+    guaranteed_item_id: pack.guaranteed_item_id ?? null,
+  });
+
+  closeModal();
+  await renderPackList();
+}
+
+function confirmDeletePack() {
+  if (!activePackId) return;
+  const pack = DISPLAY_PACKS.find(p => p.id === activePackId);
+
+  const sub = document.getElementById('delete-modal-sub');
+  if (sub) sub.textContent = pack?.label || 'this pack';
+
+  const stats = document.getElementById('delete-modal-stats');
+  if (stats) {
+    if (pack?.kind === 'gambleBatch') {
+      stats.textContent = `Permanently delete this Gamble batch and all history. Packs: ${pack.total}, opened: ${pack.opened}.`;
+    } else {
+      const openings = pack?.quantity ?? 0;
+      stats.textContent = `Permanently delete this pack and its open history. Openings remaining: ${openings}.`;
+    }
+  }
+
+  document.getElementById('delete-modal')?.classList.add('open');
+}
+
+function closeDeleteModal(e) {
+  const wrap = document.getElementById('delete-modal');
+  if (!wrap) return;
+
+  // Only close on backdrop click (like closePackModal does).
+  if (e && e.target && e.target !== wrap) return;
+  wrap.classList.remove('open');
+}
+
+async function deleteActivePack() {
+  if (!activePackId || !dmKey) return;
+
+  try {
+    await apiPost(
+      '/dm/pack/' + encodeURIComponent(activePackId) + '/delete?dm_key=' + encodeURIComponent(dmKey),
+      { dm_key: dmKey }
+    );
+  } catch {}
+
+  closeDeleteModal();
+  closeModal();
+  await renderPackList();
+}
+
+async function loadPackHistoryIntoModal(id) {
+  const wrap = document.getElementById('modal-history-wrap');
+  const list = document.getElementById('modal-history');
+  if (!wrap || !list) return;
+  wrap.style.display = 'none';
+  list.innerHTML = '';
+  if (!dmKey) return;
+
+  try {
+    const data = await apiGet('/dm/pack/' + encodeURIComponent(id) + '/history?dm_key=' + encodeURIComponent(dmKey));
+    const history = Array.isArray(data?.history) ? data.history : [];
+    if (!history.length) return;
+    wrap.style.display = '';
+    list.innerHTML = history.slice(0, 10).map(h => {
+      const when = h.opened_at ? formatDate(h.opened_at) : '';
+      const revealName = h.reveal?.name ? escapeHtml(h.reveal.name) : '(unknown)';
+      return `<div class="modal-history-row">
+        <span class="modal-history-row-item">${revealName}</span>
+        <span class="modal-history-row-when">${escapeHtml(when)}</span>
+      </div>`;
+    }).join('');
+  } catch {}
+}
+
+// Escape to close modal
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape') return;
+  const deleteModal = document.getElementById('delete-modal');
+  if (deleteModal?.classList.contains('open')) closeDeleteModal();
+  else closeModal();
+});
+
+// Init: load loot + Sources chips + restore DM key pill
+(async function initDm() {
+  try {
+    await loadLoot();
+    buildAuthorChips();
+  } catch {}
+  if (dmKey) {
+    const masked = dmKey.length > 4 ? dmKey.slice(0, 4) + '···' : dmKey;
+    document.getElementById('dm-key-display').textContent = masked;
+    document.getElementById('dm-key-pill').classList.remove('hidden');
+  }
+})();
+</script>
+</body>
+</html>

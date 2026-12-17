@@ -1,0 +1,195 @@
+/* ── RESPONSIVE ── */
+
+/* Narrow / tablet (shared chrome; portrait stacking overrides in pack.html) */
+@media (max-width: 768px) {
+  .torch {
+    top: 8%;
+    opacity: 0.55;
+    transform: scale(0.75);
+    transform-origin: top center;
+  }
+  .torch-left { left: 0; }
+  .torch-right { right: 0; }
+  .torch-glow { width: 64px; height: 64px; }
+
+  #stage {
+    padding: clamp(0.65rem, 2vh, 1.25rem) clamp(0.5rem, 2vw, 1rem);
+    padding-bottom: calc(4.5rem + env(safe-area-inset-bottom, 0px));
+    gap: clamp(0.5rem, 1.5vh, 1rem);
+  }
+
+  #chest-wrap {
+    width: min(58vw, 240px);
+    height: min(46vw, 190px);
+  }
+  #chest-hint {
+    font-size: clamp(0.62rem, 2.8vw, 0.78rem);
+    letter-spacing: 0.12em;
+    bottom: -26px;
+    color: rgba(201, 168, 76, 0.75);
+  }
+
+  #slots-row {
+    min-height: 0;
+    width: 100%;
+    max-width: 100%;
+    overflow-x: auto;
+    overflow-y: visible;
+    justify-content: flex-start;
+    padding: 0 0.25rem 0.35rem;
+    -webkit-overflow-scrolling: touch;
+    gap: 0.55rem;
+  }
+
+  /* Default narrow cards (landscape tablet / fallback); portrait pack overrides stack */
+  .item-slot {
+    width: clamp(110px, 34vw, 150px);
+    height: clamp(150px, 46vw, 205px);
+    flex-shrink: 0;
+  }
+  .slot-icon {
+    font-size: clamp(1.35rem, 5vw, 2rem);
+  }
+  .card-front-face .slot .slot-icon img {
+    max-width: 3.2rem !important;
+  }
+  .slot-name {
+    font-size: clamp(0.5rem, 2.6vw, 0.68rem);
+  }
+
+  #loot-table-btn {
+    width: 2.4rem;
+    height: 2.4rem;
+    bottom: calc(0.65rem + env(safe-area-inset-bottom, 0px));
+    right: 0.55rem;
+    font-size: 1.2rem;
+  }
+  #loot-table-btn img {
+    width: 1.25rem;
+  }
+  #dm-link {
+    bottom: calc(0.65rem + env(safe-area-inset-bottom, 0px));
+    right: calc(0.55rem + 2.75rem);
+    font-size: 0.72rem;
+    padding: 0.35rem 0.5rem;
+  }
+  #reset-btn {
+    bottom: calc(0.85rem + env(safe-area-inset-bottom, 0px));
+    font-size: 0.7rem;
+    padding: 0.55rem 1.1rem;
+  }
+}
+
+/* Portrait phones/tablets: stack slots one per line (index + pack base) */
+@media (orientation: portrait) and (max-width: 900px) {
+  #slots-row {
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-start;
+    overflow-x: visible;
+    gap: 0.85rem;
+  }
+  .item-slot {
+    width: min(78vw, 210px);
+    height: min(106vw, 286px);
+  }
+  .slot-icon {
+    font-size: clamp(1.6rem, 7vw, 2.4rem);
+  }
+  .card-front-face .slot .slot-icon img {
+    max-width: 4rem !important;
+  }
+  .slot-name {
+    font-size: clamp(0.62rem, 3.2vw, 0.82rem);
+  }
+}
+
+/* Phone landscape: short viewport — size cards by vh, not vw */
+@media (orientation: landscape) and (max-height: 560px) {
+  .torch {
+    opacity: 0.25;
+    transform: scale(0.5);
+  }
+  .torch-glow { width: 36px; height: 36px; }
+
+  #stage {
+    padding: 0.25rem 0.5rem;
+    padding-bottom: calc(3.6rem + env(safe-area-inset-bottom, 0px));
+    gap: 0.25rem;
+  }
+
+  #chest-wrap {
+    width: min(22vh, 88px);
+    height: min(17vh, 68px);
+  }
+  #chest-hint {
+    font-size: 0.5rem;
+    bottom: -14px;
+  }
+
+  #slots-row {
+    flex-direction: row;
+    flex-wrap: nowrap;
+    align-items: center;
+    justify-content: center;
+    overflow-x: auto;
+    gap: 0.45rem;
+    min-height: 0;
+  }
+  .item-slot {
+    width: min(26vh, 100px);
+    height: min(36vh, 138px);
+  }
+  .slot-icon {
+    font-size: clamp(0.95rem, 4.5vh, 1.35rem);
+  }
+  .card-front-face .slot .slot-icon img {
+    max-width: 2.1rem !important;
+  }
+  .slot-name {
+    font-size: clamp(0.42rem, 2.4vh, 0.55rem);
+    letter-spacing: 0;
+    line-height: 1.15;
+  }
+
+  #loot-table-btn {
+    width: 2.15rem;
+    height: 2.15rem;
+    bottom: calc(0.35rem + env(safe-area-inset-bottom, 0px));
+    right: 0.45rem;
+  }
+  #dm-link {
+    bottom: calc(0.35rem + env(safe-area-inset-bottom, 0px));
+    right: calc(0.45rem + 2.5rem);
+    font-size: 0.65rem;
+    padding: 0.3rem 0.45rem;
+  }
+  #reset-btn {
+    bottom: calc(0.45rem + env(safe-area-inset-bottom, 0px));
+    font-size: 0.62rem;
+    padding: 0.35rem 0.85rem;
+  }
+}
+
+@media (max-width: 480px) and (orientation: portrait) {
+  .torch {
+    opacity: 0.35;
+    transform: scale(0.6);
+  }
+  .torch-glow { width: 48px; height: 48px; }
+
+  #chest-wrap {
+    width: min(64vw, 210px);
+    height: min(50vw, 168px);
+  }
+}
+
+@media (min-width: 1200px) {
+  .torch-left { left: 8%; }
+  .torch-right { right: 8%; }
+}
+
+/* Reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}

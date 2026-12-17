@@ -1,0 +1,2133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Loot Forge — Loot Editor</title>
+<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400;600&family=Crimson+Text:ital,wght@0,400;0,600;1,400&display=swap" rel="stylesheet">
+<style>
+:root {
+  --gold: #c9a84c;
+  --gold-light: #f0d070;
+  --bg: #080502;
+  --surface: rgba(20, 11, 4, 0.95);
+  --border: rgba(201, 168, 76, 0.35);
+  --text: rgba(240, 215, 140, 0.95);
+  --muted: rgba(160, 130, 80, 0.55);
+}
+*, *::before, *::after { box-sizing: border-box; }
+body {
+  margin: 0;
+  min-height: 100vh;
+  font-family: 'Crimson Text', Georgia, serif;
+  background: var(--bg);
+  color: var(--text);
+  padding: 1.25rem 1rem 3rem;
+}
+h1 {
+  font-family: 'Cinzel', serif;
+  font-size: 1.25rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: var(--gold-light);
+  margin: 0 0 0.35rem;
+}
+.page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+  margin-bottom: 0.35rem;
+}
+.page-head h1 { margin: 0; }
+a.nav-back {
+  display: inline-flex;
+  align-items: center;
+  font-family: 'Cinzel', serif;
+  font-size: 0.75rem;
+  letter-spacing: 0.06em;
+  padding: 0.45rem 0.9rem;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--gold-light);
+  text-decoration: none;
+  white-space: nowrap;
+}
+a.nav-back:hover { background: rgba(201, 168, 76, 0.12); }
+.sub {
+  font-size: 0.9rem;
+  color: var(--muted);
+  margin-bottom: 1.25rem;
+}
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+  margin-bottom: 1rem;
+  padding: 0.75rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.toolbar input.filter-value { width: 6.5rem; }
+.toolbar label { font-family: 'Cinzel', serif; font-size: 0.7rem; letter-spacing: 0.06em; color: var(--gold); }
+input[type="search"], input[type="number"], input[type="text"], select, textarea {
+  font-family: inherit;
+  font-size: 0.95rem;
+  padding: 0.35rem 0.5rem;
+  background: rgba(10, 6, 2, 0.85);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text);
+}
+textarea { min-height: 4.5rem; resize: vertical; width: 100%; max-width: 100%; }
+input[type="file"] {
+  font-family: inherit;
+  font-size: 0.8rem;
+  color: var(--muted);
+  max-width: 100%;
+}
+input[type="search"] { min-width: 200px; flex: 1; max-width: 320px; }
+button, .show-columns > summary {
+  font-family: 'Cinzel', serif;
+  font-size: 0.75rem;
+  letter-spacing: 0.06em;
+  padding: 0.45rem 0.9rem;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--gold-light);
+  cursor: pointer;
+}
+button:hover, .show-columns > summary:hover { background: rgba(201, 168, 76, 0.12); }
+button.primary {
+  background: rgba(201, 168, 76, 0.2);
+  border-color: var(--gold);
+}
+button:disabled { opacity: 0.45; cursor: not-allowed; }
+.show-columns { position: relative; }
+.show-columns > summary { list-style: none; }
+.show-columns > summary::-webkit-details-marker { display: none; }
+.show-columns > summary::after {
+  content: '';
+  display: inline-block;
+  width: 0.35rem;
+  height: 0.35rem;
+  margin-left: 0.55rem;
+  vertical-align: 0.15em;
+  border-right: 1px solid currentColor;
+  border-bottom: 1px solid currentColor;
+  transform: rotate(45deg);
+}
+.show-columns[open] > summary { background: rgba(201, 168, 76, 0.12); }
+.show-columns-options {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 0.35rem);
+  left: 0;
+  min-width: 11rem;
+  max-height: min(24rem, 55vh);
+  overflow: auto;
+  padding: 0.35rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #170e06;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+}
+.toolbar .show-columns-options label {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.2rem 0.45rem;
+  border-radius: 3px;
+  color: var(--text);
+  font: inherit;
+  letter-spacing: normal;
+  cursor: pointer;
+}
+.show-columns-options label:hover { background: rgba(201, 168, 76, 0.12); }
+.show-columns-options input { accent-color: var(--gold); }
+@media (max-width: 600px) {
+  .toolbar { position: relative; }
+  .show-columns { position: static; }
+  .show-columns-options { left: 0.75rem; }
+}
+.status { font-size: 0.9rem; margin-top: 0.5rem; min-height: 1.25em; }
+.status.err { color: #ff8a65; }
+.status.ok { color: #81c784; }
+.wrap-table {
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.88rem;
+}
+th, td {
+  padding: 0.35rem 0.5rem;
+  border-bottom: 1px solid rgba(201, 168, 76, 0.12);
+  text-align: left;
+  vertical-align: middle;
+}
+th {
+  font-family: 'Cinzel', serif;
+  font-size: 0.65rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--gold);
+  position: sticky;
+  top: 0;
+  background: rgba(12, 8, 4, 0.98);
+}
+td input[type="text"], td input[type="number"], td select {
+  width: 100%;
+  min-width: 0;
+}
+td.narrow { width: 4rem; }
+td.col-reward-type, td.col-attunement { min-width: 8.25rem; }
+td.col-value { width: 6.5rem; min-width: 6.5rem; }
+td.col-value input[type="number"] {
+  min-width: 5.5rem;
+  text-align: right;
+}
+input.no-spin {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+input.no-spin::-webkit-outer-spin-button,
+input.no-spin::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+td.actions { width: 5rem; white-space: nowrap; }
+.btn-del {
+  padding: 0.25rem 0.5rem;
+  font-size: 0.65rem;
+  color: #ffab91;
+  border-color: rgba(255, 138, 101, 0.4);
+}
+tr.row-archived {
+  opacity: 0.45;
+}
+.modal-field--checkbox label {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  text-transform: none;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+}
+.modal-field--checkbox input[type="checkbox"] {
+  width: auto;
+  margin: 0;
+  accent-color: var(--gold);
+}
+.loading { padding: 2rem; text-align: center; color: var(--muted); }
+.hidden { display: none !important; }
+th[data-sort] {
+  cursor: pointer;
+  user-select: none;
+  padding-right: 0.9rem;
+}
+th[data-sort]:hover { color: var(--gold-light); }
+.column-resize-handle {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 0.75rem;
+  cursor: col-resize;
+  touch-action: none;
+}
+.column-resize-handle::before {
+  content: '';
+  position: absolute;
+  inset: 25% auto 25% 50%;
+  border-left: 1px solid var(--border);
+}
+.column-resize-handle:hover::before,
+.column-resize-handle:focus-visible::before { border-color: var(--gold-light); }
+.column-resize-handle:focus-visible { outline: 1px solid var(--gold-light); outline-offset: -2px; }
+.has-column-widths { table-layout: fixed; }
+.has-column-widths td { overflow: hidden; }
+.has-column-widths td.col-reward-type,
+.has-column-widths td.col-attunement,
+.has-column-widths td.col-value,
+.has-column-widths td.col-value input[type="number"] { min-width: 0; }
+.has-column-widths .column-label {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+th.sort-asc .column-label::after,
+th.sort-desc .column-label::after {
+  content: '';
+  display: inline-block;
+  margin-left: 0.35em;
+  font-size: 0.65em;
+  opacity: 0.85;
+  vertical-align: middle;
+}
+th.sort-asc .column-label::after { content: '▲'; }
+th.sort-desc .column-label::after { content: '▼'; }
+.modal-dim {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  background: rgba(0, 0, 0, 0.72);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 1.25rem;
+  overflow: auto;
+}
+.modal-panel {
+  width: 100%;
+  max-width: 28rem;
+  margin: auto 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 1.1rem 1.15rem 1rem;
+  box-shadow: 0 12px 48px rgba(0, 0, 0, 0.55);
+}
+.modal-panel--add-item {
+  max-width: min(44rem, calc(100vw - 2rem));
+}
+.add-modal-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 1.25rem;
+  align-items: start;
+}
+.add-modal-col {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  min-width: 0;
+}
+.add-modal-col .modal-field {
+  margin-bottom: 0.65rem;
+}
+.add-modal-col .modal-field:last-child {
+  margin-bottom: 0;
+}
+.add-modal-extra-fields {
+  grid-column: 1 / -1;
+  border-top: 1px solid var(--border);
+  margin-top: 0.8rem;
+  padding-top: 0.6rem;
+}
+.modal-actions--span {
+  grid-column: 1 / -1;
+  margin-top: 0.35rem;
+}
+@media (max-width: 640px) {
+  .add-modal-grid {
+    grid-template-columns: 1fr;
+  }
+  .modal-actions--span {
+    margin-top: 0.5rem;
+  }
+}
+.modal-panel h2 {
+  font-family: 'Cinzel', serif;
+  font-size: 1rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--gold-light);
+  margin: 0 0 0.85rem;
+}
+.modal-field { margin-bottom: 0.65rem; }
+.modal-field label, .modal-field .label-like {
+  display: block;
+  font-family: 'Cinzel', serif;
+  font-size: 0.65rem;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--gold);
+  margin-bottom: 0.25rem;
+}
+.modal-field input[type="text"],
+.modal-field input[type="number"],
+.modal-field select,
+.modal-field textarea {
+  width: 100%;
+  max-width: 100%;
+}
+.modal-field .use-description-rules {
+  margin: 0.35rem 0;
+}
+.modal-hint {
+  font-size: 0.78rem;
+  color: var(--muted);
+  margin: 0.35rem 0 0;
+  line-height: 1.35;
+}
+.reward-hint { color: var(--text); }
+.reward-field-error {
+  color: #ff8a65;
+  font-size: 0.85rem;
+  margin: 0.25rem 0 0;
+}
+.modal-field [aria-invalid="true"] { border-color: #ff8a65; }
+.modal-actions .status {
+  flex-basis: 100%;
+  margin: 0;
+}
+.modal-actions .status:empty { display: none; }
+.modal-preview-wrap {
+  margin-top: 0.5rem;
+  min-height: 3rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.25);
+  border: 1px dashed rgba(201, 168, 76, 0.25);
+  border-radius: 6px;
+  padding: 0.5rem;
+}
+.modal-preview-wrap img {
+  max-width: 100%;
+  max-height: min(220px, 40vh);
+  object-fit: contain;
+  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.5));
+}
+.modal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  justify-content: flex-end;
+  margin-top: 1rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid rgba(201, 168, 76, 0.15);
+}
+.modal-item-navigation {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-right: auto;
+}
+.btn-text {
+  background: transparent;
+  border: none;
+  color: var(--muted);
+  text-decoration: underline;
+  padding: 0.25rem 0;
+  font-size: 0.75rem;
+  cursor: pointer;
+  font-family: inherit;
+}
+.btn-text:hover { color: var(--gold-light); background: transparent; }
+.btn-id-edit {
+  font-family: inherit;
+  font-size: inherit;
+  color: var(--gold-light);
+  background: transparent;
+  border: none;
+  padding: 0;
+  margin: 0;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+  min-width: 0;
+}
+.btn-id-edit:hover { color: #fff4d0; }
+.pagination-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1rem;
+  margin-top: 0.75rem;
+  padding: 0.65rem 0.75rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.pagination-bar label {
+  font-family: 'Cinzel', serif;
+  font-size: 0.7rem;
+  letter-spacing: 0.06em;
+  color: var(--gold);
+  margin-right: 0.35rem;
+}
+.pagination-bar select#page-size {
+  min-width: 5.5rem;
+}
+.page-info {
+  font-size: 0.88rem;
+  color: var(--muted);
+  flex: 1;
+  min-width: 10rem;
+}
+.pagination-nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.page-numbers {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
+}
+.page-numbers button { min-width: 2.4rem; padding: 0.45rem 0.4rem; }
+.page-numbers button[aria-current="page"] {
+  background: rgba(201, 168, 76, 0.2);
+  border-color: var(--gold);
+}
+.page-gap { min-width: 2.4rem; text-align: center; color: var(--muted); }
+.pagination-bar input#page-jump { width: 4.5rem; }
+</style>
+</head>
+<body>
+
+<div class="page-head">
+  <h1>Loot Forge — Loot Editor</h1>
+  <a class="nav-back" href="dm.html">← Pack Builder</a>
+</div>
+<p class="sub">Loads and saves the global table via <code>/api/loot-table</code> (R2). Bookmark this page for quick edits.</p>
+
+<div id="loading" class="loading">Loading…</div>
+
+<div id="app" class="hidden">
+  <div class="toolbar">
+    <div>
+      <label for="q">Search</label><br>
+      <input type="search" id="q" placeholder="Filter by name…" autocomplete="off">
+    </div>
+    <div>
+      <label for="filter-search-in">Search in</label><br>
+      <select id="filter-search-in">
+        <option value="name" selected>Name</option>
+        <option value="all">All text</option>
+      </select>
+    </div>
+    <div>
+      <label for="filter-category">Category</label><br>
+      <select id="filter-category" aria-label="Filter by category">
+        <option value="">All categories</option>
+      </select>
+    </div>
+    <div>
+      <label for="filter-rarity">Rarity</label><br>
+      <select id="filter-rarity" aria-label="Filter by rarity">
+        <option value="">All rarities</option>
+      </select>
+    </div>
+    <div>
+      <label for="filter-status">Status</label><br>
+      <select id="filter-status" aria-label="Filter by archive status">
+        <option value="active" selected>Active</option>
+        <option value="archived">Archived</option>
+        <option value="all">All</option>
+      </select>
+    </div>
+    <div>
+      <label for="filter-reward-type">Reward type</label><br>
+      <select id="filter-reward-type" aria-label="Filter by reward type"></select>
+    </div>
+    <div>
+      <label for="filter-attunement">Attunement</label><br>
+      <select id="filter-attunement" aria-label="Filter by attunement">
+        <option value="">Any</option>
+        <option value="yes">Required</option>
+        <option value="no">Not required</option>
+        <option value="unreviewed">Unreviewed</option>
+      </select>
+    </div>
+    <div>
+      <label for="filter-author">Author</label><br>
+      <select id="filter-author" aria-label="Filter by author">
+        <option value="">All authors</option>
+      </select>
+    </div>
+    <div>
+      <label for="filter-value-min">Value (gp)</label><br>
+      <input type="number" id="filter-value-min" class="filter-value no-spin" min="0" step="any" placeholder="Min" aria-label="Minimum value in gp">
+      –
+      <input type="number" id="filter-value-max" class="filter-value no-spin" min="0" step="any" placeholder="Max" aria-label="Maximum value in gp">
+    </div>
+    <div>
+      <label for="filter-missing">Missing</label><br>
+      <select id="filter-missing" aria-label="Filter by missing information">
+        <option value="">Any</option>
+        <option value="icon">No picture</option>
+        <option value="description">No description</option>
+        <option value="rulesText">No rules text</option>
+        <option value="weight">No weight</option>
+      </select>
+    </div>
+    <button type="button" id="btn-clear-filters" disabled>Clear filters</button>
+  </div>
+  <div class="toolbar">
+    <details id="show-columns" class="show-columns">
+      <summary>Show columns</summary>
+      <div class="show-columns-options" role="group" aria-label="Visible columns"></div>
+    </details>
+    <button type="button" id="btn-add">Add row</button>
+    <button type="button" id="btn-import">Import JSON</button>
+    <input type="file" id="import-file" accept="application/json,.json" class="hidden" aria-hidden="true">
+    <button type="button" id="btn-export-json">Export JSON</button>
+    <button type="button" id="btn-export-csv">Export CSV</button>
+    <button type="button" id="btn-save" class="primary">Save</button>
+  </div>
+  <p id="status" class="status" aria-live="polite"></p>
+  <div class="wrap-table">
+    <table id="loot-table">
+      <thead>
+        <tr>
+          <th class="narrow" data-sort="id" scope="col">ID</th>
+          <th data-sort="name" scope="col">Name</th>
+          <th data-sort="icon" scope="col">Icon</th>
+          <th data-sort="rarity" scope="col">Rarity</th>
+          <th data-sort="category" scope="col">Category</th>
+          <th data-sort="rewardType" scope="col">Reward type</th>
+          <th data-sort="attunement" scope="col">Attunement</th>
+          <th class="col-value" data-sort="value" scope="col">Value (gp)</th>
+          <th data-sort="description" scope="col">Description</th>
+          <th class="narrow" data-sort="weight" scope="col">Weight</th>
+          <th data-sort="properties" scope="col">Properties</th>
+          <th data-sort="requirements" scope="col">Requirements</th>
+          <th data-sort="author" scope="col">Author</th>
+          <th class="actions" scope="col"> </th>
+        </tr>
+      </thead>
+      <tbody id="tbody"></tbody>
+    </table>
+  </div>
+
+  <div class="pagination-bar" id="pagination-bar" aria-label="Table pagination">
+    <div>
+      <label for="page-size">Rows per page</label>
+      <select id="page-size" aria-label="Rows per page">
+        <option value="10">10</option>
+        <option value="20">20</option>
+        <option value="50" selected>50</option>
+        <option value="100">100</option>
+        <option value="all">All</option>
+      </select>
+    </div>
+    <span id="page-info" class="page-info" aria-live="polite"></span>
+    <div class="pagination-nav">
+      <button type="button" id="reset-column-widths" disabled>Reset column widths</button>
+      <button type="button" id="btn-page-prev">Previous</button>
+      <div id="page-numbers" class="page-numbers" role="group" aria-label="Pages"></div>
+      <button type="button" id="btn-page-next">Next</button>
+      <div>
+        <label for="page-jump">Go to page</label>
+        <input type="number" id="page-jump" class="no-spin" min="1" step="1">
+      </div>
+    </div>
+  </div>
+
+  <div id="add-modal-dim" class="modal-dim hidden" role="dialog" aria-modal="true" aria-labelledby="add-modal-title">
+    <div class="modal-panel modal-panel--add-item" role="document">
+      <h2 id="add-modal-title">Add item</h2>
+      <form id="add-item-form">
+        <div class="add-modal-grid">
+          <div class="add-modal-col">
+            <div class="modal-field">
+              <label for="add-name">Name</label>
+              <input type="text" id="add-name" data-reward-field="name" required autocomplete="off" placeholder="Item name">
+            </div>
+            <div class="modal-field">
+              <label for="add-rarity">Rarity</label>
+              <select id="add-rarity" data-reward-field="rarity"></select>
+            </div>
+            <div class="modal-field">
+              <label for="add-category">Category</label>
+              <select id="add-category" data-reward-field="category"></select>
+            </div>
+            <div class="modal-field">
+              <label for="add-reward-type">Reward type</label>
+              <select id="add-reward-type"></select>
+            </div>
+            <div class="modal-field">
+              <label for="add-base-form">Item form</label>
+              <input type="text" id="add-base-form" data-reward-field="concreteBaseForm" aria-describedby="add-base-form-hint" placeholder="e.g. Breastplate">
+              <p id="add-base-form-hint" class="modal-hint reward-hint">The exact kind of item, such as breastplate, chain mail, or longsword.</p>
+            </div>
+            <div class="modal-field">
+              <label for="add-value">Value (gp)</label>
+              <input type="number" id="add-value" class="no-spin" step="any" min="0" value="0" required>
+            </div>
+          </div>
+          <div class="add-modal-col">
+            <div class="modal-field">
+              <label for="add-description">Description</label>
+              <textarea id="add-description" rows="3" aria-describedby="add-description-hint"></textarea>
+              <p id="add-description-hint" class="modal-hint">Appearance, flavor, or the original source writeup.</p>
+            </div>
+            <div class="modal-field">
+              <label for="add-rules">Rules text</label>
+              <textarea id="add-rules" rows="5" data-reward-field="rulesText" aria-describedby="add-rules-hint"></textarea>
+              <div class="modal-field--checkbox">
+                <label for="add-use-description-rules" class="use-description-rules">
+                  <input type="checkbox" id="add-use-description-rules">
+                  Use Description as Rules text
+                </label>
+              </div>
+              <p id="add-rules-hint" class="modal-hint reward-hint">TableForge uses this text for mechanics. Required for magic rewards. Start a hidden curse section with “Curse:”.</p>
+            </div>
+            <div class="modal-field">
+              <label for="add-attunement">Attunement</label>
+              <select id="add-attunement" data-reward-field="attunement">
+                <option value="">Unreviewed</option>
+                <option value="no">Not required</option>
+                <option value="yes">Required</option>
+              </select>
+            </div>
+            <div class="modal-field hidden" id="add-prerequisite-field">
+              <label for="add-attunement-prerequisite">Attunement prerequisite (optional)</label>
+              <input type="text" id="add-attunement-prerequisite" data-reward-field="attunementPrerequisite" placeholder="e.g. Spellcaster">
+            </div>
+          </div>
+          <div class="add-modal-grid add-modal-extra-fields">
+            <div class="add-modal-col">
+              <div class="modal-field">
+                <span class="label-like">Picture (optional)</span>
+                <input type="text" id="add-icon" autocomplete="off" placeholder="Image URL (https://… or /path/to.png)">
+                <p class="modal-hint">Paste a link to a hosted image, or pick a file below. Files are embedded as base64 in the saved JSON—use small images (under ~500&nbsp;KB) so the table stays fast.</p>
+                <input type="file" id="add-icon-file" accept="image/*">
+                <div class="modal-preview-wrap" id="add-modal-preview-wrap">
+                  <img id="add-modal-preview" class="hidden" alt="Preview">
+                </div>
+                <button type="button" class="btn-text" id="add-icon-clear">Clear picture</button>
+              </div>
+              <div class="modal-field">
+                <label for="add-weight">Weight</label>
+                <input type="number" id="add-weight" class="no-spin" step="any" placeholder="Optional">
+              </div>
+              <div class="modal-field">
+                <label for="add-author">Author</label>
+                <input type="text" id="add-author" list="author-suggestions" autocomplete="off" placeholder="Optional">
+                <datalist id="author-suggestions"></datalist>
+              </div>
+            </div>
+            <div class="add-modal-col">
+              <div class="modal-field">
+                <label for="add-properties">Properties</label>
+                <textarea id="add-properties" rows="3" placeholder="Optional"></textarea>
+              </div>
+              <div class="modal-field">
+                <label for="add-requirements">Other requirements</label>
+                <input type="text" id="add-requirements" autocomplete="off" placeholder="e.g. Knows Dwarven">
+              </div>
+              <div class="modal-field">
+                <label for="add-reveal">Special reveal conditions</label>
+                <textarea id="add-reveal" rows="2" aria-describedby="add-reveal-hint"></textarea>
+                <p id="add-reveal-hint" class="modal-hint">Optional. Say when a hidden rule becomes known, such as when the ring is worn or the wearer attunes to it. Keep the full effect in Rules text.</p>
+              </div>
+              <div class="modal-field modal-field--checkbox">
+                <label for="add-archived">
+                  <input type="checkbox" id="add-archived">
+                  Archived (hidden from rolls and pack search)
+                </label>
+              </div>
+            </div>
+          </div>
+          <div class="modal-actions modal-actions--span">
+            <span id="add-item-error" class="status err" role="alert"></span>
+            <div id="edit-item-navigation" class="modal-item-navigation hidden" role="group" aria-label="Item navigation">
+              <button type="button" id="edit-item-previous">Previous</button>
+              <button type="button" id="edit-item-next">Next</button>
+            </div>
+            <button type="button" id="add-modal-cancel">Cancel</button>
+            <button type="submit" class="primary" id="add-modal-submit">Add to table</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<script src="assets/js/loot-gsb-import.js"></script>
+<script type="module">
+import { enableTableColumns } from './assets/js/loot-table-columns.mjs';
+import {
+  SCHEMA_VERSION, RARITIES, RARITY_TO_TIER, REWARD_TYPES, canonicalJson, catalogContinuityErrors,
+  catalogVersions, exportRevision, nextItemId, normalizeLootItem, splitAttunementRequirements,
+  validateAndNormalizeLootTable
+} from './assets/js/loot-catalog.mjs';
+
+(function () {
+  'use strict';
+
+  var API = '/api/loot-table';
+  var CATEGORIES = [
+    'Adventuring Gear', 'Armor', 'Book', 'Potion', 'Quest Hook', 'Ring', 'Treasure', 'Weapon', 'Wondrous Item'
+  ];
+  var Imp = window.LootGsbImport;
+
+  /** Full document from GET (items + optional by_tier, meta). */
+  var doc = { items: [] };
+  var catalogEtag = null;
+  /** Saved catalog as last loaded or saved: id -> canonical JSON of the item. */
+  var savedById = new Map();
+  /** Saved items, for the ID-continuity check before a save. */
+  var savedItems = [];
+  /** ID high-water mark of the saved catalog. */
+  var savedNextId = 0;
+
+  function rememberSaved(items, meta) {
+    savedItems = items.slice();
+    savedById = new Map(items.map(function (it) { return [Number(it.id), canonicalJson(it)]; }));
+    savedNextId = nextItemId(items, meta);
+  }
+
+  function isSavedId(id) {
+    return savedById.has(Number(id));
+  }
+  var filter = '';
+  /** Empty string = all categories */
+  var categoryFilter = '';
+  /** Empty string = all rarities */
+  var rarityFilter = '';
+  /** 'active' | 'archived' | 'all' */
+  var statusFilter = 'active';
+  /** 'name' | 'all' */
+  var searchIn = 'name';
+  /** Empty string = any, for the filters below */
+  var rewardTypeFilter = '';
+  var attunementFilter = '';
+  var authorFilter = '';
+  var missingFilter = '';
+  /** null = no limit */
+  var valueMin = null;
+  var valueMax = null;
+  /** Author filter value for items with no author; the spaces keep it from matching a trimmed name. */
+  var NO_AUTHOR = ' none ';
+  /** null = preserve document / filter order */
+  var sortKey = null;
+  /** 1 = ascending, -1 = descending */
+  var sortDir = 1;
+  var sortHeadersBound = false;
+  /** '10' | '20' | '50' | '100' | 'all' */
+  var pageSize = '50';
+  /** 0-based page index */
+  var pageIndex = 0;
+  /** null = add new item; number = editing existing row id */
+  var addModalEditingId = null;
+  /** JSON snapshot of add/edit form when the modal opened */
+  var addModalSnapshot = null;
+  var separateRulesDraft = '';
+  var legacyRulesPreview = false;
+  /** true if pointerdown landed on the dim (outside the panel) */
+  var addModalBackdropDown = false;
+  var LAST_AUTHOR_STORAGE_KEY = 'loot-forge-last-author';
+
+  var $ = function (id) { return document.getElementById(id); };
+
+  function rarityToTier(rarity) {
+    var t = RARITY_TO_TIER[rarity];
+    return typeof t === 'number' ? t : 1;
+  }
+
+  function normalizeAuthor(author) {
+    return String(author == null ? '' : author).trim();
+  }
+
+  function getLastAuthor() {
+    try {
+      return normalizeAuthor(window.localStorage.getItem(LAST_AUTHOR_STORAGE_KEY) || '');
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function setLastAuthor(author) {
+    try {
+      window.localStorage.setItem(LAST_AUTHOR_STORAGE_KEY, normalizeAuthor(author));
+    } catch (e) { /* ignore */ }
+  }
+
+  function collectAuthors() {
+    var set = {};
+    var list = [];
+    (doc.items || []).forEach(function (it) {
+      var a = normalizeAuthor(it && it.author);
+      if (!a || set[a]) return;
+      set[a] = true;
+      list.push(a);
+    });
+    list.sort(function (a, b) {
+      return a.localeCompare(b, undefined, { sensitivity: 'base' });
+    });
+    return list;
+  }
+
+  function refreshAuthorDatalist() {
+    var dl = $('author-suggestions');
+    if (!dl) return;
+    dl.innerHTML = collectAuthors().map(function (a) {
+      return '<option value="' + String(a).replace(/"/g, '&quot;') + '"></option>';
+    }).join('');
+  }
+
+  function pageSizeNumber() {
+    if (pageSize === 'all') return Infinity;
+    var n = Number(pageSize);
+    return Number.isNaN(n) || n < 1 ? 50 : n;
+  }
+
+  function allDisplayedItems() {
+    return displayedItems();
+  }
+
+  function totalItemCount() {
+    return allDisplayedItems().length;
+  }
+
+  function pageCount() {
+    var n = totalItemCount();
+    var ps = pageSizeNumber();
+    if (!isFinite(ps)) return 1;
+    return Math.max(1, Math.ceil(n / ps));
+  }
+
+  function clampPageIndex() {
+    var pc = pageCount();
+    if (pageIndex < 0) pageIndex = 0;
+    if (pageIndex >= pc) pageIndex = Math.max(0, pc - 1);
+  }
+
+  function itemsOnCurrentPage() {
+    var all = allDisplayedItems();
+    var ps = pageSizeNumber();
+    if (!isFinite(ps)) return all;
+    var start = pageIndex * ps;
+    return all.slice(start, start + ps);
+  }
+
+  /** Pages to show as buttons (0-based); null marks a gap. Long lists always fill nine slots so buttons stay put. */
+  function pageButtonList(current, count) {
+    var pages = [];
+    var from = 0;
+    var to = count - 1;
+    if (count > 9) {
+      from = Math.max(2, Math.min(current - 2, count - 7));
+      to = Math.min(count - 3, Math.max(current + 2, 6));
+      if (from === 2) from = 0;
+      if (to === count - 3) to = count - 1;
+    }
+    if (from > 0) pages.push(0, null);
+    for (var p = from; p <= to; p++) pages.push(p);
+    if (to < count - 1) pages.push(null, count - 1);
+    return pages;
+  }
+
+  function updatePageJumpUI(count) {
+    $('page-numbers').innerHTML = count < 2 ? '' : pageButtonList(pageIndex, count).map(function (p) {
+      if (p === null) return '<span class="page-gap" aria-hidden="true">…</span>';
+      return '<button type="button" data-page="' + p + '" aria-label="Page ' + (p + 1) + '"' +
+        (p === pageIndex ? ' aria-current="page"' : '') + '>' + (p + 1) + '</button>';
+    }).join('');
+    var jump = $('page-jump');
+    jump.max = count;
+    jump.value = pageIndex + 1;
+    jump.disabled = count < 2;
+  }
+
+  function updatePaginationUI() {
+    var info = $('page-info');
+    var prevBtn = $('btn-page-prev');
+    var nextBtn = $('btn-page-next');
+    var n = totalItemCount();
+    var ps = pageSizeNumber();
+    var pc = pageCount();
+    if (!info || !prevBtn || !nextBtn) return;
+    updatePageJumpUI(pc);
+
+    if (!isFinite(ps)) {
+      info.textContent = n ? 'Showing all ' + n + ' row' + (n !== 1 ? 's' : '') : 'No rows';
+      prevBtn.disabled = true;
+      nextBtn.disabled = true;
+      return;
+    }
+
+    if (n === 0) {
+      info.textContent = 'No rows';
+      prevBtn.disabled = true;
+      nextBtn.disabled = true;
+      return;
+    }
+
+    var start = pageIndex * ps + 1;
+    var end = Math.min(n, (pageIndex + 1) * ps);
+    info.textContent = 'Showing ' + start + '–' + end + ' of ' + n + ' · Page ' + (pageIndex + 1) + ' of ' + pc;
+    prevBtn.disabled = pageIndex <= 0;
+    nextBtn.disabled = pageIndex >= pc - 1;
+  }
+
+  function escapeRe(s) {
+    return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  function isArchived(it) {
+    return !!(it && it.archived);
+  }
+
+  function escapeHtml(s) {
+    return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+  }
+
+  function isBlank(v) {
+    return v == null || String(v).trim() === '';
+  }
+
+  function matchesSearch(it, q) {
+    var fields = searchIn === 'all'
+      ? [it.name, it.description, it.rulesText, propsDisplay(it.properties), it.requirements,
+        it.attunement?.prerequisite, it.concreteBaseForm, it.specialRevealConditions, it.author]
+      : [it.name];
+    return fields.some(function (v) { return String(v || '').toLowerCase().indexOf(q) !== -1; });
+  }
+
+  function visibleItems() {
+    var q = filter.trim().toLowerCase();
+    return doc.items.filter(function (it) {
+      if (statusFilter === 'active' && isArchived(it)) return false;
+      if (statusFilter === 'archived' && !isArchived(it)) return false;
+      if (categoryFilter && String(it.category || '') !== categoryFilter) return false;
+      if (rarityFilter && String(it.rarity || '') !== rarityFilter) return false;
+      if (rewardTypeFilter && (it.rewardType ?? 'unclassified') !== rewardTypeFilter) return false;
+      if (attunementFilter && (attunementAnswer(it) || 'unreviewed') !== attunementFilter) return false;
+      if (authorFilter && (normalizeAuthor(it.author) || NO_AUTHOR) !== authorFilter) return false;
+      if (valueMin !== null && !(it.value >= valueMin)) return false;
+      if (valueMax !== null && !(it.value <= valueMax)) return false;
+      if (missingFilter && !isBlank(it[missingFilter])) return false;
+      if (q && !matchesSearch(it, q)) return false;
+      return true;
+    });
+  }
+
+  /** Fixed list first, then any extras from items (sorted). */
+  function unionFilterOptions(fixed, field) {
+    var seen = {};
+    var extras = [];
+    fixed.forEach(function (v) { seen[v] = true; });
+    (doc.items || []).forEach(function (it) {
+      var v = String((it && it[field]) || '').trim();
+      if (!v || seen[v]) return;
+      seen[v] = true;
+      extras.push(v);
+    });
+    extras.sort(function (a, b) {
+      return a.toLowerCase() < b.toLowerCase() ? -1 : a.toLowerCase() > b.toLowerCase() ? 1 : 0;
+    });
+    return fixed.concat(extras);
+  }
+
+  function refreshFilterSelects() {
+    function fill(selId, allLabel, fixed, field, current) {
+      var sel = $(selId);
+      if (!sel) return current;
+      var opts = unionFilterOptions(fixed, field);
+      var html = '<option value="">' + allLabel + '</option>' + opts.map(function (v) {
+        return '<option value="' + escapeHtml(v) + '">' + escapeHtml(v) + '</option>';
+      }).join('');
+      sel.innerHTML = html;
+      if (current && opts.indexOf(current) === -1) current = '';
+      sel.value = current;
+      return current;
+    }
+    categoryFilter = fill('filter-category', 'All categories', CATEGORIES, 'category', categoryFilter);
+    rarityFilter = fill('filter-rarity', 'All rarities', RARITIES, 'rarity', rarityFilter);
+    var authors = collectAuthors();
+    if (authorFilter && authorFilter !== NO_AUTHOR && authors.indexOf(authorFilter) === -1) authorFilter = '';
+    $('filter-author').innerHTML = '<option value="">All authors</option>' +
+      '<option value="' + NO_AUTHOR + '">No author</option>' +
+      authors.map(function (a) {
+        return '<option value="' + escapeHtml(a) + '">' + escapeHtml(a) + '</option>';
+      }).join('');
+    $('filter-author').value = authorFilter;
+    $('btn-clear-filters').disabled = !(filter || categoryFilter || rarityFilter || statusFilter !== 'active' ||
+      searchIn !== 'name' || rewardTypeFilter || attunementFilter || authorFilter || missingFilter ||
+      valueMin !== null || valueMax !== null);
+  }
+
+  function weightSortNum(it) {
+    if (it.weight == null || it.weight === '') return null;
+    var w = Number(it.weight);
+    return Number.isNaN(w) ? null : w;
+  }
+
+  /** Compare a and b for sortKey; returns -1, 0, or 1 (ascending semantics). */
+  function compareItems(a, b, key) {
+    var av;
+    var bv;
+    switch (key) {
+      case 'id':
+        av = Number(a.id);
+        bv = Number(b.id);
+        if (Number.isNaN(av)) av = 0;
+        if (Number.isNaN(bv)) bv = 0;
+        return av < bv ? -1 : av > bv ? 1 : 0;
+      case 'value':
+        av = Number(a.value);
+        bv = Number(b.value);
+        if (Number.isNaN(av)) av = 0;
+        if (Number.isNaN(bv)) bv = 0;
+        return av < bv ? -1 : av > bv ? 1 : 0;
+      case 'weight':
+        av = weightSortNum(a);
+        bv = weightSortNum(b);
+        if (av === null && bv === null) return 0;
+        if (av === null) return 1;
+        if (bv === null) return -1;
+        return av < bv ? -1 : av > bv ? 1 : 0;
+      case 'rarity':
+        av = RARITIES.indexOf(a.rarity);
+        bv = RARITIES.indexOf(b.rarity);
+        if (av < 0) av = 999;
+        if (bv < 0) bv = 999;
+        return av < bv ? -1 : av > bv ? 1 : 0;
+      case 'attunement':
+        return attunementAnswer(a).localeCompare(attunementAnswer(b));
+      case 'name':
+      case 'category':
+      case 'rewardType':
+      case 'description':
+      case 'properties':
+      case 'requirements':
+      case 'author':
+      case 'icon':
+        av = String(
+          key === 'properties' && Imp
+            ? Imp.formatPropertiesForEditor(a.properties)
+            : key === 'requirements'
+              ? a.requirements || ''
+              : a[key] || ''
+        ).toLowerCase();
+        bv = String(
+          key === 'properties' && Imp
+            ? Imp.formatPropertiesForEditor(b.properties)
+            : key === 'requirements'
+              ? b.requirements || ''
+              : b[key] || ''
+        ).toLowerCase();
+        return av < bv ? -1 : av > bv ? 1 : 0;
+      default:
+        return 0;
+    }
+  }
+
+  /** Rows to render: filtered list, optionally sorted (view only; does not mutate doc.items). */
+  function displayedItems() {
+    var list = visibleItems();
+    if (!sortKey) return list;
+    var key = sortKey;
+    var dir = sortDir;
+    return list.slice().sort(function (a, b) {
+      var cmp = compareItems(a, b, key);
+      if (cmp !== 0) return dir * cmp;
+      var ia = Number(a.id);
+      var ib = Number(b.id);
+      if (Number.isNaN(ia)) ia = 0;
+      if (Number.isNaN(ib)) ib = 0;
+      return ia - ib;
+    });
+  }
+
+  function updateSortHeaders() {
+    var thead = $('loot-table').querySelector('thead');
+    if (!thead) return;
+    thead.querySelectorAll('th[data-sort]').forEach(function (th) {
+      th.classList.remove('sort-asc', 'sort-desc');
+      var k = th.getAttribute('data-sort');
+      if (sortKey === k) {
+        th.classList.add(sortDir > 0 ? 'sort-asc' : 'sort-desc');
+        th.setAttribute('aria-sort', sortDir > 0 ? 'ascending' : 'descending');
+      } else {
+        th.setAttribute('aria-sort', 'none');
+      }
+    });
+  }
+
+  function bindSortHeaders() {
+    if (sortHeadersBound) return;
+    sortHeadersBound = true;
+    var thead = $('loot-table').querySelector('thead');
+    if (!thead) return;
+    thead.addEventListener('click', function (e) {
+      if (e.target.closest('.column-resize-handle')) return;
+      var th = e.target.closest('th[data-sort]');
+      if (!th) return;
+      var key = th.getAttribute('data-sort');
+      if (!key) return;
+      if (sortKey === key) sortDir = -sortDir;
+      else {
+        sortKey = key;
+        sortDir = 1;
+      }
+      render();
+    });
+  }
+
+  /** Takes the next ID from the high-water mark, so a deleted ID is never reused. */
+  function nextId() {
+    var id = Math.max(nextItemId(doc.items, doc.meta), savedNextId);
+    doc.meta = Object.assign({}, doc.meta, { nextId: id + 1 });
+    return id;
+  }
+
+  function propsDisplay(properties) {
+    return Imp ? Imp.formatPropertiesForEditor(properties) : String(properties || '');
+  }
+
+  /** Keep array properties as arrays when edited; plain text stays a string. */
+  function parsePropertiesInput(text, previous) {
+    var t = text == null ? '' : String(text);
+    if (Array.isArray(previous)) {
+      var lines = t.split(/\r?\n/).map(function (s) { return s.trim(); }).filter(Boolean);
+      return lines.length ? lines : undefined;
+    }
+    return t;
+  }
+
+  function setStatus(msg, kind) {
+    var el = $('status');
+    el.textContent = msg || '';
+    el.className = 'status' + (kind ? ' ' + kind : '');
+  }
+
+  function pad2(n) {
+    return n < 10 ? '0' + n : String(n);
+  }
+
+  function exportDateStamp() {
+    var d = new Date();
+    return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+  }
+
+  function downloadBlob(filename, mime, text) {
+    var blob = new Blob([text], { type: mime });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
+
+  function csvEscape(value) {
+    var s = value == null ? '' : String(value);
+    if (/[",\r\n]/.test(s)) return '"' + s.replace(/"/g, '""') + '"';
+    return s;
+  }
+
+  function flattenProperties(properties) {
+    if (Array.isArray(properties)) return properties.join('; ');
+    if (properties == null) return '';
+    return String(properties);
+  }
+
+  function itemsToCsv(items, versions) {
+    var headers = [
+      'id', 'name', 'icon', 'rarity', 'category', 'value',
+      'description', 'weight', 'properties', 'requirements', 'author', 'archived',
+      'rewardType', 'concreteBaseForm', 'rulesText', 'attunementRequired', 'attunementPrerequisite',
+      'specialRevealConditions'
+    ];
+    var versionKeys = Object.keys(versions);
+    headers = headers.concat(versionKeys);
+    var lines = [headers.join(',')];
+    items.forEach(function (it) {
+      lines.push([
+        it.id,
+        it.name,
+        it.icon,
+        it.rarity,
+        it.category,
+        it.value,
+        it.description,
+        it.weight,
+        flattenProperties(it.properties),
+        it.requirements,
+        it.author,
+        isArchived(it) ? 'true' : 'false',
+        it.rewardType,
+        it.concreteBaseForm,
+        it.rulesText,
+        it.attunement?.required,
+        it.attunement?.prerequisite,
+        it.specialRevealConditions
+      ].concat(versionKeys.map(function (key) { return versions[key]; })).map(csvEscape).join(','));
+    });
+    return lines.join('\r\n');
+  }
+
+  async function exportShownItems(format) {
+    var shown = displayedItems();
+    if (!shown.length) {
+      setStatus('Nothing to export: no rows match the current filters', 'err');
+      return;
+    }
+    var result = validateAndNormalizeLootTable({ items: shown });
+    if (!result.ok) {
+      setStatus('Export failed: ' + result.errors[0], 'err');
+      return;
+    }
+    var items = result.data.items;
+    try {
+      // Only a full export carries the catalog revisions; a filtered one gets its own.
+      var versions = shown.length === doc.items.length
+        ? await catalogVersions(items)
+        : { schemaVersion: SCHEMA_VERSION, exportRevision: await exportRevision(items) };
+      var stamp = exportDateStamp();
+      if (format === 'csv') {
+        downloadBlob('loot-export-' + stamp + '.csv', 'text/csv;charset=utf-8', itemsToCsv(items, versions));
+      } else {
+        downloadBlob('loot-export-' + stamp + '.json', 'application/json',
+          JSON.stringify({ ...versions, items }, null, 2));
+      }
+      setStatus('Exported ' + items.length + ' item(s) as ' + format.toUpperCase(), 'ok');
+    } catch (error) {
+      setStatus('Export failed: ' + error.message, 'err');
+    }
+  }
+
+  function rarityOptions(selected) {
+    return RARITIES.map(function (r) {
+      return '<option value="' + r + '"' + (r === selected ? ' selected' : '') + '>' + r + '</option>';
+    }).join('');
+  }
+
+  function categoryOptions(selected) {
+    var opts = CATEGORIES.slice();
+    if (selected && opts.indexOf(selected) === -1) opts = opts.concat([selected]);
+    return opts.map(function (c) {
+      return '<option value="' + c.replace(/"/g, '&quot;') + '"' + (c === selected ? ' selected' : '') + '>' + c + '</option>';
+    }).join('');
+  }
+
+  function rewardTypeOptions(selected, compact = false) {
+    var shortLabels = { permanent: 'Permanent', consumable: 'Consumable' };
+    return Object.entries(REWARD_TYPES).map(function ([value, label]) {
+      var text = compact ? (shortLabels[value] ?? label) : label;
+      return '<option value="' + value + '"' + (value === selected ? ' selected' : '') + '>' + text + '</option>';
+    }).join('');
+  }
+
+  function itemById(id) {
+    var needle = Number(id);
+    return doc.items.find(function (it) { return Number(it.id) === needle; }) || null;
+  }
+
+  function itemAttunement(item) {
+    return item.attunement ?? splitAttunementRequirements(item.requirements ?? item.requirement).attunement;
+  }
+
+  function attunementAnswer(item) {
+    var attunement = itemAttunement(item);
+    return attunement ? (attunement.required ? 'yes' : 'no') : '';
+  }
+
+  function attunementOptions(item) {
+    var answer = attunementAnswer(item);
+    return [['', 'Unreviewed'], ['no', 'Not required'], ['yes', 'Required']].map(function ([value, label]) {
+      return '<option value="' + value + '"' + (value === answer ? ' selected' : '') + '>' + label + '</option>';
+    }).join('');
+  }
+
+  function render() {
+    refreshFilterSelects();
+    clampPageIndex();
+    var tbody = $('tbody');
+    var rows = itemsOnCurrentPage();
+    tbody.innerHTML = rows.map(function (it) {
+      var rid = Number(it.id);
+      var archivedClass = isArchived(it) ? ' class="row-archived"' : '';
+      return (
+        '<tr data-item-id="' + rid + '"' + archivedClass + '>' +
+        '<td class="narrow"><button type="button" class="btn-id-edit" data-edit-id="' + rid + '" title="Open editor (picture and fields)">' + rid + '</button></td>' +
+        '<td><input type="text" data-f="name" value="' + String(it.name || '').replace(/"/g, '&quot;') + '"' +
+          (isSavedId(it.id) ? ' readonly title="Saved items keep their name. Archive it and add a new item to rename."' : '') + '></td>' +
+        '<td><input type="text" data-f="icon" placeholder="Image URL" value="' + String(it.icon || '').replace(/"/g, '&quot;') + '"></td>' +
+        '<td><select data-f="rarity">' + rarityOptions(it.rarity || 'Common') + '</select></td>' +
+        '<td><select data-f="category">' + categoryOptions(it.category || 'Adventuring Gear') + '</select></td>' +
+        '<td class="col-reward-type"><select data-f="rewardType" aria-label="Reward type for item ' + rid + '">' +
+          rewardTypeOptions(it.rewardType ?? 'unclassified', true) + '</select></td>' +
+        '<td class="col-attunement"><select data-f="attunement" aria-label="Attunement for item ' + rid + '">' +
+          attunementOptions(it) + '</select></td>' +
+        '<td class="col-value"><input type="number" class="no-spin" data-f="value" min="0" required step="any" value="' + (Number.isFinite(it.value) ? it.value : '') + '"></td>' +
+        '<td><input type="text" data-f="description" value="' + String(it.description || '').replace(/"/g, '&quot;') + '"></td>' +
+        '<td class="narrow"><input type="number" class="no-spin" data-f="weight" step="any" value="' + (it.weight != null && it.weight !== '' ? it.weight : '') + '"></td>' +
+        '<td><input type="text" data-f="properties" value="' + propsDisplay(it.properties).replace(/"/g, '&quot;').replace(/\n/g, ' · ') + '"></td>' +
+        '<td><input type="text" data-f="requirements" value="' + String(it.requirements || '').replace(/"/g, '&quot;') + '"></td>' +
+        '<td><input type="text" data-f="author" value="' + String(it.author || '').replace(/"/g, '&quot;') + '"></td>' +
+        '<td class="actions">' + (isSavedId(it.id)
+          ? (isArchived(it) ? '' : '<button type="button" class="btn-del" data-del-id="' + rid + '" title="Saved items are archived, not deleted, so their ID is never reused">Archive</button>')
+          : '<button type="button" class="btn-del" data-del-id="' + rid + '" title="Remove this unsaved item">Delete</button>') + '</td>' +
+        '</tr>'
+      );
+    }).join('');
+
+    tbody.querySelectorAll('tr').forEach(function (tr) {
+      var rid = Number(tr.getAttribute('data-item-id'));
+      tr.querySelectorAll('[data-f]').forEach(function (inp) {
+        var f = inp.getAttribute('data-f');
+        function sync() {
+          var row = itemById(rid);
+          if (!row) return;
+          if (f === 'value') row.value = inp.valueAsNumber;
+          else if (f === 'name') row.name = inp.value;
+          else if (f === 'rarity') {
+            row.rarity = inp.value;
+            row.tier = rarityToTier(inp.value);
+          }
+          else if (f === 'category') row.category = inp.value;
+          else if (f === 'rewardType') {
+            var requestedType = inp.value;
+            var result = normalizeLootItem({ ...row, rewardType: requestedType });
+            if (result.item) {
+              row.rewardType = result.item.rewardType;
+            } else {
+              inp.value = row.rewardType ?? 'unclassified';
+              openEditModal(rid, requestedType);
+            }
+          }
+          else if (f === 'attunement') {
+            var previousAttunement = itemAttunement(row);
+            var attunement = inp.value === 'yes' ? { ...previousAttunement, required: true }
+              : inp.value === 'no' ? { required: false } : null;
+            var other = splitAttunementRequirements(row.requirements ?? row.requirement).other;
+            var requirements = requirementsForDisplay(row, attunement, other);
+            var checked = normalizeLootItem({ ...row, attunement, requirements, requirement: undefined });
+            if (!checked.item) {
+              inp.value = attunementAnswer(row);
+              setStatus('Attunement for ' + row.name + ': ' + checked.errors.join('. '), 'err');
+              return;
+            }
+            row.attunement = checked.item.attunement;
+            delete row.requirement;
+            if (requirements) row.requirements = requirements;
+            else delete row.requirements;
+            tr.querySelector('[data-f="requirements"]').value = requirements;
+            setStatus('Attunement updated for ' + row.name + '. Save to publish.', 'ok');
+          }
+          else if (f === 'description') row.description = inp.value;
+          else if (f === 'weight') {
+            var w = inp.value === '' ? null : Number(inp.value);
+            if (inp.value !== '' && Number.isNaN(w)) return;
+            if (w === null) delete row.weight;
+            else row.weight = w;
+          } else if (f === 'properties') {
+            var parsed = parsePropertiesInput(inp.value.replace(/ · /g, '\n'), row.properties);
+            if (parsed === undefined || parsed === '') delete row.properties;
+            else row.properties = parsed;
+            delete row.requirement;
+          } else if (f === 'requirements') {
+            var rq = (inp.value || '').trim();
+            if (rq) row.requirements = rq;
+            else delete row.requirements;
+            delete row.requirement;
+          } else if (f === 'author') {
+            row.author = normalizeAuthor(inp.value);
+            refreshAuthorDatalist();
+          }
+          else if (f === 'icon') {
+            if (!inp.value.trim()) delete row.icon;
+            else row.icon = inp.value;
+          }
+        }
+        if (f === 'name' || f === 'value' || f === 'description' || f === 'properties' || f === 'requirements' || f === 'author' || f === 'weight' || f === 'icon') inp.addEventListener('input', sync);
+        inp.addEventListener('change', sync);
+      });
+      var delBtn = tr.querySelector('[data-del-id]');
+      if (delBtn) {
+        delBtn.addEventListener('click', function () {
+          var id = Number(delBtn.getAttribute('data-del-id'));
+          if (isSavedId(id)) {
+            if (!confirm('Archive this item? It keeps its ID and leaves the reward pool. Save to apply.')) return;
+            var row = itemById(id);
+            if (row) row.archived = true;
+          } else {
+            if (!confirm('Delete this unsaved item?')) return;
+            doc.items = doc.items.filter(function (x) { return Number(x.id) !== id; });
+          }
+          refreshAuthorDatalist();
+          render();
+        });
+      }
+      var idBtn = tr.querySelector('[data-edit-id]');
+      if (idBtn) {
+        idBtn.addEventListener('click', function () {
+          var eid = Number(idBtn.getAttribute('data-edit-id'));
+          openEditModal(eid);
+        });
+      }
+    });
+    updateSortHeaders();
+    updatePaginationUI();
+  }
+
+  function populateAddModalSelects() {
+    $('filter-reward-type').innerHTML = '<option value="">All types</option>' + rewardTypeOptions('', true);
+    $('add-reward-type').innerHTML = rewardTypeOptions('unclassified');
+    $('add-rarity').innerHTML = RARITIES.map(function (r) {
+      return '<option value="' + r.replace(/"/g, '&quot;') + '">' + r + '</option>';
+    }).join('');
+    $('add-category').innerHTML = CATEGORIES.map(function (c) {
+      return '<option value="' + c.replace(/"/g, '&quot;') + '">' + c + '</option>';
+    }).join('');
+  }
+
+  function updateAddModalPreview() {
+    var url = ($('add-icon').value || '').trim();
+    var img = $('add-modal-preview');
+    if (!url) {
+      img.classList.add('hidden');
+      img.removeAttribute('src');
+      return;
+    }
+    img.onerror = function () {
+      img.classList.add('hidden');
+    };
+    img.onload = function () {
+      img.classList.remove('hidden');
+    };
+    img.src = url;
+  }
+
+  function textareaText(value) {
+    return String(value ?? '').replace(/\r\n?/g, '\n');
+  }
+
+  function updateRulesTextFromDescription() {
+    var useDescription = $('add-use-description-rules').checked;
+    $('add-rules').readOnly = useDescription;
+    $('add-rules').value = useDescription ? $('add-description').value : separateRulesDraft;
+  }
+
+  $('add-description').addEventListener('input', function () {
+    if ($('add-use-description-rules').checked) updateRulesTextFromDescription();
+  });
+
+  $('add-use-description-rules').addEventListener('change', function () {
+    if (this.checked) separateRulesDraft = $('add-rules').value;
+    legacyRulesPreview = false;
+    updateRulesTextFromDescription();
+  });
+
+  function fillRewardFields(item) {
+    var legacy = splitAttunementRequirements(item.requirements ?? item.requirement);
+    var description = textareaText(item.description);
+    var rules = textareaText(item.rulesText);
+    var hasDescription = Boolean(description.trim());
+    legacyRulesPreview = hasDescription && !rules.trim() && item.rewardType !== 'nonmagical';
+    separateRulesDraft = rules;
+    $('add-reward-type').value = item.rewardType ?? 'unclassified';
+    $('add-base-form').value = item.concreteBaseForm ?? '';
+    $('add-description').value = description;
+    $('add-use-description-rules').checked = legacyRulesPreview || (hasDescription && rules.trim() === description.trim());
+    updateRulesTextFromDescription();
+    $('add-attunement').value = attunementAnswer(item);
+    $('add-attunement-prerequisite').value = itemAttunement(item)?.prerequisite ?? '';
+    $('add-requirements').value = legacy.other;
+    $('add-reveal').value = item.specialRevealConditions ?? '';
+    showRewardFieldErrors();
+    $('add-item-error').textContent = '';
+    updatePrerequisiteInput();
+  }
+
+  function showRewardFieldErrors(messages = {}) {
+    var firstInvalid;
+    $('add-item-form').querySelectorAll('[data-reward-field]').forEach(function (field) {
+      var errorId = field.id + '-error';
+      $(errorId)?.remove();
+      field.removeAttribute('aria-invalid');
+      field.removeAttribute('aria-errormessage');
+      var message = messages[field.dataset.rewardField];
+      if (!message) return;
+      var error = document.createElement('p');
+      error.id = errorId;
+      error.className = 'reward-field-error';
+      error.textContent = message;
+      field.after(error);
+      field.setAttribute('aria-invalid', 'true');
+      field.setAttribute('aria-errormessage', errorId);
+      firstInvalid ??= field;
+    });
+    return firstInvalid;
+  }
+
+  function updatePrerequisiteInput() {
+    var required = $('add-attunement').value === 'yes';
+    $('add-prerequisite-field').classList.toggle('hidden', !required);
+    $('add-attunement-prerequisite').disabled = !required;
+  }
+
+  function requirementsForDisplay(existing, attunement, other = $('add-requirements').value.trim()) {
+    var original = existing?.requirements ?? existing?.requirement;
+    var previous = splitAttunementRequirements(original);
+    var before = existing?.attunement ?? previous.attunement;
+    if (original && previous.other === other
+      && before?.required === attunement?.required && before?.prerequisite === attunement?.prerequisite) {
+      return original;
+    }
+    var requirement = '';
+    if (attunement?.required) {
+      requirement = 'Requires attunement';
+      if (attunement.prerequisite) requirement += ' by ' + attunement.prerequisite;
+    }
+    return [requirement, other].filter(Boolean).join('; ');
+  }
+
+  function rewardFieldsFromForm() {
+    var attunement = null;
+    var answer = $('add-attunement').value;
+    if (answer) {
+      attunement = { required: answer === 'yes' };
+      var prerequisite = $('add-attunement-prerequisite').value.trim();
+      if (attunement.required && prerequisite) attunement.prerequisite = prerequisite;
+    }
+    return {
+      rewardType: $('add-reward-type').value,
+      concreteBaseForm: $('add-base-form').value,
+      rulesText: $('add-rules').value,
+      attunement: attunement,
+      specialRevealConditions: $('add-reveal').value
+    };
+  }
+
+  $('add-attunement').addEventListener('change', updatePrerequisiteInput);
+
+  function openAddModal() {
+    fillRewardFields({});
+    addModalEditingId = null;
+    $('add-modal-title').textContent = 'Add item';
+    $('add-modal-submit').textContent = 'Add to table';
+    $('add-name').value = '';
+    $('add-name').readOnly = false;
+    $('add-name').title = '';
+    $('add-icon').value = '';
+    $('add-icon-file').value = '';
+    $('add-rarity').value = 'Common';
+    $('add-category').value = 'Adventuring Gear';
+    $('add-value').value = '0';
+    $('add-weight').value = '';
+    $('add-properties').value = '';
+    $('add-author').value = getLastAuthor();
+    $('add-archived').checked = false;
+    updateAddModalPreview();
+    $('add-modal-dim').classList.remove('hidden');
+    captureAddModalSnapshot();
+    $('add-name').focus();
+  }
+
+  function openEditModal(id, requestedRewardType) {
+    var it = itemById(id);
+    if (!it) return;
+    addModalEditingId = Number(it.id);
+    fillRewardFields(it);
+    $('add-modal-title').textContent = 'Edit item';
+    $('add-modal-submit').textContent = 'Save changes';
+    $('add-name').value = it.name || '';
+    $('add-name').readOnly = isSavedId(it.id);
+    $('add-name').title = isSavedId(it.id) ? 'Saved items keep their name. Archive it and add a new item to rename.' : '';
+    $('add-icon').value = it.icon || '';
+    $('add-icon-file').value = '';
+    $('add-rarity').value = it.rarity && RARITIES.indexOf(it.rarity) >= 0 ? it.rarity : 'Common';
+    var cat = it.category || 'Adventuring Gear';
+    if (CATEGORIES.indexOf(cat) === -1) {
+      $('add-category').innerHTML = categoryOptions(cat);
+    }
+    $('add-category').value = cat;
+    $('add-value').value = it.value != null ? String(it.value) : '0';
+    $('add-weight').value = it.weight != null && it.weight !== '' ? String(it.weight) : '';
+    $('add-properties').value = propsDisplay(it.properties);
+    $('add-author').value = it.author || '';
+    $('add-archived').checked = isArchived(it);
+    updateAddModalPreview();
+    $('add-modal-dim').classList.remove('hidden');
+    captureAddModalSnapshot();
+    $('add-name').focus();
+    if (requestedRewardType !== undefined) {
+      $('add-reward-type').value = requestedRewardType;
+      updateItemNavigation();
+      validateItemForm(it);
+    }
+  }
+
+  function addModalFormState() {
+    var fileInput = $('add-icon-file');
+    return JSON.stringify({
+      name: $('add-name').value,
+      icon: $('add-icon').value,
+      rarity: $('add-rarity').value,
+      category: $('add-category').value,
+      value: $('add-value').value,
+      weight: $('add-weight').value,
+      description: $('add-description').value,
+      useDescriptionAsRules: $('add-use-description-rules').checked,
+      legacyRulesPreview: legacyRulesPreview,
+      properties: $('add-properties').value,
+      requirements: $('add-requirements').value,
+      author: $('add-author').value,
+      archived: $('add-archived').checked,
+      ...rewardFieldsFromForm(),
+      hasFile: !!(fileInput.files && fileInput.files.length)
+    });
+  }
+
+  function captureAddModalSnapshot() {
+    addModalSnapshot = addModalFormState();
+    updateItemNavigation();
+  }
+
+  function isAddModalDirty() {
+    return addModalSnapshot != null && addModalFormState() !== addModalSnapshot;
+  }
+
+  function adjacentGridItemId(direction) {
+    var row = $('tbody').querySelector('[data-item-id="' + addModalEditingId + '"]');
+    var neighbor = direction < 0 ? row?.previousElementSibling : row?.nextElementSibling;
+    return neighbor ? Number(neighbor.dataset.itemId) : null;
+  }
+
+  function updateItemNavigation() {
+    var editing = addModalEditingId != null;
+    $('edit-item-navigation').classList.toggle('hidden', !editing);
+    if (!editing) return;
+    var dirty = isAddModalDirty();
+    var previous = $('edit-item-previous');
+    var next = $('edit-item-next');
+    previous.disabled = adjacentGridItemId(-1) == null;
+    next.disabled = adjacentGridItemId(1) == null;
+    previous.textContent = dirty ? 'Save & previous' : 'Previous';
+    next.textContent = dirty ? 'Save & next' : 'Next';
+  }
+
+  function navigateToGridItem(direction) {
+    var targetId = adjacentGridItemId(direction);
+    if (targetId == null) return;
+    if (isAddModalDirty()) {
+      if (!$('add-item-form').reportValidity() || !applyItemFormToGrid()) return;
+    }
+    openEditModal(targetId);
+  }
+
+  $('edit-item-previous').addEventListener('click', function () { navigateToGridItem(-1); });
+  $('edit-item-next').addEventListener('click', function () { navigateToGridItem(1); });
+  $('add-item-form').addEventListener('input', updateItemNavigation);
+  $('add-item-form').addEventListener('change', updateItemNavigation);
+
+  function closeAddModal() {
+    $('add-modal-dim').classList.add('hidden');
+    addModalSnapshot = null;
+    addModalBackdropDown = false;
+  }
+
+  function requestCloseAddModal() {
+    if ($('add-modal-dim').classList.contains('hidden')) return;
+    if (isAddModalDirty() && !confirm('Discard unsaved changes?')) return;
+    closeAddModal();
+  }
+
+  $('btn-add').addEventListener('click', function () {
+    openAddModal();
+  });
+
+  $('btn-import').addEventListener('click', function () {
+    $('import-file').click();
+  });
+
+  $('btn-export-json').addEventListener('click', function () {
+    exportShownItems('json');
+  });
+
+  $('btn-export-csv').addEventListener('click', function () {
+    exportShownItems('csv');
+  });
+
+  $('import-file').addEventListener('change', function () {
+    var file = this.files && this.files[0];
+    this.value = '';
+    if (!file) return;
+    if (!Imp || typeof Imp.mergeImportIntoDoc !== 'function') {
+      setStatus('Import module failed to load', 'err');
+      return;
+    }
+    var reader = new FileReader();
+    reader.onload = function () {
+      var text = reader.result;
+      var payload;
+      try {
+        payload = JSON.parse(text);
+      } catch (err) {
+        setStatus('Import failed: invalid JSON', 'err');
+        return;
+      }
+      if (payload?.schemaVersion !== undefined && payload.schemaVersion !== SCHEMA_VERSION) {
+        setStatus('Import failed: unsupported catalog schemaVersion', 'err');
+        return;
+      }
+      var result = Imp.mergeImportIntoDoc(doc, payload, normalizeLootItem);
+      if (!result.ok) {
+        var detail = (result.errors && result.errors.length)
+          ? result.errors.slice(0, 5).join('; ')
+          : result.error;
+        setStatus('Import failed: ' + detail, 'err');
+        return;
+      }
+      var msg =
+        'Added: ' + result.added +
+        '. Updated existing IDs: ' + result.updated +
+        (result.updated ? ' (' + result.updatedIds.slice(0, 10).join(', ') + (result.updated > 10 ? ', …' : '') + ')' : '') +
+        '. Unchanged: ' + result.unchanged +
+        '. Skipped rows without an ID whose name already exists: ' + result.skipped +
+        (result.skipped ? ' (' + result.skippedNames.slice(0, 5).join(', ') + (result.skipped > 5 ? ', …' : '') + ')' : '') +
+        '. Save to apply.';
+      setStatus(msg, 'ok');
+      pageIndex = Number.MAX_SAFE_INTEGER;
+      refreshAuthorDatalist();
+      render();
+    };
+    reader.onerror = function () {
+      setStatus('Import failed: could not read file', 'err');
+    };
+    reader.readAsText(file);
+  });
+
+  $('add-modal-cancel').addEventListener('click', function () {
+    requestCloseAddModal();
+  });
+
+  $('add-modal-dim').addEventListener('pointerdown', function (e) {
+    addModalBackdropDown = e.button === 0 && e.target === this;
+  });
+
+  document.addEventListener('pointerup', function (e) {
+    if (!addModalBackdropDown) return;
+    var dim = $('add-modal-dim');
+    var shouldClose = e.target === dim && !dim.classList.contains('hidden');
+    addModalBackdropDown = false;
+    if (shouldClose) requestCloseAddModal();
+  });
+
+  document.addEventListener('pointercancel', function () {
+    addModalBackdropDown = false;
+  });
+
+  $('add-icon').addEventListener('input', function () {
+    updateAddModalPreview();
+  });
+
+  $('add-icon-clear').addEventListener('click', function () {
+    $('add-icon').value = '';
+    $('add-icon-file').value = '';
+    updateAddModalPreview();
+    updateItemNavigation();
+  });
+
+  $('add-icon-file').addEventListener('change', function () {
+    var f = this.files && this.files[0];
+    if (!f || !f.type || f.type.indexOf('image/') !== 0) return;
+    var fr = new FileReader();
+    fr.onload = function () {
+      if ($('add-modal-dim').classList.contains('hidden') || $('add-icon-file').files[0] !== f) return;
+      var u = fr.result;
+      if (typeof u === 'string') {
+        $('add-icon').value = u;
+        updateAddModalPreview();
+        updateItemNavigation();
+        if (u.length > 800000) {
+          setStatus('Tip: this image is large; the saved JSON will be big. Consider a smaller file or a hosted URL.', '');
+        }
+      }
+    };
+    fr.readAsDataURL(f);
+  });
+
+  function validateItemForm(existing) {
+    var reward = rewardFieldsFromForm();
+    var description = $('add-description').value;
+    var previousDescription = textareaText(existing?.description);
+    var includesMagicRules = reward.rewardType === 'permanent' || reward.rewardType === 'consumable';
+    // An automatic preview should not add rules to an item during an unrelated edit.
+    if (legacyRulesPreview && !includesMagicRules) {
+      reward.rulesText = null;
+    }
+    var candidate = {
+      ...existing,
+      ...reward,
+      id: existing ? existing.id : nextId(),
+      name: $('add-name').value,
+      rarity: $('add-rarity').value,
+      category: $('add-category').value,
+      value: $('add-value').valueAsNumber,
+      author: normalizeAuthor($('add-author').value),
+      archived: $('add-archived').checked
+    };
+    if (description !== previousDescription) candidate.description = description;
+    var properties = parsePropertiesInput($('add-properties').value, existing?.properties);
+    var requirements = requirementsForDisplay(existing, candidate.attunement);
+    var weight = $('add-weight').valueAsNumber;
+    var icon = $('add-icon').value.trim();
+    if (properties) candidate.properties = properties;
+    else delete candidate.properties;
+    if (requirements) candidate.requirements = requirements;
+    else delete candidate.requirements;
+    delete candidate.requirement;
+    if (Number.isFinite(weight)) candidate.weight = weight;
+    else if (typeof candidate.weight !== 'string' || Number.isFinite(Number(candidate.weight))) delete candidate.weight;
+    if (icon) candidate.icon = icon;
+    else delete candidate.icon;
+
+    var result = normalizeLootItem(candidate);
+    var firstInvalid = showRewardFieldErrors(result.fieldErrors);
+    if (result.errors) {
+      $('add-item-error').textContent = firstInvalid ? 'Check the highlighted fields.' : result.errors.join('. ');
+      firstInvalid?.focus();
+    }
+    return result;
+  }
+
+  function applyItemFormToGrid() {
+    var existing = addModalEditingId == null ? null : itemById(addModalEditingId);
+    if (addModalEditingId != null && !existing) {
+      closeAddModal();
+      return false;
+    }
+    var result = validateItemForm(existing);
+    if (!result.item) return false;
+    if (existing) {
+      doc.items[doc.items.indexOf(existing)] = result.item;
+    } else {
+      doc.items.push(result.item);
+      setLastAuthor(result.item.author);
+      pageIndex = Number.MAX_SAFE_INTEGER;
+    }
+    refreshAuthorDatalist();
+    render();
+    return true;
+  }
+
+  $('add-item-form').addEventListener('submit', function (e) {
+    e.preventDefault();
+    if (applyItemFormToGrid()) closeAddModal();
+  });
+
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape') return;
+    if ($('add-modal-dim').classList.contains('hidden')) return;
+    requestCloseAddModal();
+  });
+
+  $('q').addEventListener('input', function () {
+    filter = this.value;
+    pageIndex = 0;
+    render();
+  });
+
+  $('filter-category').addEventListener('change', function () {
+    categoryFilter = this.value;
+    pageIndex = 0;
+    render();
+  });
+
+  $('filter-rarity').addEventListener('change', function () {
+    rarityFilter = this.value;
+    pageIndex = 0;
+    render();
+  });
+
+  $('filter-status').addEventListener('change', function () {
+    var v = this.value;
+    statusFilter = v === 'archived' || v === 'all' ? v : 'active';
+    pageIndex = 0;
+    render();
+  });
+
+  /** Re-render from page one after a filter changes. */
+  function onFilterChange(id, eventName, apply) {
+    $(id).addEventListener(eventName, function () {
+      apply(this);
+      pageIndex = 0;
+      render();
+    });
+  }
+
+  function valueLimit(input) {
+    return Number.isFinite(input.valueAsNumber) ? input.valueAsNumber : null;
+  }
+
+  onFilterChange('filter-search-in', 'change', function (el) {
+    searchIn = el.value;
+    $('q').placeholder = searchIn === 'all' ? 'Filter by any text…' : 'Filter by name…';
+  });
+  onFilterChange('filter-reward-type', 'change', function (el) { rewardTypeFilter = el.value; });
+  onFilterChange('filter-attunement', 'change', function (el) { attunementFilter = el.value; });
+  onFilterChange('filter-author', 'change', function (el) { authorFilter = el.value; });
+  onFilterChange('filter-missing', 'change', function (el) { missingFilter = el.value; });
+  onFilterChange('filter-value-min', 'input', function (el) { valueMin = valueLimit(el); });
+  onFilterChange('filter-value-max', 'input', function (el) { valueMax = valueLimit(el); });
+
+  onFilterChange('btn-clear-filters', 'click', function () {
+    filter = categoryFilter = rarityFilter = rewardTypeFilter = attunementFilter = authorFilter = missingFilter = '';
+    statusFilter = 'active';
+    searchIn = 'name';
+    valueMin = valueMax = null;
+    // Category, rarity and author are reset by render().
+    ['q', 'filter-reward-type', 'filter-attunement', 'filter-missing', 'filter-value-min', 'filter-value-max']
+      .forEach(function (id) { $(id).value = ''; });
+    $('filter-status').value = 'active';
+    $('filter-search-in').value = 'name';
+    $('q').placeholder = 'Filter by name…';
+    $('q').focus();
+  });
+
+  $('page-numbers').addEventListener('click', function (e) {
+    var btn = e.target.closest('[data-page]');
+    if (!btn) return;
+    pageIndex = Number(btn.dataset.page);
+    render();
+    this.querySelector('[aria-current="page"]').focus();
+  });
+
+  $('page-jump').addEventListener('change', function () {
+    var page = Math.trunc(this.valueAsNumber);
+    if (Number.isFinite(page)) pageIndex = page - 1;
+    render();
+  });
+
+  $('page-size').addEventListener('change', function () {
+    pageSize = String(this.value || '50');
+    pageIndex = 0;
+    render();
+  });
+
+  $('btn-page-prev').addEventListener('click', function () {
+    if (pageIndex <= 0) return;
+    pageIndex--;
+    render();
+  });
+
+  $('btn-page-next').addEventListener('click', function () {
+    if (pageIndex >= pageCount() - 1) return;
+    pageIndex++;
+    render();
+  });
+
+  /** Items added or changed since the last load or save. */
+  function unsavedEdits(items = doc.items) {
+    return items.filter(function (it) {
+      return savedById.get(Number(it.id)) !== canonicalJson(it);
+    });
+  }
+
+  function downloadUnsavedEdits() {
+    var edits = unsavedEdits();
+    if (!edits.length) return 0;
+    downloadBlob('loot-unsaved-edits-' + exportDateStamp() + '.json', 'application/json',
+      JSON.stringify({ schemaVersion: SCHEMA_VERSION, items: edits }, null, 2));
+    return edits.length;
+  }
+
+  $('btn-save').addEventListener('click', async function () {
+    if (!catalogEtag) {
+      setStatus('Save blocked: the catalog loaded without a LootForge-ETag, so a save could overwrite newer changes. Reload the page.', 'err');
+      return;
+    }
+    var result = validateAndNormalizeLootTable(doc);
+    if (!result.ok) {
+      setStatus('Save failed: ' + result.errors[0], 'err');
+      return;
+    }
+    var continuity = catalogContinuityErrors(savedItems, result.data.items, savedNextId);
+    if (continuity.length) {
+      setStatus('Save blocked: ' + continuity[0], 'err');
+      return;
+    }
+    var edits = unsavedEdits(result.data.items);
+    if (!edits.length) {
+      setStatus('No item changes to save.', 'ok');
+      return;
+    }
+    var btn = this;
+    btn.disabled = true;
+    setStatus('Saving…', '');
+    try {
+      var headers = { 'Content-Type': 'application/json', 'If-Match': catalogEtag };
+      var res = await fetch(API, { method: 'PATCH', headers: headers, body: JSON.stringify({ schemaVersion: SCHEMA_VERSION, items: edits }) });
+      if (res.status === 412) {
+        var count = downloadUnsavedEdits();
+        setStatus('Save failed: someone saved the catalog after you loaded it. ' + (count
+          ? 'Your ' + count + ' added or changed item(s) were downloaded as loot-unsaved-edits JSON. Reload, then use Import JSON on that file to re-apply them by ID. That replaces any newer changes to those same items. Name changes to saved items are not allowed.'
+          : 'You had no unsaved item changes. Reload to get the latest catalog.'), 'err');
+        return;
+      }
+      var body = await res.json().catch(function () { return null; });
+      if (!res.ok) {
+        var message = 'Save failed (HTTP ' + res.status + '): '
+          + (body?.errors?.[0] || body?.error || res.statusText || 'The server returned an error.');
+        if (res.status === 503) {
+          var backupCount = downloadUnsavedEdits();
+          message += backupCount
+            ? ' Downloaded ' + backupCount + ' pending item edit(s) as JSON. Import that file to recover them after reloading.'
+            : ' Your edits are still open in this tab.';
+        }
+        setStatus(message, 'err');
+        return;
+      }
+      if (!body?.ok) {
+        setStatus('The server returned an unexpected save response. Your edits are still open in this tab.', 'err');
+        return;
+      }
+      catalogEtag = res.headers.get('LootForge-ETag');
+      doc.items = result.data.items;
+      doc.meta = Object.assign({}, doc.meta, { nextId: body.nextId });
+      rememberSaved(doc.items, doc.meta);
+      render();
+      setStatus('Saved (' + body.itemCount + ' items).' + (catalogEtag ? '' : ' The response had no LootForge-ETag: reload before saving again.'), 'ok');
+    } catch (error) {
+      setStatus('Save failed: ' + error.message, 'err');
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  fetch(API, { cache: 'no-cache' })
+    .then(function (res) {
+      if (!res.ok) throw new Error(res.statusText);
+      catalogEtag = res.headers.get('LootForge-ETag');
+      return res.json();
+    })
+    .then(function (json) {
+      if (!json || !Array.isArray(json.items)) throw new Error('Invalid response');
+      doc = { items: json.items, meta: json.meta, by_tier: json.by_tier };
+      rememberSaved(doc.items, doc.meta);
+      $('loading').classList.add('hidden');
+      $('app').classList.remove('hidden');
+      populateAddModalSelects();
+      refreshAuthorDatalist();
+      bindSortHeaders();
+      render();
+      enableTableColumns($('loot-table'), $('reset-column-widths'), $('show-columns'));
+      if (!catalogEtag) {
+        setStatus('The catalog loaded without a LootForge-ETag. Saving is blocked until you reload.', 'err');
+      } else if (Array.isArray(json.warnings) && json.warnings.length) {
+        setStatus(json.warnings.length + ' stored row(s) are invalid and excluded from rewards, starting with ID '
+          + json.warnings[0].id + ': ' + json.warnings[0].reasons.join(', ') + '. Fix them before saving.', 'err');
+      }
+    })
+    .catch(function (e) {
+      $('loading').textContent = 'Could not load loot table: ' + (e.message || String(e)) + '. Seed R2 or check LOOT_TABLE_BUCKET binding.';
+      $('loading').classList.add('err');
+    });
+})();
+</script>
+</body>
+</html>
