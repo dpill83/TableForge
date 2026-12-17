@@ -431,17 +431,22 @@ There is space to rest here.
         items = {'dagger': DAGGER}
         seen = treasure.resolve([reveal('dagger', 'seen')], items, [], {2}, {})
         history = [{'kind': treasure.EVENT, 'body': json.dumps({'reveals': seen})}]
-        for record in (
-            action('dagger', 'handled', 5, taken=True),
-            action('dagger', 'handled', 5, taken=True, roomNumber=3),
-            action('dagger', 'handled', 6, taken=True, roomNumber=2),
-            action('dagger', 'handled', 5, roomNumber=2),
+        said = {5: 'I go back to Area 2, grab the brass dagger, and come back.'}
+        for record, texts in (
+            (action('dagger', 'handled', 5, taken=True), said),
+            (action('dagger', 'handled', 5, taken=True, roomNumber=3), said),
+            (action('dagger', 'handled', 6, taken=True, roomNumber=2), said),
+            (action('dagger', 'handled', 5, roomNumber=2), said),
+            (action('dagger', 'handled', 5, taken=True, roomNumber=2), {5: 'I head back to the hall.'}),
         ):
-            with self.subTest(record=record):
-                self.assertEqual(treasure.resolve([record], items, history, {7}, {5: 'shar'}), [])
+            with self.subTest(record=record, texts=texts):
+                refused = []
+                self.assertEqual(treasure.resolve([record], items, history, {7}, {5: 'shar'},
+                                                  rejected=refused, texts=texts), [])
+                self.assertEqual(len(refused), 1)
 
         pickup = action('dagger', 'handled', 5, taken=True, roomNumber=2)
-        result = treasure.resolve([pickup], items, history, {7}, {5: 'shar'})
+        result = treasure.resolve([pickup], items, history, {7}, {5: 'shar'}, texts=said)
         self.assertEqual([entry['key'] for entry in result], ['handled', 'taken'])
 
     def test_same_character_can_identify_items_during_successive_rests_in_one_beat(self):

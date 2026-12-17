@@ -250,7 +250,8 @@ TableForge refuses every later record for it. Dropping or parting with an item e
 its attunement; it can be attuned again after it is taken back. A revealed gated
 section stays revealed. For a pickup in an intermediate room, include that
 room's `roomNumber` on the pickup record. It must match the item's last known
-room, and the record must cite the current player contribution. The party's
+room, and the record must cite a current player contribution that names the
+item. The party's
 saved location still follows the final Location marker. TableForge tracks one
 party location and refuses other operations on items out of reach.
 

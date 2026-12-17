@@ -1119,7 +1119,10 @@ def resolve(records, items, events, locations, contributions, combat_outcome=Fal
                 continue
             pickup = stage == 'taken' or (stage == 'handled' and record.get('taken') is True)
             pickup_room = record.get('roomNumber')
-            reached_for_pickup = (actor and pickup and type(pickup_room) is int and pickup_room == room)
+            # A pickup away from the party's areas also needs a cited declaration that names the item.
+            reached_for_pickup = (actor and pickup and type(pickup_room) is int and pickup_room == room
+                                  and refers_to(texts.get(message_id, ''), item, numbers.get(item_id),
+                                                content_words(item['visibleName'])))
             if not (present or carried or reached_for_pickup):
                 refuse(record, 'the item was left in another area and the party has not taken it')
                 continue
