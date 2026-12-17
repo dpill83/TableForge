@@ -1,6 +1,6 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
-const {noteMatches,renderLootItem,lootRows} = require('../web/js/adventure-records.js');
+const {noteMatches,renderLootItem,lootRows,correctionForm} = require('../web/js/adventure-records.js');
 
 test('links a legacy NPC note only when its title identifies one tracked NPC', () => {
   const npc = {id:'npc-a',category:'npc',fields:{title:'Masked Courier'}};
@@ -57,4 +57,34 @@ test('shows distinct matching loot, its published state, and shared narration li
   assert.match(consumed, /Red vial \(item 2\).*Consumed/s);
   assert.match(consumed, /data-source="message-14"/);
   assert.doesNotMatch(consumed, /Potion of Healing|Sale value/);
+});
+
+test('a Pilot location correction shows who made it and its cited message, apart from narration sources', () => {
+  const escape = value => String(value).replaceAll('<', '&lt;');
+  const item = {id:'gummies',status:'Handled',number:3,revision:3,details:[
+    {text:'Paper bag (item 3).',messageId:10},
+    {text:'Paper bag (item 3). It feels magical.',messageId:11},
+    {text:'Paper bag (item 3). Location corrected by a Pilot: carried by the party.',messageId:7,
+      correction:{place:'carried',playerId:'p1',playerName:'Dana',character:'Sharghruuk'}},
+  ]};
+  const player = renderLootItem(item, escape);
+  const pilot = renderLootItem(item, escape, {pilot:true});
+  assert.doesNotMatch(player, /data-loot-correct/);
+  assert.match(pilot, /data-loot-correct>Correct location/);
+  assert.match(player, /Corrected by Dana \(Sharghruuk\).*data-source="message-7">View cited message/s);
+  assert.match(player, /Sources \(2\)/);
+  assert.doesNotMatch(player.slice(player.indexOf('record-sources')), /message-7/);
+  assert.doesNotMatch(renderLootItem({...item,status:'Consumed'}, escape, {pilot:true}), /data-loot-correct/);
+});
+
+test('the correction form offers only Carried or an adventure area, and a shared message to cite', () => {
+  const escape = value => String(value).replaceAll('<', '&lt;');
+  const form = correctionForm({id:'gummies',number:3,details:[{text:'Paper bag (item 3).'}]},
+    [{value:1,label:'Area 1: Larder'},{value:7,label:'Area 7: Kitchen'}],
+    [{id:42,name:'AI-DM',body:'Sharghruuk  jogs back\nto the larder.'}], escape);
+  const places = [...form.matchAll(/<option value="([^"]*)">([^<]*)</g)].map(match=>[match[1],match[2]]);
+  assert.deepEqual(places.slice(0,4), [['','Choose…'],['carried','Carried by the party'],
+    ['1','Left in Area 1: Larder'],['7','Left in Area 7: Kitchen']]);
+  assert.match(form, /<option value="42">AI-DM: Sharghruuk jogs back to the larder\.<\/option>/);
+  assert.doesNotMatch(form, /Gone|Identified|Attuned|Consumed/);
 });

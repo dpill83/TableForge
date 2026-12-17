@@ -10,6 +10,8 @@ EVENT = 'loot_reveal'
 REJECTION_EVENT = 'loot_rejections'
 # Pilot-only audit of accepted attunements and gated reveals, with the message each one cited.
 AUDIT_EVENT = 'loot_audit'
+# A Pilot's correction of where a numbered item is. Shared, like reveals, and never sent as narration.
+CORRECTION_EVENT = 'loot_correction'
 PILOT_EVENTS = (REJECTION_EVENT, AUDIT_EVENT)
 # Review Context lists at most this many refused records, newest first.
 REVIEW_LIMIT = 100
@@ -175,7 +177,8 @@ acting character and accessible:true. When a character picks an item up or stows
 taken:true to that handled record, or send stage "taken" for an item already handled. The party can use a taken item
 anywhere; any other item can be used only in the area where it was found. When the party sets a carried item down and
 leaves it, send stage "dropped" with roomNumber for the area; it can then be used only there until taken again. When
-it leaves the party for good (given away, sold, destroyed, lost), send stage "parted". An accessible item in the shared
+it leaves the party for good (given away, sold, destroyed, lost), send stage "parted". A "corrected" fact is a
+Pilot's correction of where the item is; it overrides earlier taken or dropped facts. An accessible item in the shared
 bag can be taken out and touched. A sighting, question, or hypothetical action is not access or a declaration.
 Clarify an ambiguous actor or item before spending time or consuming anything.
 
@@ -588,11 +591,19 @@ def missing_definitions(rooms, items, ignored=()):
 
 
 def history(events):
+    """Every published item record in order, with the message it cites.
+
+    A Pilot location correction reads as one more record, keyed "corrected" ("corrected-2" and so on),
+    citing the chat message the Pilot chose. It changes only where the item is.
+    """
     for event in events:
         if event['kind'] == EVENT:
             payload = json.loads(event['body'])
             for reveal in payload['reveals']:
                 yield reveal, payload.get('messageId')
+        elif event['kind'] == CORRECTION_EVENT:
+            payload = json.loads(event['body'])
+            yield payload, payload.get('sourceMessageId')
 
 
 def published(events):
@@ -636,6 +647,9 @@ def recorded(events):
         elif stage == 'parted':
             places[item_id] = 'parted'
             attuned.pop(item_id, None)
+        elif stage == 'corrected':
+            # A correction only moves the item; it is not handling and leaves attunement as it was.
+            places[item_id] = reveal['place']
     return attuned, rests, handlers, places
 
 
@@ -644,20 +658,78 @@ STATUSES = {'handled': 'Handled', 'identified': 'Identified', 'attuned': 'Attune
 
 
 def journal(events):
-    rows = {}
+    # held is the status an item had while the party held it, so moving it back by correction restores it.
+    rows, handled, held = {}, set(), {}
     for reveal, message_id in history(events):
-        row = rows.setdefault(reveal['itemId'], {
-            'id': reveal['itemId'], 'number': reveal.get('number'), 'details': [], 'status': 'Seen',
+        item_id, stage = reveal['itemId'], stage_name(reveal['key'])
+        row = rows.setdefault(item_id, {
+            'id': item_id, 'number': reveal.get('number'), 'details': [], 'status': 'Seen',
         })
         row['details'].append({'text': reveal['text'], 'messageId': message_id})
         if name := (reveal.get('identification') or {}).get('name'):
             row['identifiedName'] = name
-        status = STATUSES.get(stage_name(reveal['key']))
-        if stage_name(reveal['key']) == 'taken' and row['status'] == 'Left behind':
+        status = STATUSES.get(stage)
+        if stage == 'taken' and row['status'] == 'Left behind':
             status = 'Handled'
+        if stage == 'corrected':
+            row['details'][-1]['correction'] = {key: reveal.get(key) for key in
+                                                ('place', 'playerId', 'playerName', 'character', 'beat', 'createdAt')}
+            status = correction_status(reveal['place'], row['status'], held.get(item_id),
+                                       item_id in handled)
+        if stage == 'handled':
+            handled.add(item_id)
+        if stage in ('dropped', 'parted'):
+            # Leaving the item or parting with it really ends attunement, so it cannot come back.
+            held[item_id] = 'Identified' if row.get('identifiedName') else None
+        row['revision'] = len(row['details'])
         if status:
             row['status'] = status
+        if row['status'] in ('Handled', 'Identified', 'Attuned'):
+            held[item_id] = row['status']
     return list(rows.values())
+
+
+def correction_status(place, status, held, handled):
+    """The Journal status after a location correction; identified or attuned items keep theirs.
+
+    Moving an item back to the party restores the status it had while held, so a correction that
+    undoes a mistaken one also undoes its effect on the Journal."""
+    if type(place) is int:
+        return 'Left behind'
+    if status in ('Left behind', 'Gone'):
+        return held or ('Handled' if handled else 'Carried')
+    return 'Carried' if status == 'Seen' else None
+
+
+class CorrectionConflict(ValueError):
+    pass
+
+
+def correct_place(events, item_id, place, rooms, revision):
+    """Validate a Pilot's correction of where a discovered item is and return its record.
+
+    place is "carried" or an area number from the cartridge (rooms). The correction is appended; earlier
+    records stay as they are, so a mistaken correction is undone by another one. It cannot touch an item
+    that was used up, and it does not mark anything handled, identified or attuned.
+    """
+    row = next((entry for entry in journal(events) if entry['id'] == item_id), None)
+    known = published(events).get(item_id, {})
+    if row is None or 'seen' not in known:
+        raise ValueError('Only an item the party has discovered can be corrected')
+    if type(revision) is not int or revision != row['revision']:
+        raise CorrectionConflict('This item changed since you opened it. Review its latest record.')
+    if 'consumed' in known:
+        raise ValueError('This item was used up; a location correction cannot bring it back')
+    if place != 'carried' and (type(place) is not int or place not in rooms):
+        raise ValueError('Choose Carried by the party or an area from the adventure')
+    if recorded(events)[3].get(item_id) == place:
+        raise ValueError('The item is already recorded there')
+    name = next((reveal.get('name') for reveal, _ in history(events)
+                 if reveal['itemId'] == item_id and reveal['key'] == 'seen'), None) or 'Item'
+    count = sum(stage_name(key) == 'corrected' for key in known)
+    where = 'carried by the party' if place == 'carried' else f'left in Area {place}'
+    return {'itemId': item_id, 'key': 'corrected' if not count else f'corrected-{count + 1}', 'name': name,
+            'text': f'{name}. Location corrected by a Pilot: {where}.', 'place': place}
 
 
 def public_context(events):

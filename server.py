@@ -1318,7 +1318,54 @@ def loot_review(conn, save_id):
                         'attention': entry.get('kind') == 'gated' and entry.get('method') == 'event'}
                        for entry in body.get('audits', [])]
     return {'rejectedReveals': {'rejected': refused[:treasure.REVIEW_LIMIT], 'total': len(refused)},
-            'revealAudits': audits[:treasure.REVIEW_LIMIT]}
+            'revealAudits': audits[:treasure.REVIEW_LIMIT], 'lootCorrections': loot_corrections(conn, save_id)}
+
+
+def correct_loot_place(conn, save_id, payload):
+    """A Pilot's correction of where a discovered numbered item is: carried, or left in an area.
+
+    It cites a shared chat message and records who made it. It is appended as its own event, so the
+    earlier loot records stay as they were; later AI-DM records for the item are checked against it.
+    """
+    state = snapshot(conn, save_id)
+    player = require_player(state, payload.get('playerId'))
+    if payload.get('pilot') is not True:
+        raise ValueError('Enable Pilot Mode to correct where an item is')
+    if save_id in GENERATING:
+        raise ValueError('Wait for the AI-DM to finish before correcting an item')
+    session = active_session(conn, save_id)
+    if not session:
+        raise ValueError('Start a session before correcting an item')
+    if not state['cartridge']['available']:
+        raise ValueError('Locate the cartridge to correct where an item is')
+    message = next((m for m in state['messages'] if m['id'] == payload.get('sourceMessageId')), None)
+    if message is None:
+        raise ValueError('Choose the chat message that shows where the item is')
+    reveal = treasure.correct_place(state['events'], payload.get('itemId'), payload.get('place'),
+                                    adventure_for(state).rooms, payload.get('revision'))
+    stamp = utc()
+    reveal.update(sourceMessageId=message['id'], playerId=player['id'], playerName=player['name'],
+                  character=player['character'], beat=state['save']['beat'], createdAt=stamp)
+    conn.execute('INSERT INTO session_events (save_id,session_id,player_id,kind,body,created_at) VALUES (?,?,?,?,?,?)',
+                 (save_id, session['id'], player['id'], treasure.CORRECTION_EVENT, json.dumps(reveal), stamp))
+    conn.execute('UPDATE saves SET updated_at=? WHERE id=?', (stamp, save_id))
+    return snapshot(conn, save_id)
+
+
+def loot_corrections(conn, save_id):
+    """Every Pilot location correction, newest first, with the message each one cites."""
+    rows = conn.execute('SELECT body FROM session_events WHERE save_id=? AND kind=? ORDER BY id DESC',
+                        (save_id, treasure.CORRECTION_EVENT)).fetchall()
+    corrections = []
+    for row in rows[:treasure.REVIEW_LIMIT]:
+        body = json.loads(row['body'])
+        message = conn.execute('SELECT name,body FROM messages WHERE id=? AND save_id=?',
+                               (body.get('sourceMessageId'), save_id)).fetchone()
+        corrections.append({key: body.get(key) for key in ('itemId', 'name', 'text', 'place', 'sourceMessageId',
+                                                           'playerId', 'playerName', 'character', 'beat', 'createdAt')}
+                           | {'citedName': message['name'] if message else None,
+                              'citedText': (message['body'] or '')[:600] if message else None})
+    return corrections
 
 
 def record_rejected_narration(conn, save_id, beat, error):
@@ -2911,6 +2958,8 @@ class Handler(BaseHTTPRequestHandler):
                     rewards.pilot_change(conn, save_id, player['id'], payload, utc())
                     conn.execute('UPDATE saves SET updated_at=? WHERE id=?', (utc(), save_id))
                     return self.respond(snapshot(conn, save_id))
+                if action == 'loot-correction':
+                    return self.respond(correct_loot_place(conn, save_id, payload))
                 if action == 'facts':
                     player = require_player(state, payload.get('playerId'))
                     if payload.get('pilot') is not True:
@@ -3071,6 +3120,8 @@ class Handler(BaseHTTPRequestHandler):
             self.respond({'error': str(error), 'code': 'reward_conflict'}, 409)
         except adventure_records.RecordConflict as error:
             self.respond({'error': str(error), 'code': 'adventure_record_conflict'}, 409)
+        except treasure.CorrectionConflict as error:
+            self.respond({'error': str(error), 'code': 'loot_correction_conflict'}, 409)
         except StaleBeat as error:
             self.respond({'error': str(error), 'code': 'stale_beat', 'beat': error.beat}, 409)
         except (ValueError, KeyError, TypeError, json.JSONDecodeError, zipfile.BadZipFile, UnicodeDecodeError) as error:
