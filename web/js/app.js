@@ -4637,7 +4637,7 @@
   };
   // Pilot hands a cartridge .monster file to StatblockForge. The monster travels in the URL fragment,
   // which the browser never sends to a server, so this works from a LAN host without CORS.
-  const STATBLOCK_FORGE_URL='https://dnd-tools-hub.pages.dev/tools/statblockforge/editor.html';
+  const STATBLOCK_FORGE_URL='/tools/statblockforge/dnd-statblock.html';
   const openMonsters=async()=>{
     if(!state.pilot){
       modal('<h3>Monsters</h3><p>Enable Pilot Mode to open cartridge monsters, which may contain spoilers.</p><div class="actions"><button class="btn" data-close>Close</button></div>');

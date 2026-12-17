@@ -237,6 +237,22 @@ class FlowTest(unittest.TestCase):
             {'name': 'Wort', 'path': 'statblocks/wort.monster', 'text': wort},
         ]})
 
+    def test_statblock_editor_and_catalog_use_the_tableforge_origin(self):
+        prefix = '/tools/statblockforge/'
+        with urllib.request.urlopen(self.base + '/js/app.js') as response:
+            self.assertIn(prefix + 'dnd-statblock.html', response.read().decode())
+        with urllib.request.urlopen(self.base + prefix + 'dnd-statblock.html') as response:
+            self.assertEqual(response.headers.get_content_type(), 'text/html')
+            self.assertIn(b'src="js/statblock-handoff.js"', response.read())
+        with urllib.request.urlopen(self.base + prefix + 'js/statblock-handoff.js') as response:
+            self.assertIn(b'monsterText', response.read())
+        catalogs = self.api(prefix + 'js/JSON/monster-catalogs/index.json')
+        self.assertTrue(catalogs['files'])
+        self.assertTrue(self.api(prefix + 'js/JSON/srd-5.2-spells.json'))
+        with self.assertRaises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(self.base + prefix + '%2e%2e/%2e%2e/publish_hub_tools.py')
+        self.assertEqual(error.exception.code, 404)
+
     def test_playthrough_and_reload(self):
         with io.BytesIO() as file:
             with zipfile.ZipFile(file, 'w') as archive:

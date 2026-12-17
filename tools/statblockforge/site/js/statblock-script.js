@@ -123,7 +123,7 @@ var TryLoadFromPaste = () => {
 // Print function
 function TryPrint() {
     let printWindow = window.open();
-    printWindow.document.write('<html><head><meta charset="utf-8"/><title>' + mon.name + '</title><link rel="shortcut icon" type="image/x-icon" href="./dndimages/favicon.ico" /><link rel="stylesheet" type="text/css" href="css/statblock-style.css"><link rel="stylesheet" type="text/css" href="css/libre-baskerville.css"><link rel="stylesheet" type="text/css" href="css/noto-sans.css"></head><body><div id="print-block" class="content">');
+    printWindow.document.write('<html><head><meta charset="utf-8"/><title>' + StringFunctions.RemoveHtmlTags(String(mon.name)) + '</title><link rel="shortcut icon" type="image/x-icon" href="./dndimages/favicon.ico" /><link rel="stylesheet" type="text/css" href="css/statblock-style.css"><link rel="stylesheet" type="text/css" href="css/libre-baskerville.css"><link rel="stylesheet" type="text/css" href="css/noto-sans.css"></head><body><div id="print-block" class="content">');
     printWindow.document.write($("#stat-block-wrapper").html());
     printWindow.document.write('</div></body></html>');
 }
@@ -421,9 +421,9 @@ function UpdateStatblock(moveSeparationPoint) {
     mon.doubleColumns ? statBlock.addClass('wide') : statBlock.removeClass('wide');
 
     // Name and type
-    $("#monster-name").html(StringFunctions.RemoveHtmlTags(mon.name));
+    $("#monster-name").text(mon.name);
     document.title = StringFunctions.RemoveHtmlTags(mon.name) + PAGE_TITLE_SUFFIX;
-    $("#monster-type").html(StringFunctions.StringCapitalize(StringFunctions.RemoveHtmlTags(mon.size) + " " + mon.type +
+    $("#monster-type").text(StringFunctions.StringCapitalize(mon.size + " " + mon.type +
         (mon.tag == "" ? ", " : " (" + mon.tag + "), ") + mon.alignment));
 
     // Armor Class
@@ -440,7 +440,7 @@ function UpdateStatblock(moveSeparationPoint) {
 
     // Stats
     let setPts = (id, pts) =>
-        $(id).html(pts + " (" + StringFunctions.RemoveHtmlTags(StringFunctions.BonusFormat(MathFunctions.PointsToBonus(pts))) + ")");
+        $(id).text(pts + " (" + StringFunctions.BonusFormat(MathFunctions.PointsToBonus(pts)) + ")");
     setPts("#strpts", mon.strPoints);
     setPts("#dexpts", mon.dexPoints);
     setPts("#conpts", mon.conPoints);
@@ -668,7 +668,7 @@ function ReplaceTags(desc) {
 // Homebrewery/GM Binder markdown
 function TryMarkdown() {
     let markdownWindow = window.open();
-    let markdown = ['<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"/><title>', mon.name, '</title><link rel="shortcut icon" type="image/x-icon" href="./dndimages/favicon.ico" /></head><body>'];
+    let markdown = ['<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"/><title>', StringFunctions.RemoveHtmlTags(String(mon.name)), '</title><link rel="shortcut icon" type="image/x-icon" href="./dndimages/favicon.ico" /></head><body>'];
     
     markdown.push(
         "<h2>Homebrewery V3</h2>",
@@ -818,7 +818,7 @@ function ConvertMarkdownToHtmlString(markdownLines) {
     
     markdownLines.forEach(line => {
         line.split("<br>").forEach(subLine => {
-            builtLines.push(`${subLine}<br>`);
+            builtLines.push(`${StringFunctions.RemoveHtmlTags(subLine)}<br>`);
         });
     });
 
@@ -1125,12 +1125,13 @@ var FormFunctions = {
                 elementName = capitalize ? StringFunctions.StringCapitalize(element.name) : element.name,
                 note = element.hasOwnProperty("note") ? element.note : "";
 
+            const label = StringFunctions.FormatString(StringFunctions.RemoveHtmlTags(elementName + note), false);
             if (arrName == "languages") {
-                content = "<b>" + StringFunctions.FormatString(elementName + note, false) + (element.speaks || element.speaks == undefined ? "" : " (understands)") + "</b>";
+                content = "<b>" + label + (element.speaks || element.speaks == undefined ? "" : " (understands)") + "</b>";
             }
             else
-                content = "<b>" + StringFunctions.FormatString(elementName + note, false) + (element.hasOwnProperty("desc") ?
-                    ":</b> " + StringFunctions.FormatString(element.desc, isBlock) : "</b>");
+                content = "<b>" + label + (element.hasOwnProperty("desc") ?
+                    ":</b> " + StringFunctions.FormatString(StringFunctions.RemoveHtmlTags(String(element.desc)), isBlock) : "</b>");
 
             let functionArgs = arrName + "\", " + index + ", " + capitalize + ", " + isBlock,
                 imageHTML = "<img class='statblock-image' src='dndimages/x-icon.png' alt='Remove' title='Remove' onclick='FormFunctions.RemoveDisplayListItem(\"" + functionArgs + ")'>";
