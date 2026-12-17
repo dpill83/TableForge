@@ -476,22 +476,22 @@ function UpdateStatblock(moveSeparationPoint) {
     if (mon.isLegendary && (mon.legendaries.length > 0 || mon.legendariesDescription.length > 0))
         AddToTraitList(traitsHTML, mon.legendaries, mon.legendariesDescription == "" ?
             "<h3>Legendary Actions</h3><div class='property-block'></div>" :
-            ["<h3>Legendary Actions</h3><div class='property-block'>", StringFunctions.FormatString(ReplaceTags(StringFunctions.RemoveHtmlTags(mon.legendariesDescription))), "</div></br>"], true);
+            ["<h3>Legendary Actions</h3><div class='property-block'>", StringFunctions.FormatString(StringFunctions.RemoveHtmlTags(ReplaceTags(mon.legendariesDescription))), "</div></br>"], true);
     if (mon.isMythic && mon.isLegendary && (mon.mythics.length > 0 || mon.mythicDescription.length > 0))
         AddToTraitList(traitsHTML, mon.mythics, mon.mythicDescription == "" ?
             "<h3>Mythic Actions</h3><div class='property-block'></div>" :
-            ["<h3>Mythic Actions</h3><div class='property-block'>", StringFunctions.FormatString(ReplaceTags(StringFunctions.RemoveHtmlTags(mon.mythicDescription))), "</div></br>"], true);    
+            ["<h3>Mythic Actions</h3><div class='property-block'>", StringFunctions.FormatString(StringFunctions.RemoveHtmlTags(ReplaceTags(mon.mythicDescription))), "</div></br>"], true);    
     if (mon.isLair && mon.isLegendary && (mon.lairs.length > 0 || mon.lairDescription.length > 0 || mon.lairDescriptionEnd.length > 0)) {
         AddToTraitList(traitsHTML, mon.lairs, mon.lairDescription == "" ?
             "<h3>Lair Actions</h3><div class='property-block'></div>" :
-            ["<h3>Lair Actions</h3><div class='property-block'>", StringFunctions.FormatString(ReplaceTags(StringFunctions.RemoveHtmlTags(mon.lairDescription))), "</div></br><ul>"], false, true);
-        traitsHTML.push("</ul>" + StringFunctions.FormatString(ReplaceTags(StringFunctions.RemoveHtmlTags(mon.lairDescriptionEnd))));
+            ["<h3>Lair Actions</h3><div class='property-block'>", StringFunctions.FormatString(StringFunctions.RemoveHtmlTags(ReplaceTags(mon.lairDescription))), "</div></br><ul>"], false, true);
+        traitsHTML.push("</ul>" + StringFunctions.FormatString(StringFunctions.RemoveHtmlTags(ReplaceTags(mon.lairDescriptionEnd))));
     }
     if (mon.isRegional && mon.isLegendary && (mon.regionals.length > 0 || mon.regionalDescription.length > 0 || mon.regionalDescriptionEnd.length > 0)) {
         AddToTraitList(traitsHTML, mon.regionals, mon.regionalDescription == "" ?
             "<h3>Regional Effects</h3><div class='property-block'></div>" :
-            ["<h3>Regional Effects</h3><div class='property-block'>", StringFunctions.FormatString(ReplaceTags(StringFunctions.RemoveHtmlTags(mon.regionalDescription))), "</div></br><ul>"], false, true);
-        traitsHTML.push("</ul>" + StringFunctions.FormatString(ReplaceTags(StringFunctions.RemoveHtmlTags(mon.regionalDescriptionEnd))));
+            ["<h3>Regional Effects</h3><div class='property-block'>", StringFunctions.FormatString(StringFunctions.RemoveHtmlTags(ReplaceTags(mon.regionalDescription))), "</div></br><ul>"], false, true);
+        traitsHTML.push("</ul>" + StringFunctions.FormatString(StringFunctions.RemoveHtmlTags(ReplaceTags(mon.regionalDescriptionEnd))));
     }
 
     // Add traits, taking into account the width of the block (one column or two columns)
