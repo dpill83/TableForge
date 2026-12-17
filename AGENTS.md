@@ -263,7 +263,7 @@ Tools
 - Cast Viewer   (Pilot only)
 - Module Viewer (Pilot only)
 - Scene Viewer  (Pilot only)
-- Monsters      (Pilot only; opens a cartridge .monster file in StatblockForge)
+- Monsters      (Pilot only; opens a cartridge .monster file in Statblock Forge)
 - Map
 
 + Add
@@ -274,6 +274,8 @@ Pilot Controls  (only while this client's Pilot Mode is on)
 The sidebar itself is **not** Pilot Mode. Party rows are normal shared table information; Pilot Controls appear only when the local client enables Pilot Mode.
 
 Players resize it by dragging its right divider and hide or restore it with the header toggle. Width and collapsed state are per-browser preferences, separate from saves. Collapsing it intentionally hides party readiness; do not add a duplicate Ready display. Narrow windows show it as an overlay that starts closed.
+
+**Monsters** lists the cartridge's `.monster` files and opens one in a new tab of the Statblock Forge editor. TableForge serves that editor itself at `/tools/statblockforge/` from `tools/statblockforge/site/`, so it works for LAN players without the public tools hub. The monster travels in the URL fragment and is never uploaded. The editor's saved monster and presets live in that browser's storage, separate from saves. Because the editor shares TableForge's origin, treat cartridge monster files as untrusted and escape every field before rendering it as HTML.
 
 Do not invent multiple Discord-like channels without a real use case.
 
