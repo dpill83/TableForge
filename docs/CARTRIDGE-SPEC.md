@@ -248,10 +248,12 @@ names `roomNumber` when the party spans more than one area); a later `taken` pic
 up again. `parted` records that the item left the party (given away, sold, lost);
 TableForge refuses every later record for it. Dropping or parting with an item ends
 its attunement; it can be attuned again after it is taken back. A revealed gated
-section stays revealed. TableForge has one party location, so
-it cannot place one character in a second area: a split party is a known limitation,
-and records for items out of reach are refused with "the item was left in another
-area".
+section stays revealed. For a pickup in an intermediate room, include that
+room's `roomNumber` on the pickup record. It must match the item's last known
+room, and the record must cite a current player contribution that names the
+item. The party's
+saved location still follows the final Location marker. TableForge tracks one
+party location and refuses other operations on items out of reach.
 
 Using up a consumable can identify it. When the AI-DM's `consumed` record says the
 effect was plain in the fiction (`effectObserved: true`), TableForge publishes the
