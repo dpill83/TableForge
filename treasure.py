@@ -181,7 +181,9 @@ For these intermediate-room pickups, both "taken" and "handled" with taken:true 
 Example: {"itemId":"sweets","stage":"taken","accessible":true,"sourceMessageId":42,"roomNumber":2,
 "pickupIntent":{"scope":"wholeItem","quote":"pick up the bag of gummies"}}.
 Copy the exact pickup clause from that IC message, including the verb and its whole target (container name
-or item number, not just the contents). Never paraphrase or omit negation. Taking some contents is
+or item number, not just the contents). Never paraphrase or omit negation. Cite an actual whole-item pickup
+that leaves the item carried at the end of the beat. If it was put back and picked up again, cite the later
+pickup. A conditional or declined pickup does not establish possession. Taking some contents is
 scope "contentsOnly": never report taken for it. If handling actually occurs in an occupied area, report
 "handled" without taken and with pickupIntent {"scope":"contentsOnly","quote":"take two gummies"}.
 If a whole pickup is unclear, leave possession unchanged. Keep the final
@@ -865,27 +867,119 @@ def refers_to(text, item, number, references):
     return bool(references & content_words(text))
 
 
-CONTAINER_CONTENTS = re.compile(r'\b(bag|sack|pouch|box|chest|bottle|vial|jar|flask|basket|case|packet|'
-                                r'crate|barrel|cask|tin|container|quiver|jug|bundle|pack)\s+of\s+(.+)',
-                                re.IGNORECASE)
+CONTAINER_NAME = (r'(?:bag|sack|pouch|box|chest|bottle|vial|jar|flask|basket|case|packet|crate|barrel|'
+                  r'cask|tin|container|quiver|jug|bundle|pack)')
+CONTAINER_CONTENTS = re.compile(rf'\b({CONTAINER_NAME})\s+of\s+(.+)', re.IGNORECASE)
 # Accept the same pickup verbs in ordinary present, past, and progressive forms.
 PICKUP_UP = r'(?:pick|scoop)(?:s|ed|ing)?'
 PICKUP_VERB = (rf'(?:{PICKUP_UP}\s+up|tak(?:e|es|en|ing)|took|grab(?:s|bed|bing)?|collect(?:s|ed|ing)?|'
                r'retriev(?:e|es|ed|ing)|pocket(?:s|ed|ing)?|stow(?:s|ed|ing)?|bring(?:s|ing)?|brought|'
-               r'carr(?:y|ies|ied|ying))')
-PICKUP_TARGET = re.compile(
-    rf'\b{PICKUP_VERB}\s+'
-    r'(?P<direct>.+?)(?=[.!?;,\n]|\b(?:and|but|without|then|before|after|from|to|in|into|out of)\b|$)'
-    rf'|\b{PICKUP_UP}\s+(?P<split>[^.!?;,\n]+?)\s+up\b'
-    r'|\bput(?:s|ting)?\s+(?P<stored>[^.!?;,\n]+?)\s+(?:in|into)\s+(?:my|our)\s+'
-    r'(?:pack|backpack|inventory|pocket|satchel|bag)\b', re.IGNORECASE)
-COORDINATED_TARGET = re.compile(r'\s*(?:,\s*(?:and\s+)?|and\s+)'
-                                r'(.+?)(?=[.!?;,\n]|\b(?:and|but|without|then|before|after|from|to|with|in|out of)\b|$)', re.IGNORECASE)
-NEGATED_PICKUP = re.compile(r"\b(?:not|never|without|cannot|[a-z]+n['’]t|dont|cant|wont)\s+$", re.IGNORECASE)
-CONDITIONAL_PICKUP = re.compile(r'\b(?:if|unless|suppose|whether|what happens when)\b[^,;.!?\n]*$',
-                                re.IGNORECASE)
-NEW_CLAUSE = re.compile(rf'\s*(?:{PICKUP_VERB}|leave|drop|put|keep|return|ignore|examine|inspect|'
-                        r'hand|give|look|check|open|close|hide|set|use|do|don[’\']?t|not)\b', re.IGNORECASE)
+               r'carr(?:y|ies|ied|ying)|get(?:s|ting)?|got(?:ten)?)')
+PLACEMENT_VERB = r'(?:put(?:s|ting)?|set(?:s|ting)?|plac(?:e|es|ed|ing))'
+PLACEMENT_PARTICLE = r'(?:back(?:\s+down)?|down(?:\s+back)?)'
+PARTY_STORAGE = (r"(?:my|our|the shared|the party(?:['’]s)?)\s+(?:[\w-]+\s+){0,2}"
+                 rf'(?:{CONTAINER_NAME}|backpack|inventory|pocket|satchel|saddlebag|rucksack|knapsack|'
+                 r'haversack|purse|wallet|holster|sheath|bandolier)s?\b')
+CONTAINMENT = r'(?:in|into|inside(?:\s+of)?|within)'
+ON_PERSON = (r'(?:on|onto|over|around|across|under|in|into|against)\s+(?:my|our)\s+(?:[\w-]+\s+){0,2}'
+             r'(?:shoulders?|back|hands?|arms?|wrists?|neck|chest|waist|hips?|belt|fingers?|head|body|person|'
+             r'feet|foot|ankles?|legs?)\b')
+CARRIED_DESTINATION = rf'(?:{CONTAINMENT}\s+{PARTY_STORAGE}|{ON_PERSON})'
+STORAGE_DESTINATION = re.compile(rf'\s*\b{CARRIED_DESTINATION}', re.IGNORECASE)
+# Evidence is local to one assertion. Contrast starts a new assertion even
+# without sentence punctuation. A comma alone can still introduce an "if" result.
+ASSERTION_END = re.compile(r'[.!?;\n]|\b(?:but|however|nevertheless|otherwise)\b', re.I)
+CONDITION = re.compile(r'\b(?:if|unless|provided|suppose|whether|what happens when)\b', re.I)
+DECLINED = re.compile(
+    r"\b(?:not(?!\s+(?:only|just)\b)|never|without|cannot|neither|nor|[a-z]+n['’]t|dont|cant|wont|"
+    r'instead of|rather than|might|may|could|would|maybe|perhaps|possibly|consider(?:s|ed|ing)?|'
+    r'think(?:s|ing)?\s+(?:about|of)|thought\s+(?:about|of))\b', re.I)
+# One verb, one list of objects, and at most one destination. Neither a
+# pronoun nor a release can supply the initial evidence for a whole pickup.
+ACTION = re.compile(rf'\b(?:(?P<take>{PICKUP_VERB})|(?P<split>{PICKUP_UP})|'
+                    rf'(?P<place>{PLACEMENT_VERB})|drop(?:s|ped|ping)?|leav(?:e|es|ing)|left)\b', re.I)
+DESTINATION = re.compile(r'\b(?:on|onto|over|around|across|against|in|into|at|to|under|beside|by|near|'
+                         r'inside|outside|within|where|from|out of)\b', re.I)
+# Stop before the next action's subject or modifier so "and carefully inspect it"
+# never becomes a second object that displaces the referent of a later "it".
+SEQUENCE = re.compile(r'\b(?:then|before|after|without|instead|rather|or|nor)\b'
+                      r'|(?:,|\band\b)\s*(?:(?:I|we)\s+)?(?:\w+ly\s+)?'
+                      r'(?:return|inspect|examine|look|check|ignore|open|close|use|give|hide)\b', re.I)
+LIST_BREAK = re.compile(r',\s*(?:and\s+)?|\band\b|$', re.I)
+PARTICLE = re.compile(rf'^(?:{PLACEMENT_PARTICLE}|behind)\s+|\s+(?:{PLACEMENT_PARTICLE}|behind)$', re.I)
+
+
+def pickup_targets(verb, phrase, offset):
+    """Return possession and each object's minimum quote end, including a split
+    verb's particle or the destination that makes a placement a pickup."""
+    destination = DESTINATION.search(phrase)
+    storage = STORAGE_DESTINATION.match(phrase, destination.start()) if destination else None
+    objects = phrase[:destination.start()] if destination else phrase
+    if verb['take'] or verb['split'] or (verb['place'] and storage):
+        disposition = 'take'
+    else:
+        # A drop into party storage keeps the reference without proving a pickup.
+        disposition = 'retain' if storage else 'release'
+    required = storage.end() if storage else 0
+    if verb['split']:
+        up = re.search(r'\s+up\b', objects, re.I)
+        if not up:
+            return None, []
+        objects, required = objects[:up.start()], up.end()
+    elif verb['place'] and not destination and not PARTICLE.search(objects.strip()):
+        return None, []
+
+    targets = []
+    pos = 0
+    for separator in LIST_BREAK.finditer(objects):
+        part = objects[pos:separator.start()].rstrip()
+        end = verb.end() + max(required, pos + len(part))
+        raw = part.lstrip()
+        pos = separator.end()
+        if not raw:
+            continue
+        if not verb['take']:
+            raw = PARTICLE.sub('', raw)
+        targets.append((raw, offset + end))
+    return disposition, targets
+
+
+def pickup_actions(said):
+    """Yield definite actions in message order with their original source offsets."""
+    start = 0
+    for boundary in ASSERTION_END.finditer(said + '\n'):
+        clause = said[start:boundary.start()]
+        offset, start = start, boundary.end()
+        if boundary[0] == '?':
+            continue
+        verbs = list(ACTION.finditer(clause))
+        condition = CONDITION.search(clause)
+        declined = False
+        for i, verb in enumerate(verbs):
+            prefix = clause[verbs[i - 1].end() if i else 0:verb.start()]
+            # A coordinated verb can share "don't" or "might"; a new step cannot.
+            steps = re.split(r'\b(?:then|before|after)\b', prefix, flags=re.I)
+            prefix = steps[-1]
+            shared = re.search(r'\b(?:and|or|nor)\s*$', prefix, re.I)
+            declined = bool(DECLINED.search(prefix) or (declined and shared and len(steps) == 1))
+            if declined:
+                continue
+            stop = verbs[i + 1].start() if i + 1 < len(verbs) else len(clause)
+            phrase = clause[verb.end():stop]
+            if i + 1 < len(verbs):
+                # Exclude the next subject/modifier ("and I carefully put ...")
+                # from this verb's objects, without losing comma-separated items.
+                joins = list(re.finditer(r',|\b(?:and|or|nor|then|before|after)\b', phrase, re.I))
+                if joins:
+                    phrase = phrase[:joins[-1].start()]
+            # A leading condition governs its assertion. A trailing condition
+            # belongs to the action it follows, including its entire object list.
+            if condition and condition.start() < verb.end() + len(phrase):
+                continue
+            phrase = SEQUENCE.split(phrase, 1)[0].rstrip(' ,')
+            disposition, targets = pickup_targets(verb, phrase, offset)
+            if targets:
+                yield offset + verb.start(), disposition, targets
 
 
 def confirms_pickup(intent, said, item, number):
@@ -904,10 +998,13 @@ def confirms_pickup(intent, said, item, number):
     if number is not None:
         names.add(words(f'item {number}'))
 
-    def whole_target(target):
+    def target_name(target):
         name = re.sub(r'^(?:the|a|an|this|that|my|our)\s+', '', target.strip(), flags=re.IGNORECASE)
         name = re.sub(r'^(?:whole|entire)\s+', '', name, flags=re.IGNORECASE)
-        name = re.sub(r'\s+(?:back|along|away|with me|with us)$', '', name, flags=re.IGNORECASE)
+        return re.sub(r'(?:\s+(?:back|again|along|away|with me|with us))+$', '', name, flags=re.IGNORECASE)
+
+    def whole_target(target):
+        name = target_name(target)
         # A published number disambiguates otherwise identical containers.
         label = re.search(r'\s*\(item\s+(\d+)\)$', name, re.IGNORECASE)
         if label:
@@ -927,24 +1024,29 @@ def confirms_pickup(intent, said, item, number):
         remaining = iter(authored)
         return all(word in remaining for word in target)
 
-    # Match in the full message so a quote cannot trim "don't" or a target's suffix.
-    for pickup in PICKUP_TARGET.finditer(said):
-        if (NEGATED_PICKUP.search(said, 0, pickup.start())
-                or CONDITIONAL_PICKUP.search(said, 0, pickup.start())
-                or re.match(r'[^.!?;\n]*\?', said[pickup.end():])):
-            continue
-        target, end = pickup['direct'] or pickup['split'] or pickup['stored'], pickup.end()
-        while True:
-            if whole_target(target) and said[pickup.start():end].rstrip() in quote:
-                return True
-            # Only direct targets can share a verb across a following list.
-            if not pickup['direct']:
-                break
-            coordinated = COORDINATED_TARGET.match(said, end)
-            if not coordinated or NEW_CLAUSE.match(coordinated[1]):
-                break
-            target, end = coordinated[1], coordinated.end()
-    return False
+    # Bind the quote to the actual occurrence, not just the same words elsewhere
+    # in the message. A later release clears that evidence until a new cited pickup.
+    carried = False
+    previous = []
+    for start, disposition, targets in pickup_actions(said):
+        quote_start = said.rfind(quote, 0, start + len(quote))
+        group = []
+        for target, end in targets:
+            name = words(target_name(target)).strip()
+            if name == 'it':
+                group.extend(previous[-1:])
+            elif name in ('them', 'both', 'both of them', 'all', 'all of them'):
+                if len(previous) > 1:
+                    group.extend(previous)
+            else:
+                named = whole_target(target)
+                group.append(named)
+                if disposition == 'take' and named and quote_start >= 0 and end <= quote_start + len(quote):
+                    carried = True
+        if disposition == 'release' and any(group):
+            carried = False
+        previous = group
+    return carried
 
 
 def describes_other(text, match, references):

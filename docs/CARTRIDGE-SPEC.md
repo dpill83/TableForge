@@ -258,11 +258,24 @@ room. Both `taken` and `handled` with `taken:true` require a current IC
  "roomNumber":2,"pickupIntent":{"scope":"wholeItem","quote":"pick up the bag of gummies"}}
 ```
 
-The quote must be a verbatim excerpt of that contribution including the pickup
-verb and target. TableForge checks the original wording for an affirmative pickup
-of the tracked item, its container, or its published item number. Missing or
-invalid evidence leaves the item in place. Taking contents alone never transfers
-the container. In an occupied area, handling without a transfer may include
+The AI-DM interprets the player's intent and decides whether the party still has
+the whole item at the end of the beat. It should ask for clarification when the
+item or outcome is ambiguous. The quote must be a verbatim excerpt of the cited
+contribution including the pickup verb and target. For a placement, include the
+destination that establishes possession (for example, "put the bag in my pack").
+
+TableForge checks the room, access, current actor, item identity and exact quote.
+It checks the surrounding declaration for contradictions such as a declined or
+conditional action or a later put-back. For example, in "If the others agree,
+I take the dagger, but I definitely take the bag", only the bag pickup is
+unconditional. An explicit release cancels earlier evidence. A later pickup
+must cite that later action. These checks cover common wording in the cited
+message and cannot resolve every pronoun or infer intent across messages.
+Missing or invalid evidence leaves the item in place. A Pilot can correct its
+location using the Journal.
+
+Taking contents alone never transfers the container. In an occupied area,
+handling without a transfer may include
 `{"scope":"contentsOnly","quote":"take two gummies"}` as `pickupIntent`.
 Ordinary local pickups and combat reports may omit intent. The intent is
 request evidence, not a new save or cartridge field.
