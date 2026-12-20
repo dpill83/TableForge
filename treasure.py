@@ -897,8 +897,12 @@ NEGATED_PICKUP = re.compile(
     r'(?:\s+(?:ever|even|yet|really|(?!only\b)\w+ly))*'
     r'(?:\s+(?:(?:want|intend|plan|mean|choose|decide|try|attempt|need|going|about)\s+)?to'
     r'(?:\s+(?:ever|even|yet|really|(?!only\b)\w+ly))*)?\s+$', re.IGNORECASE)
-NEGATED_COORDINATION = re.compile(r'[^.!?;\n]*\b(?:or|nor)\s+(?:(?:ever|even|also|\w+ly)\s+)*$',
-                                  re.IGNORECASE)
+ACTION_COORDINATION = re.compile(r'[^.!?;\n]*\b(?:and|or|nor)\s+(?:(?:ever|even|also|\w+ly)\s+)*$',
+                                 re.IGNORECASE)
+SPECULATIVE_VERB = (r'(?:might|may|could|would|maybe|perhaps|possibly|consider(?:s|ed|ing)?|'
+                    r'think(?:s|ing)?\s+(?:about|of)|thought\s+(?:about|of))')
+SPECULATIVE_PICKUP = re.compile(rf'\b{SPECULATIVE_VERB}\s+(?:(?:I|we|you|he|she|they)\s+)?'
+                                r'(?:(?:ever|even|\w+ly)\s+)*$', re.IGNORECASE)
 CONDITIONAL_PICKUP = re.compile(
     r'\b(?:if|unless|suppose|whether|what happens when)\b[^,;.!?\n]*$'
     r'|(?:^|[;.!?\n]|\b(?:and|then)\b)\s*(?:if|unless|provided(?:\s+that)?)\b[^;.!?\n]*$',
@@ -908,7 +912,7 @@ PUT_DOWN = rf'(?:{PLACEMENT_VERB}|leav(?:e|es|ing)|left)'
 RELEASE_VERB = re.compile(rf'\b{PUT_DOWN}\b', re.IGNORECASE)
 RELEASE_PARTICLE = rf'(?:{PLACEMENT_PARTICLE}|behind)'
 CLAUSE_START = (r'\s*(?:(?:I|we|you|he|she|they|it)\s+)?(?:(?:also|just|then|\w+ly)\s+)*'
-                rf'(?:{PICKUP_VERB}|{PUT_DOWN}|drop|keep|return|ignore|examine|inspect|'
+                rf'(?:{PICKUP_VERB}|{PUT_DOWN}|{SPECULATIVE_VERB}|drop|keep|return|ignore|examine|inspect|'
                 r'hand|give|look|check|open|close|hide|use|do|don[’\']?t|not|'
                 r'then|before|after|if|unless|provided|without|but|or|nor|instead|rather)\b')
 NEW_CLAUSE = re.compile(CLAUSE_START, re.IGNORECASE)
@@ -965,20 +969,21 @@ def confirms_pickup(intent, said, item, number):
     pickup_matches = list(PICKUP_TARGET.finditer(said))
     release_matches = [release for verb in RELEASE_VERB.finditer(said)
                        if (release := RELEASE_TARGET.match(said, verb.start()))]
-    # A verb following "or" or "nor" can share the previous verb's negation.
+    # Coordinated verbs can share a preceding negation or speculative modal.
     # A single placement can match both patterns, so retain its longest match.
     actions = {action.start(): action for action in sorted(pickup_matches + release_matches, key=lambda m: m.end())}
-    negated = set()
+    unconfirmed = set()
     previous = None
     for action in sorted(actions.values(), key=lambda m: m.start()):
         if (NEGATED_PICKUP.search(said, 0, action.start())
-                or previous and previous.start() in negated
-                and NEGATED_COORDINATION.fullmatch(said[previous.end():action.start()])):
-            negated.add(action.start())
+                or SPECULATIVE_PICKUP.search(said, 0, action.start())
+                or previous and previous.start() in unconfirmed
+                and ACTION_COORDINATION.fullmatch(said[previous.end():action.start()])):
+            unconfirmed.add(action.start())
         previous = action
 
     def affirmative(action):
-        return not (action.start() in negated
+        return not (action.start() in unconfirmed
                     or CONDITIONAL_PICKUP.search(said, 0, action.start())
                     or TRAILING_CONDITION.match(said, action.end())
                     or re.match(r'[^.!?;\n]*\?', said[action.end():]))

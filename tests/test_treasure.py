@@ -481,6 +481,7 @@ There is space to rest here.
                                 'I do not ever take the bag.', "I don't actually take the bag.",
                                 'I do not intend to take the bag.', "I'm not going to take the bag.",
                                 'I promise not to take the bag.',
+                                'I might take the bag.', 'I could take the bag.', 'Maybe I take the bag.',
                                 'If the others agree, I take the bag.',
                                 'I take the bag, if the others agree.', 'I take the bag if the others agree.',
                                 'I take the bag and put it back.', 'I take the bag and put it back on the table.',
@@ -509,12 +510,15 @@ There is space to rest here.
                                 'I take the bag and put it back inside our shared bag, then leave it behind.',
                                 'I take the bag and put it back in my pouch, then leave it behind.',
                                 'I take the bag and put it back in the pouch on the table.',
+                                'I take the bag. I will put it back.',
+                                'I take the bag, might put it back, then leave it behind.',
                                 'I take the bag, put it back, then get the bag again.'):
                 self.assertEqual(treasure.resolve([dict(record, pickupIntent=whole('take the bag'))],
                                                   items, prior, {7}, {5: 'shar'}, texts={5: declaration}), [])
             for declaration, quote in (
                 ('I do not ever get the bag.', 'get the bag'),
                 ('I do not take the bag or get the bag back.', 'get the bag back'),
+                ('I might take the dagger or get the bag.', 'get the bag'),
                 ('I take two gummies and the bag, if the others agree.', 'take two gummies and the bag'),
                 ('I take the bag and the dagger, if the others agree.', 'take the bag and the dagger'),
                 ('I take the dagger and the bag, then put it back on the table.', 'take the dagger and the bag'),
@@ -600,7 +604,14 @@ There is space to rest here.
                                 'I take the bag. I put back the bag on the table, unless the others agree.',
                                 'I take the bag and do not put it back or leave it behind.',
                                 'I take the bag and neither put it back nor leave it behind.',
-                                'I take the bag and do not put it back on the table or leave it behind.'):
+                                'I take the bag and do not put it back on the table or leave it behind.',
+                                'I take the bag. I might put it back later.',
+                                'I take the bag. I may put it back later.',
+                                'I take the bag. I could put it back.',
+                                'I take the bag. Maybe I set it down.',
+                                'I take the bag. I consider putting it back.',
+                                'I take the bag. I might put it back or leave it behind.',
+                                'I take the bag. I might put it back and leave it behind.'):
                 result = treasure.resolve([dict(record, pickupIntent=whole('take the bag'))],
                                           items, prior, {7}, {5: 'shar'}, texts={5: declaration})
                 self.assertEqual(result[-1]['key'], 'taken')
