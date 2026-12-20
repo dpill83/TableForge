@@ -325,14 +325,15 @@
 
   function createMapLayout({workarea,composer,chat,divider,panel,title,corner,storage,sidebarWidth,beforeChatResize,preserveMapCenter}){
     const key='tableforge-map-layout',chatMin=240,mapMin=260,windowMinWidth=300,windowMinHeight=220;
-    let chatWidth=null,preferredWindow=null,displayWindow=null;
+    let chatWidth=null,chatOnLeft=false,preferredWindow=null,displayWindow=null;
     try{
       const saved=JSON.parse(storage?.getItem(key));
       if(Number.isFinite(saved?.chatWidth)&&saved.chatWidth>0)chatWidth=saved.chatWidth;
+      chatOnLeft=saved?.chatOnLeft===true;
       const box=saved?.window;
       if(box&&[box.x,box.y,box.width,box.height].every(Number.isFinite)&&box.width>0&&box.height>0)preferredWindow=box;
     }catch{/* Use default sizes. */}
-    const save=()=>{try{storage?.setItem(key,JSON.stringify({chatWidth,window:preferredWindow}));}catch{/* Preferences are unavailable. */}};
+    const save=()=>{try{storage?.setItem(key,JSON.stringify({chatWidth,chatOnLeft,window:preferredWindow}));}catch{/* Preferences are unavailable. */}};
     const chatMax=()=>Math.max(chatMin,workarea.clientWidth-sidebarWidth()-mapMin);
     workarea.style.setProperty('--split-chat-min',`${chatMin}px`);
     workarea.style.setProperty('--split-map-min',`${mapMin}px`);
@@ -341,6 +342,7 @@
       else workarea.style.setProperty('--split-chat-width',`${width}px`);
     };
     applyChatWidth(chatWidth);
+    workarea.classList.toggle('chat-on-left',chatOnLeft);
     divider.setAttribute('aria-valuemin',String(chatMin));
     const syncDivider=()=>{
       if(!divider.offsetWidth)return;
@@ -351,12 +353,18 @@
       preserveMapCenter(()=>{beforeChatResize();applyChatWidth(width);});
       syncDivider();
     };
+    const swapSides=()=>{
+      chatOnLeft=!chatOnLeft;
+      preserveMapCenter(()=>{beforeChatResize();workarea.classList.toggle('chat-on-left',chatOnLeft);});
+      syncDivider();save();
+    };
     bindLayoutDrag(divider,()=>{
       const start=chat.offsetWidth;
+      const direction=chatOnLeft?1:-1;
       let next=start;
       return {
         update:dx=>{
-          const width=clamp(start-dx,chatMin,chatMax());
+          const width=clamp(start+direction*dx,chatMin,chatMax());
           if(width!==next){next=width;resizeChat(next);}
         },
         finish:commit=>{
@@ -367,7 +375,7 @@
     });
     const horizontalKeys={ArrowLeft:'ArrowRight',ArrowRight:'ArrowLeft'};
     divider.addEventListener('keydown',event=>{
-      const width=keyWidth(horizontalKeys[event.key]||event.key,
+      const width=keyWidth(chatOnLeft?event.key:horizontalKeys[event.key]||event.key,
         chat.offsetWidth,{min:chatMin,max:chatMax(),keyStep:16},event.shiftKey);
       if(width===null)return;
       event.preventDefault();resizeChat(width);chatWidth=width;save();
@@ -429,7 +437,7 @@
       const observer=new root.ResizeObserver(refresh);
       for(const element of [workarea,composer,chat])observer.observe(element);
     }else root.addEventListener('resize',refresh);
-    return {refresh};
+    return {refresh,swapSides};
   }
 
   const api={DEFAULTS,STORAGE_KEY,maxWidth,isOverlay,dragStep,keyWidth,parsePrefs,serializePrefs,combatView,parseView,centerMap,unreadCount,captureAnchor,anchorTop,readingTop,FeedAnchor,createSidebar,createMapLayout};
