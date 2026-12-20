@@ -892,7 +892,7 @@ NEGATED_PICKUP = re.compile(
     r"\b(?:not|never|without|cannot|[a-z]+n['’]t|dont|cant|wont)"
     # "Not only" and "not just" affirm the action rather than declining it.
     r'(?:\s+(?:ever|even|yet|really|(?!only\b)\w+ly))*'
-    r'(?:\s+(?:want|intend|plan|mean|choose|decide|try|attempt|need|going|about)\s+to'
+    r'(?:\s+(?:(?:want|intend|plan|mean|choose|decide|try|attempt|need|going|about)\s+)?to'
     r'(?:\s+(?:ever|even|yet|really|(?!only\b)\w+ly))*)?\s+$', re.IGNORECASE)
 CONDITIONAL_PICKUP = re.compile(
     r'\b(?:if|unless|suppose|whether|what happens when)\b[^,;.!?\n]*$'
@@ -966,30 +966,33 @@ def confirms_pickup(intent, said, item, number):
                 coordinated = COORDINATED_TARGET.match(said, coordinated.end())
         return targets
 
-    pickups = []
+    pickups, references = [], []
     for pickup in PICKUP_TARGET.finditer(said):
-        if not affirmative(pickup):
-            continue
         targets = pickup_targets(pickup)
-        if not TRAILING_CONDITION.match(said, targets[-1][1]):
+        references.extend((end, target, False) for target, end in targets)
+        if affirmative(pickup) and not TRAILING_CONDITION.match(said, targets[-1][1]):
             pickups.extend((pickup.start(), end, target) for target, end in targets)
 
+    for verb in RELEASE_VERB.finditer(said):
+        release = RELEASE_TARGET.match(said, verb.start())
+        if not release:
+            continue
+        # Putting an item back into the party's own pack still leaves it carried.
+        relinquished = affirmative(release) and not STORAGE_DESTINATION.match(said, release.end())
+        targets = re.split(r'\s+and\s+', release['direct'] or release['split'], flags=re.IGNORECASE)
+        references.extend((release.end(), target, relinquished) for target in targets)
+    references.sort(key=lambda reference: reference[0])
+
     def relinquished_after(end):
-        for verb in RELEASE_VERB.finditer(said, end):
-            release = RELEASE_TARGET.match(said, verb.start())
-            if not release or not affirmative(release):
+        refers_to_item = True
+        for position, target, relinquished in references:
+            if position <= end:
                 continue
-            # Putting an item back into the party's own pack still leaves it carried.
-            if STORAGE_DESTINATION.match(said, release.end()):
-                continue
-            targets = re.split(r'\s+and\s+', release['direct'] or release['split'], flags=re.IGNORECASE)
-            if any(whole_target(target) for target in targets):
+            # A named target of either action can change the referent of a subsequent "it".
+            if words(target) != words('it'):
+                refers_to_item = whole_target(target)
+            if relinquished and refers_to_item:
                 return True
-            if any(words(target) == words('it') for target in targets):
-                # An intervening pickup can give "it" a different referent.
-                preceding = [target for _, target_end, target in pickups if end <= target_end <= release.start()]
-                if not preceding or whole_target(preceding[-1]):
-                    return True
         return False
 
     # Match in the full message so a quote cannot trim "don't" or a target's suffix.

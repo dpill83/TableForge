@@ -480,6 +480,7 @@ There is space to rest here.
                                 'If I take the bag, will they notice?', 'take the bag (item 2)',
                                 'I do not ever take the bag.', "I don't actually take the bag.",
                                 'I do not intend to take the bag.', "I'm not going to take the bag.",
+                                'I promise not to take the bag.',
                                 'If the others agree, I take the bag.',
                                 'I take the bag, if the others agree.', 'I take the bag if the others agree.',
                                 'I take the bag and put it back.', 'I take the bag and put it back on the table.',
@@ -490,6 +491,7 @@ There is space to rest here.
                                 'I take the bag and put the dagger and the bag back.',
                                 'I take the bag, put it back on the table and put the dagger in my pack.',
                                 'I take the bag and set it back down on the table.',
+                                'I take the bag, set the dagger down, then leave the bag behind.',
                                 'I take the bag, put it back, then get the bag again.'):
                 self.assertEqual(treasure.resolve([dict(record, pickupIntent=whole('take the bag'))],
                                                   items, prior, {7}, {5: 'shar'}, texts={5: declaration}), [])
@@ -551,6 +553,8 @@ There is space to rest here.
                                 'take the bag then get the dagger and put it back',
                                 'take the bag and the dagger, then put it back on the table',
                                 'take the bag, the spear, and the dagger then put it back',
+                                'take the bag and set the dagger down, then leave it behind',
+                                'take the bag, place the dagger back into my backpack, then leave it behind',
                                 'take the bag, put it back, then get the bag again'):
                 with self.subTest(record=record, declaration=declaration):
                     result = treasure.resolve([dict(record, pickupIntent=whole(declaration))],
@@ -558,7 +562,9 @@ There is space to rest here.
                                               texts={5: f'I go back to Area 2 to {declaration}.'})
                     self.assertEqual(result[-1]['key'], 'taken')
             for declaration in ('I not only take the bag but also grab the dagger.',
-                                'I do not just take the bag but also grab the dagger.'):
+                                'I do not just take the bag but also grab the dagger.',
+                                'I take the bag. I promise not to put it back.',
+                                'I take the bag. I promise not ever to put it back.'):
                 result = treasure.resolve([dict(record, pickupIntent=whole('take the bag'))],
                                           items, prior, {7}, {5: 'shar'}, texts={5: declaration})
                 self.assertEqual(result[-1]['key'], 'taken')
