@@ -904,7 +904,8 @@ RELEASE_TARGET = re.compile(
     rf'|\b{PUT_DOWN}\s+(?P<direct>[^.!?;,\n]+?)\s+(?:back|down|behind)\b',
     re.IGNORECASE)
 NEW_CLAUSE = re.compile(rf'\s*(?:{PICKUP_VERB}|leave|drop|put|keep|return|ignore|examine|inspect|'
-                        r'hand|give|look|check|open|close|hide|set|use|do|don[’\']?t|not)\b', re.IGNORECASE)
+                        r'hand|give|look|check|open|close|hide|set|use|do|don[’\']?t|not|'
+                        r'then|before|after|if|unless|provided|without|but)\b', re.IGNORECASE)
 
 
 def confirms_pickup(intent, said, item, number):
@@ -952,7 +953,23 @@ def confirms_pickup(intent, said, item, number):
                     or TRAILING_CONDITION.match(said, action.end())
                     or re.match(r'[^.!?;\n]*\?', said[action.end():]))
 
-    pickups = [pickup for pickup in PICKUP_TARGET.finditer(said) if affirmative(pickup)]
+    def pickup_targets(pickup):
+        targets = [(pickup['direct'] or pickup['split'] or pickup['stored'], pickup.end())]
+        # Only direct targets can share a verb across a following list.
+        if pickup['direct']:
+            coordinated = COORDINATED_TARGET.match(said, pickup.end())
+            while coordinated and not NEW_CLAUSE.match(coordinated[1]):
+                targets.append((coordinated[1], coordinated.end()))
+                coordinated = COORDINATED_TARGET.match(said, coordinated.end())
+        return targets
+
+    pickups = []
+    for pickup in PICKUP_TARGET.finditer(said):
+        if not affirmative(pickup):
+            continue
+        targets = pickup_targets(pickup)
+        if not TRAILING_CONDITION.match(said, targets[-1][1]):
+            pickups.extend((pickup.start(), end, target) for target, end in targets)
 
     def relinquished_after(end):
         for verb in RELEASE_VERB.finditer(said, end):
@@ -967,27 +984,15 @@ def confirms_pickup(intent, said, item, number):
                 return True
             if any(words(target) == words('it') for target in targets):
                 # An intervening pickup can give "it" a different referent.
-                intervening = [pickup for pickup in pickups if end <= pickup.start() < release.start()]
-                last = intervening[-1] if intervening else None
-                if not last or whole_target(last['direct'] or last['split'] or last['stored']):
+                preceding = [target for _, target_end, target in pickups if end <= target_end <= release.start()]
+                if not preceding or whole_target(preceding[-1]):
                     return True
         return False
 
     # Match in the full message so a quote cannot trim "don't" or a target's suffix.
-    for pickup in pickups:
-        target, end = pickup['direct'] or pickup['split'] or pickup['stored'], pickup.end()
-        while True:
-            if (whole_target(target) and said[pickup.start():end].rstrip() in quote
-                    and not TRAILING_CONDITION.match(said, end)
-                    and not relinquished_after(end)):
-                return True
-            # Only direct targets can share a verb across a following list.
-            if not pickup['direct']:
-                break
-            coordinated = COORDINATED_TARGET.match(said, end)
-            if not coordinated or NEW_CLAUSE.match(coordinated[1]):
-                break
-            target, end = coordinated[1], coordinated.end()
+    for start, end, target in pickups:
+        if whole_target(target) and said[start:end].rstrip() in quote and not relinquished_after(end):
+            return True
     return False
 
 

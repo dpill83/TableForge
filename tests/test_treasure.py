@@ -495,6 +495,8 @@ There is space to rest here.
             for declaration, quote in (
                 ('I do not ever get the bag.', 'get the bag'),
                 ('I take two gummies and the bag, if the others agree.', 'take two gummies and the bag'),
+                ('I take the bag and the dagger, if the others agree.', 'take the bag and the dagger'),
+                ('I take the dagger and the bag, then put it back on the table.', 'take the dagger and the bag'),
             ):
                 self.assertEqual(treasure.resolve([dict(record, pickupIntent=whole(quote))],
                                                   items, prior, {7}, {5: 'shar'}, texts={5: declaration}), [])
@@ -544,6 +546,8 @@ There is space to rest here.
                                 'take the bag and place back the bag in my backpack',
                                 'place the bag in my backpack', 'set the bag in our pack',
                                 'take the bag then get the dagger and put it back',
+                                'take the bag and the dagger, then put it back on the table',
+                                'take the bag, the spear, and the dagger then put it back',
                                 'take the bag, put it back, then get the bag again'):
                 with self.subTest(record=record, declaration=declaration):
                     result = treasure.resolve([dict(record, pickupIntent=whole(declaration))],
