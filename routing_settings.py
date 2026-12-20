@@ -14,6 +14,7 @@ REQUESTS = {
     'ooc': 'Public OOC question',
     'ask': 'Private Pilot Ask',
     'summary': 'Campaign summary',
+    'wrapup': 'Adventure wrap-up',
 }
 EFFORTS = ('none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max')
 MODEL_ID = re.compile(r'[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,199}')

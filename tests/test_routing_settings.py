@@ -32,7 +32,7 @@ class RoutingSettingsTest(unittest.TestCase):
 
     def test_terminal_search_validates_selection_and_saves_for_next_request(self):
         initial_provider = ai.current_provider(self.data)
-        inputs = ['2', '6.2', '1', '6', '10', '1']
+        inputs = ['2', '6.2', '1', '6', '11', '1']
         with patch('builtins.input', side_effect=inputs), patch('builtins.print'), \
                 patch.object(editor, 'openai_json', side_effect=[
                     {'data': [{'id': 'gpt-6.2-sol'}, {'id': 'gpt-4o-mini'}]}, {'choices': [{}]},
@@ -86,7 +86,7 @@ class RoutingSettingsTest(unittest.TestCase):
             'mode': 'fixed', 'model': 'gpt-6-astra', 'effort': 'xhigh',
         }}}
         routing_settings.save(self.data, original)
-        with patch('builtins.input', side_effect=['5', '', 'embed', '1', '1', '10', '1', '11']), \
+        with patch('builtins.input', side_effect=['5', '', 'embed', '1', '1', '11', '1', '12']), \
                 patch('builtins.print'), patch.object(editor, 'openai_json', side_effect=[
                     {'data': [{'id': 'text-embedding-3-large'}]}, ValueError('OpenAI returned HTTP 400.'),
                 ]):
