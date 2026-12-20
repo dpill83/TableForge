@@ -867,9 +867,9 @@ def refers_to(text, item, number, references):
     return bool(references & content_words(text))
 
 
-CONTAINER_CONTENTS = re.compile(r'\b(bag|sack|pouch|box|chest|bottle|vial|jar|flask|basket|case|packet|'
-                                r'crate|barrel|cask|tin|container|quiver|jug|bundle|pack)\s+of\s+(.+)',
-                                re.IGNORECASE)
+CONTAINER_NAME = (r'(?:bag|sack|pouch|box|chest|bottle|vial|jar|flask|basket|case|packet|crate|barrel|'
+                  r'cask|tin|container|quiver|jug|bundle|pack)')
+CONTAINER_CONTENTS = re.compile(rf'\b({CONTAINER_NAME})\s+of\s+(.+)', re.IGNORECASE)
 # Accept the same pickup verbs in ordinary present, past, and progressive forms.
 PICKUP_UP = r'(?:pick|scoop)(?:s|ed|ing)?'
 PICKUP_VERB = (rf'(?:{PICKUP_UP}\s+up|tak(?:e|es|en|ing)|took|grab(?:s|bed|bing)?|collect(?:s|ed|ing)?|'
@@ -878,7 +878,8 @@ PICKUP_VERB = (rf'(?:{PICKUP_UP}\s+up|tak(?:e|es|en|ing)|took|grab(?:s|bed|bing)
 PLACEMENT_VERB = r'(?:put(?:s|ting)?|set(?:s|ting)?|plac(?:e|es|ed|ing))'
 PLACEMENT_PARTICLE = r'(?:back(?:\s+down)?|down(?:\s+back)?)'
 PARTY_STORAGE = (r"(?:my|our|the shared|the party(?:['’]s)?)\s+(?:[\w-]+\s+){0,2}"
-                 r'(?:pack|backpack|inventory|pocket|satchel|bag)\b')
+                 rf'(?:{CONTAINER_NAME}|backpack|inventory|pocket|satchel|saddlebag|rucksack|knapsack|'
+                 r'haversack|purse|wallet|holster|sheath|bandolier)s?\b')
 CONTAINMENT = r'(?:in|into|inside(?:\s+of)?|within)'
 STORAGE_DESTINATION = re.compile(rf'\s*\b{CONTAINMENT}\s+{PARTY_STORAGE}', re.IGNORECASE)
 PICKUP_TARGET = re.compile(

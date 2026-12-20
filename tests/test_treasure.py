@@ -507,6 +507,8 @@ There is space to rest here.
                                 'Instead of taking the bag, I leave it behind.',
                                 'I take the bag, do not put it back, but leave it behind.',
                                 'I take the bag and put it back inside our shared bag, then leave it behind.',
+                                'I take the bag and put it back in my pouch, then leave it behind.',
+                                'I take the bag and put it back in the pouch on the table.',
                                 'I take the bag, put it back, then get the bag again.'):
                 self.assertEqual(treasure.resolve([dict(record, pickupIntent=whole('take the bag'))],
                                                   items, prior, {7}, {5: 'shar'}, texts={5: declaration}), [])
@@ -569,6 +571,9 @@ There is space to rest here.
                                 'take the bag and set it back down in our pack, then return to the hall',
                                 'take the bag and place it back in our shared backpack',
                                 'take the bag and put it back inside my backpack, then return to the hall',
+                                'take the bag and put it back in my pouch',
+                                'take the bag and place it back in our saddlebags',
+                                'place the bag in my leather satchel', 'put the bag in our haversack',
                                 'put the bag inside my backpack', 'place the bag within our pack',
                                 'take the bag and put back the dagger and the bag in my backpack',
                                 'take the bag and place back the bag in my backpack',
