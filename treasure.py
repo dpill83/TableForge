@@ -912,7 +912,8 @@ CONDITIONAL_PICKUP = re.compile(
     r'|(?:^|[;.!?\n]|\b(?:and|then)\b)\s*(?:if|unless|provided(?:\s+that)?)\b[^;.!?\n]*$',
     re.IGNORECASE)
 TRAILING_CONDITION = re.compile(r'\s*,?\s*(?:if|unless|provided(?:\s+that)?)\b', re.IGNORECASE)
-PUT_DOWN = rf'(?:{PLACEMENT_VERB}|leav(?:e|es|ing)|left)'
+DROP_VERB = r'drop(?:s|ped|ping)?'
+PUT_DOWN = rf'(?:{PLACEMENT_VERB}|{DROP_VERB}|leav(?:e|es|ing)|left)'
 RELEASE_VERB = re.compile(rf'\b{PUT_DOWN}\b', re.IGNORECASE)
 RELEASE_PARTICLE = rf'(?:{PLACEMENT_PARTICLE}|behind)'
 CLAUSE_START = (r'\s*(?:(?:I|we|you|he|she|they|it)\s+)?(?:(?:also|just|then|\w+ly)\s+)*'
@@ -922,12 +923,16 @@ CLAUSE_START = (r'\s*(?:(?:I|we|you|he|she|they|it)\s+)?(?:(?:also|just|then|\w+
 NEW_CLAUSE = re.compile(CLAUSE_START, re.IGNORECASE)
 RELEASE_BOUNDARY = (r'\b(?:then|or|nor|but|before|after|if|unless|provided|without|instead|rather)\b'
                     rf'|(?:\band\s+|,\s*(?:and\s+)?){CLAUSE_START}')
+RELEASE_LOCATION = r'(?:on|onto|over|around|across|against|in|into|at|to|under|beside|by|near|inside|outside|within|where)'
+RELEASE_OBJECT = rf'(?:(?!{RELEASE_BOUNDARY})[^.!?;\n])+?'
 RELEASE_TARGET = re.compile(
     rf'\b{PUT_DOWN}\s+{RELEASE_PARTICLE}\s+(?P<split>.+?)(?=[.!?;,\n]|\b(?:and|or|nor|then|before|after|on|in|into|inside|within|to)\b|$)'
-    rf'|\b{PUT_DOWN}\s+(?P<direct>(?:(?!{RELEASE_BOUNDARY})[^.!?;\n])+?)\s+{RELEASE_PARTICLE}\b',
+    rf'|\b{PUT_DOWN}\s+(?P<direct>{RELEASE_OBJECT})\s+{RELEASE_PARTICLE}\b'
+    rf'|\b{PUT_DOWN}\s+(?P<placed>{RELEASE_OBJECT})(?=\s+\b{RELEASE_LOCATION}\b)'
+    rf'|\b{DROP_VERB}\s+(?P<dropped>{RELEASE_OBJECT})(?=[.!?;,\n]|\b(?:and|or|nor|then|before|after|but|if|unless)\b|$)',
     re.IGNORECASE)
 RELEASE_DESTINATION = re.compile(
-    rf'\s*\b(?:on|onto|over|around|across|against|in|into|at|to|under|beside|by|near|inside|outside|within|where)\b'
+    rf'\s*\b{RELEASE_LOCATION}\b'
     rf'(?:(?!{RELEASE_BOUNDARY})[^.!?;,\n])+', re.IGNORECASE)
 
 
@@ -1012,11 +1017,11 @@ def confirms_pickup(intent, said, item, number):
     for release in release_matches:
         if release['split']:
             targets = coordinated_targets(release['split'], release.end())
-        elif whole_target(release['direct']):
-            targets = [(release['direct'], release.end())]
         else:
-            targets = [(target, release.end()) for target in
-                       re.split(r'\s*(?:,\s*(?:and\s+)?|\band\b)\s*', release['direct'], flags=re.IGNORECASE)]
+            target = release['direct'] or release['placed'] or release['dropped']
+            objects = [target] if whole_target(target) else re.split(
+                r'\s*(?:,\s*(?:and\s+)?|\band\b)\s*', target, flags=re.IGNORECASE)
+            targets = [(entry, release.end()) for entry in objects]
         end = targets[-1][1]
         destination = RELEASE_DESTINATION.match(said, end)
         condition_end = destination.end() if destination else end

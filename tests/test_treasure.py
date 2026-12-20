@@ -512,6 +512,10 @@ There is space to rest here.
                                 'I take the bag and put it back in the pouch on the table.',
                                 'I take the bag and put it back on my shoulder, then leave it behind.',
                                 'I take the bag and set it down on my table.',
+                                'I take the bag and put it on the table, then return to the hall.',
+                                'I take the bag and place it in the chest.',
+                                'I take the bag and leave it in Area 2.',
+                                'I take the bag and drop it.', 'I take the bag and drop it on the floor.',
                                 'I take the bag. I will put it back.',
                                 'I take the bag, might put it back, then leave it behind.',
                                 'I take the bag, put it back, then get the bag again.'):
@@ -584,6 +588,9 @@ There is space to rest here.
                                 'take the bag and put it back in my pouch',
                                 'take the bag and place it back in our saddlebags',
                                 'take the bag and put it back on my shoulder',
+                                'take the bag and put it on my shoulder',
+                                'take the bag and place it in my pouch',
+                                'take the bag and drop it into our pack',
                                 'take the bag and place it back under my arm',
                                 'put the bag over my shoulder', 'put the bag back in my hand',
                                 'place the bag in my leather satchel', 'put the bag in our haversack',
@@ -598,6 +605,7 @@ There is space to rest here.
                                 'take the bag, then get the dagger and the spear and put them back',
                                 'take the bag and the dagger, then put them back in our pack',
                                 'take the bag and set the dagger down, then leave it behind',
+                                'take the bag and place the dagger on the table, then put it back',
                                 'take the bag, place the dagger back into my backpack, then leave it behind',
                                 'take the bag, put it back, then get the bag again'):
                 with self.subTest(record=record, declaration=declaration):
