@@ -1015,8 +1015,8 @@ def confirms_pickup(intent, said, item, number):
             pickups.extend((pickup.start(), end, target) for target, end in targets)
 
     for release in release_matches:
-        if release['split']:
-            targets = coordinated_targets(release['split'], release.end())
+        if release['split'] or release['dropped']:
+            targets = coordinated_targets(release['split'] or release['dropped'], release.end())
         else:
             target = release['direct'] or release['placed'] or release['dropped']
             objects = [target] if whole_target(target) else re.split(

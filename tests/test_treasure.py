@@ -516,6 +516,8 @@ There is space to rest here.
                                 'I take the bag and place it in the chest.',
                                 'I take the bag and leave it in Area 2.',
                                 'I take the bag and drop it.', 'I take the bag and drop it on the floor.',
+                                'I take the bag and drop the dagger and the bag.',
+                                'I take the bag and drop the spear, the dagger, and the bag.',
                                 'I take the bag. I will put it back.',
                                 'I take the bag, might put it back, then leave it behind.',
                                 'I take the bag, put it back, then get the bag again.'):
@@ -591,6 +593,8 @@ There is space to rest here.
                                 'take the bag and put it on my shoulder',
                                 'take the bag and place it in my pouch',
                                 'take the bag and drop it into our pack',
+                                'take the bag and drop the dagger and the spear',
+                                'take the bag and drop the dagger and the bag into our pack',
                                 'take the bag and place it back under my arm',
                                 'put the bag over my shoulder', 'put the bag back in my hand',
                                 'place the bag in my leather satchel', 'put the bag in our haversack',
