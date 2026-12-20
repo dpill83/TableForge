@@ -887,7 +887,7 @@ PICKUP_TARGET = re.compile(
     rf'|\b{PLACEMENT_VERB}\s+(?P<stored>(?:(?!\b(?:and|but|then|before|after|without|if|unless)\b)[^.!?;,\n])+?)'
     rf'\s+(?:{PLACEMENT_PARTICLE}\s+)?(?:in|into)\s+{PARTY_STORAGE}', re.IGNORECASE)
 COORDINATED_TARGET = re.compile(r'\s*(?:,\s*(?:and\s+)?|and\s+)'
-                                r'(.+?)(?=[.!?;,\n]|\b(?:and|but|without|then|before|after|from|to|with|in|out of|if|unless|provided)\b|$)', re.IGNORECASE)
+                                r'(.+?)(?=[.!?;,\n]|\b(?:and|but|without|then|before|after|from|to|with|on|onto|in|into|out of|if|unless|provided)\b|$)', re.IGNORECASE)
 NEGATED_PICKUP = re.compile(
     r"\b(?:not|never|without|cannot|[a-z]+n['’]t|dont|cant|wont|instead\s+of|rather\s+than)"
     # "Not only" and "not just" affirm the action rather than declining it.
@@ -902,14 +902,17 @@ TRAILING_CONDITION = re.compile(r'\s*,?\s*(?:if|unless|provided(?:\s+that)?)\b',
 PUT_DOWN = rf'(?:{PLACEMENT_VERB}|leav(?:e|es|ing)|left)'
 RELEASE_VERB = re.compile(rf'\b{PUT_DOWN}\b', re.IGNORECASE)
 RELEASE_PARTICLE = rf'(?:{PLACEMENT_PARTICLE}|behind)'
+CLAUSE_START = (r'\s*(?:(?:I|we|you|he|she|they|it)\s+)?(?:(?:also|just|then|\w+ly)\s+)*'
+                rf'(?:{PICKUP_VERB}|{PUT_DOWN}|drop|keep|return|ignore|examine|inspect|'
+                r'hand|give|look|check|open|close|hide|use|do|don[’\']?t|not|'
+                r'then|before|after|if|unless|provided|without|but|instead|rather)\b')
+NEW_CLAUSE = re.compile(CLAUSE_START, re.IGNORECASE)
+RELEASE_BOUNDARY = (r'\b(?:then|but|before|after|if|unless|provided|without|instead|rather)\b'
+                    rf'|(?:\band\s+|,\s*(?:and\s+)?){CLAUSE_START}')
 RELEASE_TARGET = re.compile(
     rf'\b{PUT_DOWN}\s+{RELEASE_PARTICLE}\s+(?P<split>.+?)(?=[.!?;,\n]|\b(?:and|then|before|after|on|in|into|to)\b|$)'
-    rf'|\b{PUT_DOWN}\s+(?P<direct>[^.!?;,\n]+?)\s+{RELEASE_PARTICLE}\b',
+    rf'|\b{PUT_DOWN}\s+(?P<direct>(?:(?!{RELEASE_BOUNDARY})[^.!?;\n])+?)\s+{RELEASE_PARTICLE}\b',
     re.IGNORECASE)
-NEW_CLAUSE = re.compile(r'\s*(?:(?:I|we|you|he|she|they|it)\s+)?(?:(?:also|just|then|\w+ly)\s+)*'
-                        rf'(?:{PICKUP_VERB}|{PUT_DOWN}|drop|keep|return|ignore|examine|inspect|'
-                        r'hand|give|look|check|open|close|hide|use|do|don[’\']?t|not|'
-                        r'then|before|after|if|unless|provided|without|but|instead|rather)\b', re.IGNORECASE)
 
 
 def confirms_pickup(intent, said, item, number):
@@ -957,19 +960,19 @@ def confirms_pickup(intent, said, item, number):
                     or TRAILING_CONDITION.match(said, action.end())
                     or re.match(r'[^.!?;\n]*\?', said[action.end():]))
 
-    def pickup_targets(pickup):
-        targets = [(pickup['direct'] or pickup['split'] or pickup['stored'], pickup.end())]
-        # Only direct targets can share a verb across a following list.
-        if pickup['direct']:
-            coordinated = COORDINATED_TARGET.match(said, pickup.end())
-            while coordinated and not NEW_CLAUSE.match(coordinated[1]):
-                targets.append((coordinated[1], coordinated.end()))
-                coordinated = COORDINATED_TARGET.match(said, coordinated.end())
+    def coordinated_targets(target, end):
+        targets = [(target, end)]
+        coordinated = COORDINATED_TARGET.match(said, end)
+        while coordinated and not NEW_CLAUSE.match(coordinated[1]):
+            targets.append((coordinated[1], coordinated.end()))
+            coordinated = COORDINATED_TARGET.match(said, coordinated.end())
         return targets
 
     pickups, references = [], []
     for pickup in PICKUP_TARGET.finditer(said):
-        targets = pickup_targets(pickup)
+        # Only direct pickup targets can share the verb across a following list.
+        targets = (coordinated_targets(pickup['direct'], pickup.end()) if pickup['direct']
+                   else [(pickup['split'] or pickup['stored'], pickup.end())])
         references.extend((end, target, False) for target, end in targets)
         if affirmative(pickup) and not TRAILING_CONDITION.match(said, targets[-1][1]):
             pickups.extend((pickup.start(), end, target) for target, end in targets)
@@ -978,10 +981,18 @@ def confirms_pickup(intent, said, item, number):
         release = RELEASE_TARGET.match(said, verb.start())
         if not release:
             continue
+        if release['split']:
+            targets = coordinated_targets(release['split'], release.end())
+        elif whole_target(release['direct']):
+            targets = [(release['direct'], release.end())]
+        else:
+            targets = [(target, release.end()) for target in
+                       re.split(r'\s*(?:,\s*(?:and\s+)?|\band\b)\s*', release['direct'], flags=re.IGNORECASE)]
+        end = targets[-1][1]
         # Putting an item back into the party's own pack still leaves it carried.
-        relinquished = affirmative(release) and not STORAGE_DESTINATION.match(said, release.end())
-        targets = re.split(r'\s+and\s+', release['direct'] or release['split'], flags=re.IGNORECASE)
-        references.extend((release.end(), target, relinquished) for target in targets)
+        relinquished = (affirmative(release) and not TRAILING_CONDITION.match(said, end)
+                        and not STORAGE_DESTINATION.match(said, end))
+        references.extend((target_end, target, relinquished) for target, target_end in targets)
     references.sort(key=lambda reference: reference[0])
 
     def relinquished_after(end):
