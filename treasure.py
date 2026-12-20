@@ -857,6 +857,27 @@ def refers_to(text, item, number, references):
     return bool(references & content_words(text))
 
 
+CONTAINER_CONTENTS = re.compile(r'\b(bag|sack|pouch|box|chest|bottle|vial|jar|flask|basket|case|packet|'
+                                r'crate|barrel|cask|tin|container|quiver|jug|bundle|pack)\s+of\s+(.+)',
+                                re.IGNORECASE)
+PICKUP_TARGET = re.compile(r'\b(?:pick up|take|grab|collect|retrieve|pocket|stow|scoop up|bring|carry|put)\s+'
+                           r'(.+?)(?=[.!?;,\n]|\b(?:and|then|before|after|from|to|in|into|out of)\b|$)', re.IGNORECASE)
+PORTION = re.compile(r'^\s*(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|some|half|'
+                     r'a few|a handful|a couple|a single|several)\b', re.IGNORECASE)
+
+
+def takes_only_contents(said, item):
+    """An explicit portion of a named container is not a pickup of the container itself."""
+    container = CONTAINER_CONTENTS.search(item['visibleName'])
+    if not container:
+        return False
+    container_word, contents = content_words(container[1]), content_words(container[2])
+    targets = [target[1] for target in PICKUP_TARGET.finditer(said)]
+    if any(container_word & content_words(target) for target in targets):
+        return False
+    return any(PORTION.match(target) and contents & content_words(target) for target in targets)
+
+
 def describes_other(text, match, references):
     """Is a curse word an adjective for something else, as in "the cursed crypt"?"""
     following = re.match(r"\s+([a-z][\w'’-]*)", text[match.end():], re.IGNORECASE)
@@ -1194,7 +1215,8 @@ def resolve(records, items, events, locations, contributions, combat_outcome=Fal
             # A pickup away from the party's areas also needs a cited declaration that names the item.
             reached_for_pickup = (actor and pickup and type(pickup_room) is int and pickup_room == room
                                   and refers_to(texts.get(message_id, ''), item, numbers.get(item_id),
-                                                content_words(item['visibleName'])))
+                                                content_words(item['visibleName']))
+                                  and not takes_only_contents(texts.get(message_id, ''), item))
             if not (present or carried or reached_for_pickup):
                 refuse(record, 'the item was left in another area and the party has not taken it')
                 continue
