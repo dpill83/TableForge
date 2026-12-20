@@ -181,7 +181,9 @@ For these intermediate-room pickups, both "taken" and "handled" with taken:true 
 Example: {"itemId":"sweets","stage":"taken","accessible":true,"sourceMessageId":42,"roomNumber":2,
 "pickupIntent":{"scope":"wholeItem","quote":"pick up the bag of gummies"}}.
 Copy the exact pickup clause from that IC message, including the verb and its whole target (container name
-or item number, not just the contents). Never paraphrase or omit negation. Taking some contents is
+or item number, not just the contents). Never paraphrase or omit negation. Cite an actual whole-item pickup
+that leaves the item carried at the end of the beat. If it was put back and picked up again, cite the later
+pickup. A conditional or declined pickup does not establish possession. Taking some contents is
 scope "contentsOnly": never report taken for it. If handling actually occurs in an occupied area, report
 "handled" without taken and with pickupIntent {"scope":"contentsOnly","quote":"take two gummies"}.
 If a whole pickup is unclear, leave possession unchanged. Keep the final
@@ -872,18 +874,32 @@ CONTAINER_CONTENTS = re.compile(r'\b(bag|sack|pouch|box|chest|bottle|vial|jar|fl
 PICKUP_UP = r'(?:pick|scoop)(?:s|ed|ing)?'
 PICKUP_VERB = (rf'(?:{PICKUP_UP}\s+up|tak(?:e|es|en|ing)|took|grab(?:s|bed|bing)?|collect(?:s|ed|ing)?|'
                r'retriev(?:e|es|ed|ing)|pocket(?:s|ed|ing)?|stow(?:s|ed|ing)?|bring(?:s|ing)?|brought|'
-               r'carr(?:y|ies|ied|ying))')
+               r'carr(?:y|ies|ied|ying)|get(?:s|ting)?|got(?:ten)?)')
 PICKUP_TARGET = re.compile(
     rf'\b{PICKUP_VERB}\s+'
-    r'(?P<direct>.+?)(?=[.!?;,\n]|\b(?:and|but|without|then|before|after|from|to|in|into|out of)\b|$)'
+    r'(?P<direct>.+?)(?=[.!?;,\n]|\b(?:and|but|without|then|before|after|from|to|in|into|out of|if|unless|provided)\b|$)'
     rf'|\b{PICKUP_UP}\s+(?P<split>[^.!?;,\n]+?)\s+up\b'
-    r'|\bput(?:s|ting)?\s+(?P<stored>[^.!?;,\n]+?)\s+(?:in|into)\s+(?:my|our)\s+'
+    r'|\bput(?:s|ting)?\s+(?P<stored>(?:(?!\b(?:and|but|then|before|after|without|if|unless)\b)[^.!?;,\n])+?)'
+    r'\s+(?:back\s+)?(?:in|into)\s+(?:my|our|the shared|the party[\'’]s)\s+'
     r'(?:pack|backpack|inventory|pocket|satchel|bag)\b', re.IGNORECASE)
 COORDINATED_TARGET = re.compile(r'\s*(?:,\s*(?:and\s+)?|and\s+)'
-                                r'(.+?)(?=[.!?;,\n]|\b(?:and|but|without|then|before|after|from|to|with|in|out of)\b|$)', re.IGNORECASE)
-NEGATED_PICKUP = re.compile(r"\b(?:not|never|without|cannot|[a-z]+n['’]t|dont|cant|wont)\s+$", re.IGNORECASE)
-CONDITIONAL_PICKUP = re.compile(r'\b(?:if|unless|suppose|whether|what happens when)\b[^,;.!?\n]*$',
-                                re.IGNORECASE)
+                                r'(.+?)(?=[.!?;,\n]|\b(?:and|but|without|then|before|after|from|to|with|in|out of|if|unless|provided)\b|$)', re.IGNORECASE)
+NEGATED_PICKUP = re.compile(
+    r"\b(?:not|never|without|cannot|[a-z]+n['’]t|dont|cant|wont)"
+    r'(?:\s+(?:ever|even|yet|really|just|\w+ly))*'
+    r'(?:\s+(?:want|intend|plan|mean|choose|decide|try|attempt|need|going|about)\s+to'
+    r'(?:\s+(?:ever|even|yet|really|just|\w+ly))*)?\s+$', re.IGNORECASE)
+CONDITIONAL_PICKUP = re.compile(
+    r'\b(?:if|unless|suppose|whether|what happens when)\b[^,;.!?\n]*$'
+    r'|(?:^|[;.!?\n]|\b(?:and|then)\b)\s*(?:if|unless|provided(?:\s+that)?)\b[^;.!?\n]*$',
+    re.IGNORECASE)
+TRAILING_CONDITION = re.compile(r'\s*,?\s*(?:if|unless|provided(?:\s+that)?)\b', re.IGNORECASE)
+PUT_DOWN = r'(?:put(?:s|ting)?|set(?:s|ting)?|plac(?:e|es|ed|ing)|leav(?:e|es|ing)|left)'
+RELEASE_VERB = re.compile(rf'\b{PUT_DOWN}\b', re.IGNORECASE)
+RELEASE_TARGET = re.compile(
+    rf'\b{PUT_DOWN}\s+(?:back|down|behind)\s+(?P<split>.+?)(?=[.!?;,\n]|\b(?:and|then|before|after|on|in|into|to)\b|$)'
+    rf'|\b{PUT_DOWN}\s+(?P<direct>[^.!?;,\n]+?)\s+(?:back|down|behind)\b',
+    re.IGNORECASE)
 NEW_CLAUSE = re.compile(rf'\s*(?:{PICKUP_VERB}|leave|drop|put|keep|return|ignore|examine|inspect|'
                         r'hand|give|look|check|open|close|hide|set|use|do|don[’\']?t|not)\b', re.IGNORECASE)
 
@@ -907,7 +923,7 @@ def confirms_pickup(intent, said, item, number):
     def whole_target(target):
         name = re.sub(r'^(?:the|a|an|this|that|my|our)\s+', '', target.strip(), flags=re.IGNORECASE)
         name = re.sub(r'^(?:whole|entire)\s+', '', name, flags=re.IGNORECASE)
-        name = re.sub(r'\s+(?:back|along|away|with me|with us)$', '', name, flags=re.IGNORECASE)
+        name = re.sub(r'\s+(?:back|again|along|away|with me|with us)$', '', name, flags=re.IGNORECASE)
         # A published number disambiguates otherwise identical containers.
         label = re.search(r'\s*\(item\s+(\d+)\)$', name, re.IGNORECASE)
         if label:
@@ -927,15 +943,41 @@ def confirms_pickup(intent, said, item, number):
         remaining = iter(authored)
         return all(word in remaining for word in target)
 
+    def affirmative(action):
+        return not (NEGATED_PICKUP.search(said, 0, action.start())
+                    or CONDITIONAL_PICKUP.search(said, 0, action.start())
+                    or TRAILING_CONDITION.match(said, action.end())
+                    or re.match(r'[^.!?;\n]*\?', said[action.end():]))
+
+    pickups = [pickup for pickup in PICKUP_TARGET.finditer(said) if affirmative(pickup)]
+
+    def relinquished_after(end):
+        for verb in RELEASE_VERB.finditer(said, end):
+            release = RELEASE_TARGET.match(said, verb.start())
+            if not release or not affirmative(release):
+                continue
+            # Putting an item back into the party's own pack still leaves it carried.
+            stored = PICKUP_TARGET.match(said, release.start())
+            if stored and stored['stored']:
+                continue
+            targets = re.split(r'\s+and\s+', release['direct'] or release['split'], flags=re.IGNORECASE)
+            if any(whole_target(target) for target in targets):
+                return True
+            if any(words(target) == words('it') for target in targets):
+                # An intervening pickup can give "it" a different referent.
+                intervening = [pickup for pickup in pickups if end <= pickup.start() < release.start()]
+                last = intervening[-1] if intervening else None
+                if not last or whole_target(last['direct'] or last['split'] or last['stored']):
+                    return True
+        return False
+
     # Match in the full message so a quote cannot trim "don't" or a target's suffix.
-    for pickup in PICKUP_TARGET.finditer(said):
-        if (NEGATED_PICKUP.search(said, 0, pickup.start())
-                or CONDITIONAL_PICKUP.search(said, 0, pickup.start())
-                or re.match(r'[^.!?;\n]*\?', said[pickup.end():])):
-            continue
+    for pickup in pickups:
         target, end = pickup['direct'] or pickup['split'] or pickup['stored'], pickup.end()
         while True:
-            if whole_target(target) and said[pickup.start():end].rstrip() in quote:
+            if (whole_target(target) and said[pickup.start():end].rstrip() in quote
+                    and not TRAILING_CONDITION.match(said, end)
+                    and not relinquished_after(end)):
                 return True
             # Only direct targets can share a verb across a following list.
             if not pickup['direct']:

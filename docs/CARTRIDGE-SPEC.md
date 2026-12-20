@@ -261,7 +261,9 @@ room. Both `taken` and `handled` with `taken:true` require a current IC
 The quote must be a verbatim excerpt of that contribution including the pickup
 verb and target. TableForge checks the original wording for an affirmative pickup
 of the tracked item, its container, or its published item number. Missing or
-invalid evidence leaves the item in place. Taking contents alone never transfers
+invalid evidence leaves the item in place. An item put back after the quoted pickup
+does not transfer to the party; a later pickup must cite the later action. Conditional
+and declined pickups do not establish possession. Taking contents alone never transfers
 the container. In an occupied area, handling without a transfer may include
 `{"scope":"contentsOnly","quote":"take two gummies"}` as `pickupIntent`.
 Ordinary local pickups and combat reports may omit intent. The intent is

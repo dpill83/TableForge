@@ -414,9 +414,9 @@ There is space to rest here.
         self.assertEqual(moved['lootJournal'][0]['status'], 'Handled')
         self.assertNotIn('gummies', treasure.recorded(moved['events'])[3])
 
-        message = send(shar, 'I go back to Area 1 to pick up the bag of gummies, then return to the hall.')
+        message = send(shar, 'I go back to Area 1 to get the bag of gummies, then return to the hall.')
         returned = advance([action('gummies', 'taken', message, roomNumber=1,
-                                   pickupIntent=whole('pick up the bag of gummies'))],
+                                   pickupIntent=whole('get the bag of gummies'))],
                            'Sharghruuk retrieves the bag and returns to Caravaggio in the pillared hall.')
         self.assertEqual(returned['save']['location'], 7)
         self.assertIn('Carried by the party', returned['messages'][-1]['body'])
@@ -477,9 +477,31 @@ There is space to rest here.
                                                       texts={5: 'I take the bag.'}), [])
             for declaration in ("don't take the bag", 'take the bag straps', 'take the bagel',
                                 "I won't take the bag", 'Can I take the bag?',
-                                'If I take the bag, will they notice?', 'take the bag (item 2)'):
+                                'If I take the bag, will they notice?', 'take the bag (item 2)',
+                                'I do not ever take the bag.', "I don't actually take the bag.",
+                                'I do not intend to take the bag.', "I'm not going to take the bag.",
+                                'If the others agree, I take the bag.',
+                                'I take the bag, if the others agree.', 'I take the bag if the others agree.',
+                                'I take the bag and put it back.', 'I take the bag and put it back on the table.',
+                                'I take the bag and put back the bag, then head back.',
+                                'I take the bag then set the bag down.', 'I take the bag and leave it behind.',
+                                'I take the bag (item 1), then take the bag and put it back.',
+                                'I take the bag, put the dagger in the chest and put the bag back.',
+                                'I take the bag and put the dagger and the bag back.',
+                                'I take the bag, put it back on the table and put the dagger in my pack.',
+                                'I take the bag, put it back, then get the bag again.'):
                 self.assertEqual(treasure.resolve([dict(record, pickupIntent=whole('take the bag'))],
                                                   items, prior, {7}, {5: 'shar'}, texts={5: declaration}), [])
+            for declaration, quote in (
+                ('I do not ever get the bag.', 'get the bag'),
+                ('I take two gummies and the bag, if the others agree.', 'take two gummies and the bag'),
+            ):
+                self.assertEqual(treasure.resolve([dict(record, pickupIntent=whole(quote))],
+                                                  items, prior, {7}, {5: 'shar'}, texts={5: declaration}), [])
+            result = treasure.resolve([dict(record, pickupIntent=whole('get the bag again'))],
+                                      items, prior, {7}, {5: 'shar'},
+                                      texts={5: 'I take the bag, put it back, then get the bag again.'})
+            self.assertEqual(result[-1]['key'], 'taken')
             for declaration in ('take a dozen gummies', 'take the gummies', 'take two of the gummies', 'take 2 gummies', 'grab some of the gummies',
                                 'take two of the gummies in the bag', 'take two gummies, then pocket item 2',
                                 'take two gummies and leave the bag', 'take two gummies and the bag stays behind',
@@ -512,7 +534,12 @@ There is space to rest here.
                                 'take two gummies then retrieved the paper bag', 'take a bag of gummies',
                                 'take two from the bag and then pocket the bag', 'take just two gummies and the bag',
                                 'take the whole bag', 'take the entire paper bag with me',
-                                'pick up the bag (item 1)', 'put the bag into my backpack'):
+                                'pick up the bag (item 1)', 'put the bag into my backpack',
+                                'get the bag and return', 'get item 1 and return', 'return after getting the bag',
+                                'take the bag and do not put it back', 'take the bag and put it back into my backpack',
+                                'take the bag and put it back into the shared bag',
+                                'take the bag then get the dagger and put it back',
+                                'take the bag, put it back, then get the bag again'):
                 with self.subTest(record=record, declaration=declaration):
                     result = treasure.resolve([dict(record, pickupIntent=whole(declaration))],
                                               items, prior, {7}, {5: 'shar'},
