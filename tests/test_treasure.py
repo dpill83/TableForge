@@ -545,10 +545,13 @@ There is space to rest here.
                                       items, prior, {7}, {5: 'shar'},
                                       texts={5: 'I take the bag, put it back, then get the bag again.'})
             self.assertEqual(result[-1]['key'], 'taken')
-            result = treasure.resolve([dict(record, pickupIntent=whole('get the bag'))],
-                                      items, prior, {7}, {5: 'shar'},
-                                      texts={5: 'I do not take the bag or grab the dagger, but get the bag.'})
-            self.assertEqual(result[-1]['key'], 'taken')
+            for declaration in ('I do not take the bag or grab the dagger, but get the bag.',
+                                'I do not take the dagger, but smile and get the bag.',
+                                'I do not take the dagger, then look around and get the bag.',
+                                'I might take the dagger, however I smile and get the bag.'):
+                result = treasure.resolve([dict(record, pickupIntent=whole('get the bag'))],
+                                          items, prior, {7}, {5: 'shar'}, texts={5: declaration})
+                self.assertEqual(result[-1]['key'], 'taken')
             for declaration in ('take a dozen gummies', 'take the gummies', 'take two of the gummies', 'take 2 gummies', 'grab some of the gummies',
                                 'take two of the gummies in the bag', 'take two gummies, then pocket item 2',
                                 'take two gummies and leave the bag', 'take two gummies and the bag stays behind',

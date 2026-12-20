@@ -901,8 +901,9 @@ NEGATED_PICKUP = re.compile(
     r'(?:\s+(?:ever|even|yet|really|(?!only\b)\w+ly))*'
     r'(?:\s+(?:(?:want|intend|plan|mean|choose|decide|try|attempt|need|going|about)\s+)?to'
     r'(?:\s+(?:ever|even|yet|really|(?!only\b)\w+ly))*)?\s+$', re.IGNORECASE)
-ACTION_COORDINATION = re.compile(r'[^.!?;\n]*\b(?:and|or|nor)\s+(?:(?:ever|even|also|\w+ly)\s+)*$',
-                                 re.IGNORECASE)
+ACTION_COORDINATION = re.compile(
+    r'(?:(?!\b(?:but|then|before|after|instead|rather|however|although|though|yet|nevertheless|otherwise)\b)[^.!?;\n])*'
+    r'\b(?:and|or|nor)\s+(?:(?:ever|even|also|\w+ly)\s+)*$', re.IGNORECASE)
 SPECULATIVE_VERB = (r'(?:might|may|could|would|maybe|perhaps|possibly|consider(?:s|ed|ing)?|'
                     r'think(?:s|ing)?\s+(?:about|of)|thought\s+(?:about|of))')
 SPECULATIVE_PICKUP = re.compile(rf'\b{SPECULATIVE_VERB}\s+(?:(?:I|we|you|he|she|they)\s+)?'
