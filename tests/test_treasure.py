@@ -677,3 +677,134 @@ There is space to rest here.
 
 if __name__ == '__main__':
     unittest.main()
+
+
+GUMMIES = item('gummies', 4, 'Paper bag of gummies', 'Sticky sweets in a crumpled paper bag.', 'Gummies of Mending',
+               'Eat one to regain 2d4 hit points.', consumable=True, rarity='uncommon')
+
+
+class LootCorrectionTest(unittest.TestCase):
+    """A Pilot fixes where a discovered numbered item is, citing chat, without rewriting earlier records."""
+    setUp = test_flow.FlowTest.setUp
+    tearDown = test_flow.FlowTest.tearDown
+    api = test_flow.FlowTest.api
+    api_error = test_flow.FlowTest.api_error
+    cartridge_zip = test_flow.FlowTest.cartridge_zip
+    focused_save = test_flow.FlowTest.focused_save
+
+    def advance(self, path, player, records, contribution, area):
+        sent = self.api(path + '/messages', {'playerId': player, 'text': contribution})
+        records = [{**record, 'sourceMessageId': sent['messages'][-1]['id'], 'accessible': True}
+                   for record in records]
+        reply = marker(records, 'The party gets on with it.\n\nWhat do you do next?', area)
+        with patch('ai.current_provider', return_value=test_flow.FakeProvider(reply)):
+            return self.api(path + '/advance', {'playerId': player, 'override': True})
+
+    def row(self, state, item_id):
+        return next(row for row in state['lootJournal'] if row['id'] == item_id)
+
+    def correct(self, path, player, state, item_id, place, **extra):
+        payload = {'playerId': player, 'pilot': True, 'itemId': item_id, 'place': place,
+                   'sourceMessageId': state['messages'][-1]['id'], 'revision': self.row(state, item_id)['revision'],
+                   **extra}
+        return self.api(path + '/loot-correction', payload)
+
+    def refusals(self, path, player):
+        report = self.api(path + f'/context?pilot=true&playerId={player}')['report']
+        return report, [entry['reason'] for entry in report['rejectedReveals']['rejected']]
+
+    def test_pilot_corrects_where_an_item_is_and_later_records_follow_it(self):
+        save_id, player = self.focused_save(MODULE, {'rooms': [
+            {'roomNumber': 2, 'beat': 'entrance',
+             'treasure': [i['identifiedName'] for i in (DAGGER, SPEAR, WRAPS, ARMOR, GUMMIES)]},
+            {'roomNumber': 4, 'treasure': []},
+        ], 'treasureItems': [DAGGER, SPEAR, WRAPS, ARMOR, GUMMIES]})
+        path = f'/api/saves/{save_id}'
+        self.api(path + '/location', {'playerId': player, 'location': 2})
+        state = self.advance(path, player, [reveal('dagger', 'seen'), reveal('gummies', 'seen'),
+                                            reveal('dagger', 'handled', taken=True), reveal('gummies', 'handled')],
+                             'I pocket the dagger and poke the bag of gummies.', 2)
+        loot_events = [e for e in state['events'] if e['kind'] == treasure.EVENT]
+        self.assertEqual(self.row(state, 'gummies')['status'], 'Handled')
+
+        # Only Pilot Mode may correct, only a discovered item, and only against the record the Pilot saw.
+        base = {'playerId': player, 'itemId': 'gummies', 'place': 'carried',
+                'sourceMessageId': state['messages'][-1]['id'], 'revision': self.row(state, 'gummies')['revision']}
+        self.assertIn('Enable Pilot Mode', self.api_error(path + '/loot-correction', base)['error'])
+        self.assertIn('discovered', self.api_error(path + '/loot-correction',
+                                                   {**base, 'pilot': True, 'itemId': 'spear'})['error'])
+        stale = self.api_error(path + '/loot-correction', {**base, 'pilot': True, 'revision': 0})
+        self.assertEqual(stale['code'], 'loot_correction_conflict')
+        self.assertIn('area', self.api_error(path + '/loot-correction', {**base, 'pilot': True, 'place': 9})['error'])
+        self.assertIn('message', self.api_error(path + '/loot-correction',
+                                                {**base, 'pilot': True, 'sourceMessageId': 99999})['error'])
+        self.assertIn('already', self.api_error(path + '/loot-correction',
+                                                {**base, 'pilot': True, 'itemId': 'dagger',
+                                                 'revision': self.row(state, 'dagger')['revision']})['error'])
+
+        # The round trip TableForge missed: the bag went with the party. Carried lets it be used in Area 4.
+        beat = state['save']['beat']
+        state = self.correct(path, player, state, 'gummies', 'carried')
+        row = self.row(state, 'gummies')
+        self.assertEqual(row['status'], 'Handled')
+        correction = row['details'][-1]
+        self.assertIn('Location corrected by a Pilot: carried by the party', correction['text'])
+        self.assertEqual(correction['correction']['playerId'], player)
+        self.assertEqual(correction['messageId'], state['messages'][-1]['id'])
+        self.assertEqual(state['save']['beat'], beat)
+        self.assertEqual([e for e in state['events'] if e['kind'] == treasure.EVENT], loot_events)
+        self.api(path + '/location', {'playerId': player, 'location': 4})
+        state = self.advance(path, player, [reveal('gummies', 'consumed')], 'I eat a gummy.', 4)
+        self.assertEqual(self.row(state, 'gummies')['status'], 'Consumed')
+        self.assertIn('used up', self.api_error(path + '/loot-correction', {
+            **base, 'pilot': True, 'revision': self.row(state, 'gummies')['revision']})['error'])
+
+        # Left in Area 2: using the dagger in Area 4 is refused.
+        state = self.correct(path, player, state, 'dagger', 2)
+        self.assertEqual(self.row(state, 'dagger')['status'], 'Left behind')
+        self.advance(path, player, [reveal('dagger', 'observed', observation='It glints.')], 'I check the dagger.', 4)
+        _, reasons = self.refusals(path, player)
+        self.assertIn('the item was left in another area and the party has not taken it', reasons)
+
+        # That was the wrong item: a second correction puts it back, and the history keeps both.
+        state = self.correct(path, player, state, 'dagger', 'carried')
+        self.assertEqual(self.row(state, 'dagger')['status'], 'Handled')
+        state = self.advance(path, player, [reveal('dagger', 'observed', observation='It glints.')],
+                             'I check the dagger again.', 4)
+        self.assertIn('It glints.', self.row(state, 'dagger')['details'][-1]['text'])
+        corrections = [json.loads(e['body']) for e in state['events'] if e['kind'] == treasure.CORRECTION_EVENT]
+        self.assertEqual([(c['itemId'], c['place'], c['key']) for c in corrections],
+                         [('gummies', 'carried', 'corrected'), ('dagger', 2, 'corrected'),
+                          ('dagger', 'carried', 'corrected-2')])
+        report, _ = self.refusals(path, player)
+        self.assertEqual([c['place'] for c in report['lootCorrections']], ['carried', 2, 'carried'])
+        self.assertTrue(all(c['playerId'] == player and c['citedText'] for c in report['lootCorrections']))
+        # The AI-DM learns where the item is from the published fact, not from narration.
+        context = ai.build_context(self.api(path), self.path)
+        self.assertIn('carried by the party', str(context['learnedLoot']['dagger']))
+        self.assertFalse(any('Location corrected' in (m['body'] or '') for m in state['messages']))
+
+
+class CorrectionJournalTest(unittest.TestCase):
+    def test_undoing_a_correction_restores_the_status_held_before_it(self):
+        def loot(*reveals):
+            return {'kind': treasure.EVENT, 'body': json.dumps({'messageId': 1, 'reveals': [
+                {'itemId': 'cloak', 'key': key, 'text': f'Cloak. {key}.', **extra} for key, extra in reveals]})}
+
+        def corrected(key, place):
+            return {'kind': treasure.CORRECTION_EVENT, 'body': json.dumps({
+                'itemId': 'cloak', 'key': key, 'text': f'Cloak. {place}.', 'place': place, 'sourceMessageId': 1})}
+
+        held = [loot(('seen', {}), ('handled', {}), ('identified', {'identification': {'name': 'Cloak of Elvenkind'}}),
+                     ('attuned', {'attunedBy': 'p1'}))]
+        status = lambda events: treasure.journal(events)[0]['status']
+        self.assertEqual(status(held), 'Attuned')
+        mistaken = held + [corrected('corrected', 2)]
+        self.assertEqual(status(mistaken), 'Left behind')
+        undone = mistaken + [corrected('corrected-2', 'carried')]
+        self.assertEqual(status(undone), 'Attuned')
+        self.assertEqual(treasure.recorded(undone)[0], {'cloak': 'p1'})
+        # A drop the AI-DM recorded really ends attunement, so a correction brings back only the identity.
+        dropped = held + [loot(('dropped', {'room': 2})), corrected('corrected', 'carried')]
+        self.assertEqual(status(dropped), 'Identified')
+        self.assertEqual(treasure.recorded(dropped)[0], {})

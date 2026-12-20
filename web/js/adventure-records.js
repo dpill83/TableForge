@@ -33,16 +33,36 @@
         search:`${location} ${details} ${quantity}`};
     }),
   ];
-  const renderLootItem=(item,esc)=>{
+  // A Pilot's location correction cites its own message; narration sources list only the AI-DM's records.
+  const correctionMeta=(detail,esc)=>{
+    const {correction}=detail,who=correction.playerName||correction.character||'a player';
+    return `<div class="muted note-meta loot-correction-meta">Corrected by ${esc(who)}${correction.character&&correction.playerName?
+      ` (${esc(correction.character)})`:''}${detail.messageId?` · <button class="btn small" type="button" data-source="message-${esc(detail.messageId)}">View cited message</button>`:''}</div>`;
+  };
+  const renderLootItem=(item,esc,{pilot=false}={})=>{
     const details=item.identifiedName?item.details:item.details.slice(1);
-    const sources=[...new Set(item.details.map(detail=>detail.messageId).filter(Boolean))];
-    return `<article class="note-card adventure-record">
-      <strong>${esc(lootTitle(item))}</strong><p class="record-status">${esc(item.status)}</p>
-      ${details.map(detail=>`<p class="record-details">${esc(detail.text)}</p>`).join('')}
+    const sources=[...new Set(item.details.filter(detail=>!detail.correction).map(detail=>detail.messageId).filter(Boolean))];
+    return `<article class="note-card adventure-record" data-loot-item="${esc(item.id??'')}">
+      <div class="row"><strong>${esc(lootTitle(item))}</strong>${pilot&&item.status!=='Consumed'?`<span class="note-actions">
+        <button class="btn small" type="button" data-loot-correct>Correct location</button></span>`:''}</div>
+      <p class="record-status">${esc(item.status)}</p>
+      ${details.map(detail=>`<p class="record-details">${esc(detail.text)}</p>${detail.correction?correctionMeta(detail,esc):''}`).join('')}
       ${sources.length?`<details class="record-sources"><summary>Sources (${sources.length})</summary><ul>${sources.map((id,index)=>
         `<li><button class="btn small" type="button" data-source="message-${esc(id)}">${sources.length===1?'View narration':`Narration ${index+1}`}</button></li>`).join('')}</ul></details>`:''}
     </article>`;
   };
+  // Only where the item is can be corrected: carried, or left in one of the adventure's areas.
+  const correctionForm=(item,areas,messages,esc)=>`<form class="note-form record-editor loot-correction" data-loot-correction="${esc(item.id)}">
+    <h4>Correct location</h4>
+    <p class="muted">Adds a correction to this item's record. Earlier records stay; a mistake is fixed with another correction.</p>
+    <label>Location<select name="place" required><option value="">Choose…</option><option value="carried">Carried by the party</option>
+      ${areas.map(area=>`<option value="${esc(area.value)}">Left in ${esc(area.label)}</option>`).join('')}</select></label>
+    ${areas.length?'':'<p class="muted">Areas appear once Review Context has loaded the cartridge.</p>'}
+    <label>Supporting message<select name="source" required><option value="">Choose the message that shows it…</option>
+      ${messages.map(message=>`<option value="${esc(message.id)}">${esc(`${message.name||'Message'}: ${String(message.body||'').replace(/\s+/g,' ').slice(0,90)}`)}</option>`).join('')}</select></label>
+    <p class="record-error" role="alert"></p>
+    <div class="actions"><button class="btn" type="button" data-loot-correction-cancel>Cancel</button>
+    <button class="btn primary" type="submit">Save correction</button></div></form>`;
   const recordLabel=source=>{
     const kind=source.kind==='combat_outcome'?'Combat report':source.kind==='combat_correction'?'Combat correction':'Narration';
     const date=new Date(source.createdAt);
@@ -66,7 +86,7 @@
   };
 
   const mount=({panel,editor,progress,save,canEdit,canScan,send,viewSource,notify,esc,confirmAction,
-    renderNote,bindNotes,lootBrowser,onLootOpen})=>{
+    renderNote,bindNotes,lootBrowser,onLootOpen,canPilot=()=>false,areas=()=>[],correctLoot})=>{
     let active=null,listKey='',progressKey='',busy=false;
     let lastNotes=[];
     const entries=()=>save()?.adventureRecords?.entries||[];
@@ -183,7 +203,7 @@
       const list=lootBrowser.querySelector('[data-loot-list]');
       const detail=lootBrowser.querySelector('[data-loot-detail]');
       const overview=panel.querySelector('[data-loot-overview]');
-      let rows=[],selected='',detailMarkup='';
+      let rows=[],selected='',detailMarkup='',correcting=null;
       const renderList=()=>{
         const terms=normalize(search.value).split(' ');
         const filtered=rows.filter(row=>(!holder.value||row.holder===holder.value)&&
@@ -195,14 +215,49 @@
               <strong>${esc(row.name)}</strong><span>${esc([index===0?'Feels magical':row.status,row.holder].filter(Boolean).join(' · '))}</span></button>`).join('')}</section>`:'';
         }).join('')||(rows.length?'<p>No items match these filters.</p><button class="btn small" type="button" data-loot-clear>Clear filters</button>':`<p>${empty.loot}</p>`);
       };
+      const recentMessages=()=>(save()?.messages||[]).filter(message=>message.body).slice(-40).reverse();
+      const closeCorrection=()=>{correcting?.remove();correcting=null;};
+      const openCorrection=item=>{
+        closeCorrection();
+        detail.insertAdjacentHTML('beforeend',correctionForm(item,areas().filter(area=>area.value!=null),recentMessages(),esc));
+        const form=correcting=detail.querySelector('[data-loot-correction]');
+        const errorText=form.querySelector('.record-error'),submit=form.querySelector('[type="submit"]');
+        form.querySelector('[data-loot-correction-cancel]').onclick=closeCorrection;
+        form.onsubmit=async event=>{
+          event.preventDefault();
+          const place=form.elements.namedItem('place').value,source=Number(form.elements.namedItem('source').value);
+          if(!place||!source){errorText.textContent='Choose a location and the message that supports it.';return;}
+          if(busy)return;
+          busy=true;submit.disabled=true;
+          try{
+            await correctLoot({itemId:item.id,place:place==='carried'?place:Number(place),sourceMessageId:source,revision:item.revision});
+            closeCorrection();refresh();
+          }catch(error){
+            if(!form.isConnected)return;
+            // A stale record is reviewed again before anything is corrected.
+            if(error.code==='loot_correction_conflict'){closeCorrection();notify(error);return;}
+            errorText.textContent=error.message;
+            submit.disabled=false;
+          }finally{busy=false;}
+        };
+        form.elements.namedItem('place').focus();
+      };
       const renderDetail=()=>{
         const row=rows.find(row=>row.key===selected);
-        const markup=row?(row.item?renderLootItem(row.item,esc):renderEntry(row.entry)):
+        const pilot=!!(canPilot()&&correctLoot);
+        const markup=row?(row.item?renderLootItem(row.item,esc,{pilot}):renderEntry(row.entry)):
           `<p>${selected?'This item is no longer in Loot.':'Select an item to see its details and sources.'}</p>`;
+        if(correcting&&(!pilot||correcting.dataset.lootCorrection!==row?.item?.id))closeCorrection();
         if(detailMarkup!==markup){
           detailMarkup=markup;
+          // An open correction form keeps its choices when the record around it refreshes.
+          const form=correcting;
           detail.innerHTML=markup;
+          if(form)detail.append(form);
           bindRecords(detail);
+          detail.querySelector('[data-loot-correct]')?.addEventListener('click',()=>{
+            if(!busy&&row?.item)openCorrection(row.item);
+          });
         }
       };
       const clearFilters=()=>{search.value='';holder.value='';renderList();};
@@ -212,6 +267,7 @@
           if(!confirmAction('Discard the unsaved correction?'))return;
           closeEditor();
         }
+        if(key!==selected)closeCorrection();
         selected=key;
         if(fromOverview){clearFilters();onLootOpen();}
         lootBrowser.classList.add('show-loot-detail');
@@ -260,7 +316,7 @@
       const loot=save()?.lootJournal||[];
       const matches=noteMatches(all,notes);
       const categories=Object.keys(empty).filter(category=>panel.querySelector(`[data-record-category="${category}"]`));
-      const key=JSON.stringify([all,loot,notes,canEdit()]);
+      const key=JSON.stringify([all,loot,notes,canEdit(),canPilot(),areas(),(save()?.messages||[]).length]);
       if(key!==listKey){
         listKey=key;
         for(const category of categories){
@@ -300,5 +356,5 @@
     return {refresh};
   };
 
-  return {mount,noteMatches,renderLootItem,lootRows};
+  return {mount,noteMatches,renderLootItem,lootRows,correctionForm};
 });
