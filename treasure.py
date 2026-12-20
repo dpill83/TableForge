@@ -952,10 +952,13 @@ def confirms_pickup(intent, said, item, number):
     if number is not None:
         names.add(words(f'item {number}'))
 
-    def whole_target(target):
+    def target_name(target):
         name = re.sub(r'^(?:the|a|an|this|that|my|our)\s+', '', target.strip(), flags=re.IGNORECASE)
         name = re.sub(r'^(?:whole|entire)\s+', '', name, flags=re.IGNORECASE)
-        name = re.sub(r'\s+(?:back|again|along|away|with me|with us)$', '', name, flags=re.IGNORECASE)
+        return re.sub(r'(?:\s+(?:back|again|along|away|with me|with us))+$', '', name, flags=re.IGNORECASE)
+
+    def whole_target(target):
+        name = target_name(target)
         # A published number disambiguates otherwise identical containers.
         label = re.search(r'\s*\(item\s+(\d+)\)$', name, re.IGNORECASE)
         if label:
@@ -1033,7 +1036,7 @@ def confirms_pickup(intent, said, item, number):
 
     def relinquished_after(start, end):
         group_start = start
-        group_targets = {words(target).strip() for position, action, target, _ in references
+        group_targets = {words(target_name(target)).strip() for position, action, target, _ in references
                          if action == start and position <= end}
         group_includes_item, group_is_plural = True, False
         previous_group_includes_item, previous_group_is_plural = False, False
@@ -1046,7 +1049,7 @@ def confirms_pickup(intent, said, item, number):
                 previous_group_is_plural = group_is_plural or len(group_targets) > 1
                 group_start, group_targets = action, set()
                 group_includes_item, group_is_plural = False, False
-            name = words(target).strip()
+            name = words(target_name(target)).strip()
             if re.fullmatch(r'(?:them|both(?: of them)?|all(?: of them)?)', name):
                 refers_to_item = previous_group_is_plural and previous_group_includes_item
                 group_is_plural = previous_group_is_plural
