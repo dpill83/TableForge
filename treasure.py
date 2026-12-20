@@ -875,13 +875,16 @@ PICKUP_UP = r'(?:pick|scoop)(?:s|ed|ing)?'
 PICKUP_VERB = (rf'(?:{PICKUP_UP}\s+up|tak(?:e|es|en|ing)|took|grab(?:s|bed|bing)?|collect(?:s|ed|ing)?|'
                r'retriev(?:e|es|ed|ing)|pocket(?:s|ed|ing)?|stow(?:s|ed|ing)?|bring(?:s|ing)?|brought|'
                r'carr(?:y|ies|ied|ying)|get(?:s|ting)?|got(?:ten)?)')
+PLACEMENT_VERB = r'(?:put(?:s|ting)?|set(?:s|ting)?|plac(?:e|es|ed|ing))'
+PARTY_STORAGE = (r"(?:my|our|the shared|the party(?:['’]s)?)\s+(?:[\w-]+\s+){0,2}"
+                 r'(?:pack|backpack|inventory|pocket|satchel|bag)\b')
+STORAGE_DESTINATION = re.compile(rf'\s*\b(?:in|into)\s+{PARTY_STORAGE}', re.IGNORECASE)
 PICKUP_TARGET = re.compile(
     rf'\b{PICKUP_VERB}\s+'
     r'(?P<direct>.+?)(?=[.!?;,\n]|\b(?:and|but|without|then|before|after|from|to|in|into|out of|if|unless|provided)\b|$)'
     rf'|\b{PICKUP_UP}\s+(?P<split>[^.!?;,\n]+?)\s+up\b'
-    r'|\bput(?:s|ting)?\s+(?P<stored>(?:(?!\b(?:and|but|then|before|after|without|if|unless)\b)[^.!?;,\n])+?)'
-    r'\s+(?:back\s+)?(?:in|into)\s+(?:my|our|the shared|the party[\'’]s)\s+'
-    r'(?:pack|backpack|inventory|pocket|satchel|bag)\b', re.IGNORECASE)
+    rf'|\b{PLACEMENT_VERB}\s+(?P<stored>(?:(?!\b(?:and|but|then|before|after|without|if|unless)\b)[^.!?;,\n])+?)'
+    rf'\s+(?:back\s+)?(?:in|into)\s+{PARTY_STORAGE}', re.IGNORECASE)
 COORDINATED_TARGET = re.compile(r'\s*(?:,\s*(?:and\s+)?|and\s+)'
                                 r'(.+?)(?=[.!?;,\n]|\b(?:and|but|without|then|before|after|from|to|with|in|out of|if|unless|provided)\b|$)', re.IGNORECASE)
 NEGATED_PICKUP = re.compile(
@@ -894,7 +897,7 @@ CONDITIONAL_PICKUP = re.compile(
     r'|(?:^|[;.!?\n]|\b(?:and|then)\b)\s*(?:if|unless|provided(?:\s+that)?)\b[^;.!?\n]*$',
     re.IGNORECASE)
 TRAILING_CONDITION = re.compile(r'\s*,?\s*(?:if|unless|provided(?:\s+that)?)\b', re.IGNORECASE)
-PUT_DOWN = r'(?:put(?:s|ting)?|set(?:s|ting)?|plac(?:e|es|ed|ing)|leav(?:e|es|ing)|left)'
+PUT_DOWN = rf'(?:{PLACEMENT_VERB}|leav(?:e|es|ing)|left)'
 RELEASE_VERB = re.compile(rf'\b{PUT_DOWN}\b', re.IGNORECASE)
 RELEASE_TARGET = re.compile(
     rf'\b{PUT_DOWN}\s+(?:back|down|behind)\s+(?P<split>.+?)(?=[.!?;,\n]|\b(?:and|then|before|after|on|in|into|to)\b|$)'
@@ -957,8 +960,7 @@ def confirms_pickup(intent, said, item, number):
             if not release or not affirmative(release):
                 continue
             # Putting an item back into the party's own pack still leaves it carried.
-            stored = PICKUP_TARGET.match(said, release.start())
-            if stored and stored['stored']:
+            if STORAGE_DESTINATION.match(said, release.end()):
                 continue
             targets = re.split(r'\s+and\s+', release['direct'] or release['split'], flags=re.IGNORECASE)
             if any(whole_target(target) for target in targets):

@@ -538,6 +538,11 @@ There is space to rest here.
                                 'get the bag and return', 'get item 1 and return', 'return after getting the bag',
                                 'take the bag and do not put it back', 'take the bag and put it back into my backpack',
                                 'take the bag and put it back into the shared bag',
+                                'take the bag and place it back in my backpack, then return to the hall',
+                                'take the bag and set it down into our pack',
+                                'take the bag and place it back in our shared backpack',
+                                'take the bag and place back the bag in my backpack',
+                                'place the bag in my backpack', 'set the bag in our pack',
                                 'take the bag then get the dagger and put it back',
                                 'take the bag, put it back, then get the bag again'):
                 with self.subTest(record=record, declaration=declaration):
