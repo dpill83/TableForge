@@ -884,7 +884,8 @@ PICKUP_TARGET = re.compile(
     rf'\b{PICKUP_VERB}\s+'
     r'(?P<direct>.+?)(?=[.!?;,\n]|\b(?:and|but|without|then|before|after|from|to|in|into|out of|if|unless|provided)\b|$)'
     rf'|\b{PICKUP_UP}\s+(?P<split>[^.!?;,\n]+?)\s+up\b'
-    rf'|\b{PLACEMENT_VERB}\s+(?P<stored>(?:(?!\b(?:and|but|then|before|after|without|if|unless)\b)[^.!?;,\n])+?)'
+    rf'|\b{PLACEMENT_VERB}\s+(?:{PLACEMENT_PARTICLE}\s+)?'
+    r'(?P<stored>(?:(?!\b(?:and|but|then|before|after|without|if|unless)\b)[^.!?;,\n])+?)'
     rf'\s+(?:{PLACEMENT_PARTICLE}\s+)?(?:in|into)\s+{PARTY_STORAGE}', re.IGNORECASE)
 COORDINATED_TARGET = re.compile(r'\s*(?:,\s*(?:and\s+)?|and\s+)'
                                 r'(.+?)(?=[.!?;,\n]|\b(?:and|but|without|then|before|after|from|to|with|on|onto|in|into|out of|if|unless|provided)\b|$)', re.IGNORECASE)
@@ -913,6 +914,9 @@ RELEASE_TARGET = re.compile(
     rf'\b{PUT_DOWN}\s+{RELEASE_PARTICLE}\s+(?P<split>.+?)(?=[.!?;,\n]|\b(?:and|then|before|after|on|in|into|to)\b|$)'
     rf'|\b{PUT_DOWN}\s+(?P<direct>(?:(?!{RELEASE_BOUNDARY})[^.!?;\n])+?)\s+{RELEASE_PARTICLE}\b',
     re.IGNORECASE)
+RELEASE_DESTINATION = re.compile(
+    rf'\s*\b(?:on|onto|in|into|at|to|under|beside|by|near|inside|outside|within|where)\b'
+    rf'(?:(?!{RELEASE_BOUNDARY})[^.!?;,\n])+', re.IGNORECASE)
 
 
 def confirms_pickup(intent, said, item, number):
@@ -989,8 +993,10 @@ def confirms_pickup(intent, said, item, number):
             targets = [(target, release.end()) for target in
                        re.split(r'\s*(?:,\s*(?:and\s+)?|\band\b)\s*', release['direct'], flags=re.IGNORECASE)]
         end = targets[-1][1]
+        destination = RELEASE_DESTINATION.match(said, end)
+        condition_end = destination.end() if destination else end
         # Putting an item back into the party's own pack still leaves it carried.
-        relinquished = (affirmative(release) and not TRAILING_CONDITION.match(said, end)
+        relinquished = (affirmative(release) and not TRAILING_CONDITION.match(said, condition_end)
                         and not STORAGE_DESTINATION.match(said, end))
         references.extend((target_end, target, relinquished) for target, target_end in targets)
     references.sort(key=lambda reference: reference[0])

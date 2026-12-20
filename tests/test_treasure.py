@@ -497,6 +497,8 @@ There is space to rest here.
                                 'I take the bag and put the dagger, the spear, and the bag back.',
                                 'I take the bag and put it in my backpack then leave it behind.',
                                 'I take the bag and put it in my backpack and leave it behind.',
+                                'I take the bag and put back the bag in my backpack, then leave it behind.',
+                                'I take the bag and set down the bag in our pack, then leave it behind.',
                                 'I take the bag and place it back in my backpack, then leave it behind.',
                                 'I take the bag and set it back into our pack, then leave it behind.',
                                 'I take the bag and I carefully put it back.',
@@ -579,7 +581,9 @@ There is space to rest here.
                                 'I take the bag. I promise not to put it back.',
                                 'I take the bag. I promise not ever to put it back.',
                                 'I take the bag. Instead of putting it back, I bring it with me.',
-                                'I take the bag. Rather than placing it back, I carry it with me.'):
+                                'I take the bag. Rather than placing it back, I carry it with me.',
+                                'I take the bag. I put it back on the table if the others object.',
+                                'I take the bag. I put back the bag on the table, unless the others agree.'):
                 result = treasure.resolve([dict(record, pickupIntent=whole('take the bag'))],
                                           items, prior, {7}, {5: 'shar'}, texts={5: declaration})
                 self.assertEqual(result[-1]['key'], 'taken')
