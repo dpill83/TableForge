@@ -465,7 +465,9 @@ There is space to rest here.
                                               rejected=refused, texts={5: f'I go back to Area 2 to {declaration}.'})
                     self.assertEqual(result, [])
                     self.assertEqual(len(refused), 1)
-            for declaration in ('pick up the bag of gummies', 'take two gummies and then pocket the bag'):
+            for declaration in ('pick up the bag of gummies', 'take two gummies and then pocket the bag',
+                                'take two gummies, then pick the bag up and return',
+                                'take two gummies, then scoop the bag up'):
                 with self.subTest(record=record, declaration=declaration):
                     result = treasure.resolve([record], items, prior, {7}, {5: 'shar'},
                                               texts={5: f'I go back to Area 2 to {declaration}.'})

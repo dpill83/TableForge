@@ -860,8 +860,10 @@ def refers_to(text, item, number, references):
 CONTAINER_CONTENTS = re.compile(r'\b(bag|sack|pouch|box|chest|bottle|vial|jar|flask|basket|case|packet|'
                                 r'crate|barrel|cask|tin|container|quiver|jug|bundle|pack)\s+of\s+(.+)',
                                 re.IGNORECASE)
-PICKUP_TARGET = re.compile(r'\b(?:pick up|take|grab|collect|retrieve|pocket|stow|scoop up|bring|carry|put)\s+'
-                           r'(.+?)(?=[.!?;,\n]|\b(?:and|then|before|after|from|to|in|into|out of)\b|$)', re.IGNORECASE)
+PICKUP_TARGET = re.compile(
+    r'\b(?:pick up|take|grab|collect|retrieve|pocket|stow|scoop up|bring|carry|put)\s+'
+    r'(?P<direct>.+?)(?=[.!?;,\n]|\b(?:and|then|before|after|from|to|in|into|out of)\b|$)'
+    r'|\b(?:pick|scoop)\s+(?P<split>[^.!?;,\n]+?)\s+up\b', re.IGNORECASE)
 PORTION = re.compile(r'^\s*(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|some|half|'
                      r'a few|a handful|a couple|a single|several)\b', re.IGNORECASE)
 
@@ -872,7 +874,7 @@ def takes_only_contents(said, item):
     if not container:
         return False
     container_word, contents = content_words(container[1]), content_words(container[2])
-    targets = [target[1] for target in PICKUP_TARGET.finditer(said)]
+    targets = [target['direct'] or target['split'] for target in PICKUP_TARGET.finditer(said)]
     if any(container_word & content_words(target) for target in targets):
         return False
     return any(PORTION.match(target) and contents & content_words(target) for target in targets)
