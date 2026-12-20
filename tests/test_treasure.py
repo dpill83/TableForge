@@ -524,6 +524,10 @@ There is space to rest here.
                 ('I take two gummies and the bag, if the others agree.', 'take two gummies and the bag'),
                 ('I take the bag and the dagger, if the others agree.', 'take the bag and the dagger'),
                 ('I take the dagger and the bag, then put it back on the table.', 'take the dagger and the bag'),
+                ('I take the bag and the dagger, then put them back.', 'take the bag and the dagger'),
+                ('I take the dagger and the bag, then put both back.', 'take the dagger and the bag'),
+                ('I take the bag, the dagger, and the spear, then leave all of them behind.',
+                 'take the bag, the dagger, and the spear'),
             ):
                 self.assertEqual(treasure.resolve([dict(record, pickupIntent=whole(quote))],
                                                   items, prior, {7}, {5: 'shar'}, texts={5: declaration}), [])
@@ -591,6 +595,8 @@ There is space to rest here.
                                 'take the bag then get the dagger and put it back',
                                 'take the bag and the dagger, then put it back on the table',
                                 'take the bag, the spear, and the dagger then put it back',
+                                'take the bag, then get the dagger and the spear and put them back',
+                                'take the bag and the dagger, then put them back in our pack',
                                 'take the bag and set the dagger down, then leave it behind',
                                 'take the bag, place the dagger back into my backpack, then leave it behind',
                                 'take the bag, put it back, then get the bag again'):

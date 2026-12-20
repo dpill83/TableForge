@@ -1005,7 +1005,7 @@ def confirms_pickup(intent, said, item, number):
         # Only direct pickup targets can share the verb across a following list.
         targets = (coordinated_targets(pickup['direct'], pickup.end()) if pickup['direct']
                    else [(pickup['split'] or pickup['stored'], pickup.end())])
-        references.extend((end, target, False) for target, end in targets)
+        references.extend((end, pickup.start(), target, False) for target, end in targets)
         if affirmative(pickup) and not TRAILING_CONDITION.match(said, targets[-1][1]):
             pickups.extend((pickup.start(), end, target) for target, end in targets)
 
@@ -1023,24 +1023,39 @@ def confirms_pickup(intent, said, item, number):
         # Putting an item back into the party's own pack still leaves it carried.
         relinquished = (affirmative(release) and not TRAILING_CONDITION.match(said, condition_end)
                         and not STORAGE_DESTINATION.match(said, end))
-        references.extend((target_end, target, relinquished) for target, target_end in targets)
+        references.extend((target_end, release.start(), target, relinquished) for target, target_end in targets)
     references.sort(key=lambda reference: reference[0])
 
-    def relinquished_after(end):
+    def relinquished_after(start, end):
+        group_start = start
+        group_targets = {words(target).strip() for position, action, target, _ in references
+                         if action == start and position <= end}
+        group_includes_item, group_is_plural = True, False
+        previous_group_includes_item, previous_group_is_plural = False, False
         refers_to_item = True
-        for position, target, relinquished in references:
+        for position, action, target, relinquished in references:
             if position <= end:
                 continue
-            # A named target of either action can change the referent of a subsequent "it".
-            if words(target) != words('it'):
+            if action != group_start:
+                previous_group_includes_item = group_includes_item
+                previous_group_is_plural = group_is_plural or len(group_targets) > 1
+                group_start, group_targets = action, set()
+                group_includes_item, group_is_plural = False, False
+            name = words(target).strip()
+            if re.fullmatch(r'(?:them|both(?: of them)?|all(?: of them)?)', name):
+                refers_to_item = previous_group_is_plural and previous_group_includes_item
+                group_is_plural = previous_group_is_plural
+            elif name != 'it':
                 refers_to_item = whole_target(target)
+            group_targets.add(name)
+            group_includes_item |= refers_to_item
             if relinquished and refers_to_item:
                 return True
         return False
 
     # Match in the full message so a quote cannot trim "don't" or a target's suffix.
     for start, end, target in pickups:
-        if whole_target(target) and said[start:end].rstrip() in quote and not relinquished_after(end):
+        if whole_target(target) and said[start:end].rstrip() in quote and not relinquished_after(start, end):
             return True
     return False
 
