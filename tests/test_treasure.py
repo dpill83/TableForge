@@ -510,6 +510,8 @@ There is space to rest here.
                                 'I take the bag and put it back inside our shared bag, then leave it behind.',
                                 'I take the bag and put it back in my pouch, then leave it behind.',
                                 'I take the bag and put it back in the pouch on the table.',
+                                'I take the bag and put it back on my shoulder, then leave it behind.',
+                                'I take the bag and set it down on my table.',
                                 'I take the bag. I will put it back.',
                                 'I take the bag, might put it back, then leave it behind.',
                                 'I take the bag, put it back, then get the bag again.'):
@@ -577,6 +579,9 @@ There is space to rest here.
                                 'take the bag and put it back inside my backpack, then return to the hall',
                                 'take the bag and put it back in my pouch',
                                 'take the bag and place it back in our saddlebags',
+                                'take the bag and put it back on my shoulder',
+                                'take the bag and place it back under my arm',
+                                'put the bag over my shoulder', 'put the bag back in my hand',
                                 'place the bag in my leather satchel', 'put the bag in our haversack',
                                 'put the bag inside my backpack', 'place the bag within our pack',
                                 'take the bag and put back the dagger and the bag in my backpack',

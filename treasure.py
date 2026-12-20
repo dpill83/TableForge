@@ -881,14 +881,18 @@ PARTY_STORAGE = (r"(?:my|our|the shared|the party(?:['’]s)?)\s+(?:[\w-]+\s+){0
                  rf'(?:{CONTAINER_NAME}|backpack|inventory|pocket|satchel|saddlebag|rucksack|knapsack|'
                  r'haversack|purse|wallet|holster|sheath|bandolier)s?\b')
 CONTAINMENT = r'(?:in|into|inside(?:\s+of)?|within)'
-STORAGE_DESTINATION = re.compile(rf'\s*\b{CONTAINMENT}\s+{PARTY_STORAGE}', re.IGNORECASE)
+ON_PERSON = (r'(?:on|onto|over|around|across|under|in|into|against)\s+(?:my|our)\s+(?:[\w-]+\s+){0,2}'
+             r'(?:shoulders?|back|hands?|arms?|wrists?|neck|chest|waist|hips?|belt|fingers?|head|body|person|'
+             r'feet|foot|ankles?|legs?)\b')
+CARRIED_DESTINATION = rf'(?:{CONTAINMENT}\s+{PARTY_STORAGE}|{ON_PERSON})'
+STORAGE_DESTINATION = re.compile(rf'\s*\b{CARRIED_DESTINATION}', re.IGNORECASE)
 PICKUP_TARGET = re.compile(
     rf'\b{PICKUP_VERB}\s+'
     r'(?P<direct>.+?)(?=[.!?;,\n]|\b(?:and|or|nor|but|without|then|before|after|from|to|in|into|inside|within|out of|if|unless|provided)\b|$)'
     rf'|\b{PICKUP_UP}\s+(?P<split>[^.!?;,\n]+?)\s+up\b'
     rf'|\b{PLACEMENT_VERB}\s+(?:{PLACEMENT_PARTICLE}\s+)?'
     r'(?P<stored>(?:(?!\b(?:and|or|nor|but|then|before|after|without|if|unless)\b)[^.!?;,\n])+?)'
-    rf'\s+(?:{PLACEMENT_PARTICLE}\s+)?{CONTAINMENT}\s+{PARTY_STORAGE}', re.IGNORECASE)
+    rf'\s+(?:{PLACEMENT_PARTICLE}\s+)?{CARRIED_DESTINATION}', re.IGNORECASE)
 COORDINATED_TARGET = re.compile(r'\s*(?:,\s*(?:and\s+)?|and\s+)'
                                 r'(.+?)(?=[.!?;,\n]|\b(?:and|or|nor|but|without|then|before|after|from|to|with|on|onto|in|into|inside|within|out of|if|unless|provided)\b|$)', re.IGNORECASE)
 NEGATED_PICKUP = re.compile(
@@ -923,7 +927,7 @@ RELEASE_TARGET = re.compile(
     rf'|\b{PUT_DOWN}\s+(?P<direct>(?:(?!{RELEASE_BOUNDARY})[^.!?;\n])+?)\s+{RELEASE_PARTICLE}\b',
     re.IGNORECASE)
 RELEASE_DESTINATION = re.compile(
-    rf'\s*\b(?:on|onto|in|into|at|to|under|beside|by|near|inside|outside|within|where)\b'
+    rf'\s*\b(?:on|onto|over|around|across|against|in|into|at|to|under|beside|by|near|inside|outside|within|where)\b'
     rf'(?:(?!{RELEASE_BOUNDARY})[^.!?;,\n])+', re.IGNORECASE)
 
 
