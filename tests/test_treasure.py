@@ -456,198 +456,6 @@ There is space to rest here.
         result = treasure.resolve([pickup], items, history, {7}, {5: 'shar'}, texts=said)
         self.assertEqual([entry['key'] for entry in result], ['handled', 'taken'])
 
-    def test_intermediate_room_pickup_cannot_take_container_when_only_contents_are_declared(self):
-        items = {'gummies': {**GUMMIES, 'catalogId': 'gummies'}}
-        seen = treasure.resolve([reveal('gummies', 'seen')], items, [], {2}, {})
-        self.assertEqual(seen[0]['number'], 1)
-        history = [{'kind': treasure.EVENT, 'body': json.dumps({'reveals': seen})}]
-        handled = treasure.resolve([action('gummies', 'handled', 4)], items, history, {2}, {4: 'shar'})
-        handled_history = history + [{'kind': treasure.EVENT, 'body': json.dumps({'reveals': handled})}]
-        for record, prior in ((action('gummies', 'handled', 5, taken=True, roomNumber=2), history),
-                              (action('gummies', 'taken', 5, roomNumber=2), handled_history)):
-            partial = dict(record, pickupIntent={'scope': 'contentsOnly', 'quote': 'take two gummies'})
-            self.assertEqual(treasure.resolve([partial], items, prior, {2}, {5: 'shar'},
-                                              texts={5: 'I take two gummies.'}), [])
-            for intent in (None, [], {}, {'scope': 'wholeItem'}, whole(42), whole(''),
-                           whole('grab the bag'), whole('the bag'), {'scope': 'contentsOnly', 'quote': 'take the bag'},
-                           {'scope': 'other', 'quote': 'take the bag'}):
-                with self.subTest(intent=intent, record=record):
-                    invalid = dict(record, pickupIntent=intent) if intent is not None else record
-                    self.assertEqual(treasure.resolve([invalid], items, prior, {7}, {5: 'shar'},
-                                                      texts={5: 'I take the bag.'}), [])
-            for declaration in ("don't take the bag", 'take the bag straps', 'take the bagel',
-                                "I won't take the bag", 'Can I take the bag?',
-                                'If I take the bag, will they notice?', 'take the bag (item 2)',
-                                'I do not ever take the bag.', "I don't actually take the bag.",
-                                'I do not intend to take the bag.', "I'm not going to take the bag.",
-                                'I promise not to take the bag.',
-                                'I might take the bag.', 'I could take the bag.', 'Maybe I take the bag.',
-                                'If the others agree, I take the bag.',
-                                'I take the bag, if the others agree.', 'I take the bag if the others agree.',
-                                'I take the bag and put it back.', 'I take the bag and put it back on the table.',
-                                'I take the bag and put back the bag, then head back.',
-                                'I take the bag then set the bag down.', 'I take the bag and leave it behind.',
-                                'I take the bag (item 1), then take the bag and put it back.',
-                                'I take the bag, put the dagger in the chest and put the bag back.',
-                                'I take the bag and put the dagger and the bag back.',
-                                'I take the bag, put it back on the table and put the dagger in my pack.',
-                                'I take the bag and set it back down on the table.',
-                                'I take the bag, set the dagger down, then leave the bag behind.',
-                                'I take the bag and put back the dagger and the bag.',
-                                'I take the bag and put back the dagger, the spear, and the bag.',
-                                'I take the bag and put the dagger, the spear, and the bag back.',
-                                'I take the bag and put it in my backpack then leave it behind.',
-                                'I take the bag and put it in my backpack and leave it behind.',
-                                'I take the bag and put back the bag in my backpack, then leave it behind.',
-                                'I take the bag and set down the bag in our pack, then leave it behind.',
-                                'I take the bag and place it back in my backpack, then leave it behind.',
-                                'I take the bag and set it back into our pack, then leave it behind.',
-                                'I take the bag and I carefully put it back.',
-                                'I take the bag and carefully place it back on the table.',
-                                'I take the bag and I set it back down in our pack, then I leave it behind.',
-                                'Instead of taking the bag, I leave it behind.',
-                                'I take the bag, do not put it back, but leave it behind.',
-                                'I take the bag and put it back inside our shared bag, then leave it behind.',
-                                'I take the bag and put it back in my pouch, then leave it behind.',
-                                'I take the bag and put it back in the pouch on the table.',
-                                'I take the bag and put it back on my shoulder, then leave it behind.',
-                                'I take the bag and set it down on my table.',
-                                'I take the bag and put it on the table, then return to the hall.',
-                                'I take the bag and place it in the chest.',
-                                'I take the bag and leave it in Area 2.',
-                                'I take the bag and drop it.', 'I take the bag and drop it on the floor.',
-                                'I take the bag and drop the dagger and the bag.',
-                                'I take the bag and drop the spear, the dagger, and the bag.',
-                                'I take the bag and carry it with me, then put it down on the table.',
-                                'I take the bag and bring it back, then leave it behind.',
-                                'I take the bag and carry it along with me, then set it down.',
-                                'I take the bag and bring it back again, then drop it.',
-                                'I take the bag. I will put it back.',
-                                'I take the bag, might put it back, then leave it behind.',
-                                'I take the bag, put it back, then get the bag again.'):
-                self.assertEqual(treasure.resolve([dict(record, pickupIntent=whole('take the bag'))],
-                                                  items, prior, {7}, {5: 'shar'}, texts={5: declaration}), [])
-            for declaration, quote in (
-                ('I do not ever get the bag.', 'get the bag'),
-                ('I do not take the bag or get the bag back.', 'get the bag back'),
-                ('I might take the dagger or get the bag.', 'get the bag'),
-                ('I take two gummies and the bag, if the others agree.', 'take two gummies and the bag'),
-                ('I take the bag and the dagger, if the others agree.', 'take the bag and the dagger'),
-                ('I take the dagger and the bag, then put it back on the table.', 'take the dagger and the bag'),
-                ('I take the bag and the dagger, then put them back.', 'take the bag and the dagger'),
-                ('I take the dagger and the bag, then put both back.', 'take the dagger and the bag'),
-                ('I take the bag, the dagger, and the spear, then leave all of them behind.',
-                 'take the bag, the dagger, and the spear'),
-            ):
-                self.assertEqual(treasure.resolve([dict(record, pickupIntent=whole(quote))],
-                                                  items, prior, {7}, {5: 'shar'}, texts={5: declaration}), [])
-            result = treasure.resolve([dict(record, pickupIntent=whole('get the bag again'))],
-                                      items, prior, {7}, {5: 'shar'},
-                                      texts={5: 'I take the bag, put it back, then get the bag again.'})
-            self.assertEqual(result[-1]['key'], 'taken')
-            for declaration in ('I do not take the bag or grab the dagger, but get the bag.',
-                                'I do not take the dagger, but smile and get the bag.',
-                                'I do not take the dagger, then look around and get the bag.',
-                                'I might take the dagger, however I smile and get the bag.'):
-                result = treasure.resolve([dict(record, pickupIntent=whole('get the bag'))],
-                                          items, prior, {7}, {5: 'shar'}, texts={5: declaration})
-                self.assertEqual(result[-1]['key'], 'taken')
-            for declaration in ('take a dozen gummies', 'take the gummies', 'take two of the gummies', 'take 2 gummies', 'grab some of the gummies',
-                                'take two of the gummies in the bag', 'take two gummies, then pocket item 2',
-                                'take two gummies and leave the bag', 'take two gummies and the bag stays behind',
-                                'grab two gummies before leaving the bag', 'return after taking two gummies',
-                                "take two gummies and don't take the bag", 'take two gummies and do not pocket the bag',
-                                'take two gummies and don’t take the bag', 'take two gummies without taking the bag',
-                                'take two gummies but leave the bag', 'take only two gummies', 'take just two gummies',
-                                'take a gummy', 'take the dagger and two gummies', 'take two from the bag',
-                                'take a handful out of item 1', 'take two gummies and put the bag back',
-                                'take two gummies and put the bag in the chest',
-                                'take two gummies and leave the dagger and the bag',
-                                'take the paper bag (item 2)'):
-                with self.subTest(record=record, declaration=declaration):
-                    refused = []
-                    result = treasure.resolve([dict(record, pickupIntent=whole(declaration))],
-                                              items, prior, {7}, {5: 'shar'},
-                                              rejected=refused, texts={5: f'I go back to Area 2 to {declaration}.'})
-                    self.assertEqual(result, [])
-                    self.assertEqual(len(refused), 1)
-            for declaration in ('pick up the bag of gummies', 'take two gummies and then pocket the bag',
-                                'take two gummies, then pick the bag up and return',
-                                'take two gummies, then scoop the bag up', 'take two gummies, then pocket item 1',
-                                'take two gummies and the bag, then return', 'take two gummies and item 1',
-                                'take two gummies and the dagger and the paper bag',
-                                'take two gummies, the dagger, and the bag',
-                                'take two gummies before picking up the bag',
-                                'take two gummies before picking the bag up',
-                                'take two gummies before pocketing item 1',
-                                'take two gummies before carrying the bag back',
-                                'take two gummies then retrieved the paper bag', 'take a bag of gummies',
-                                'take two from the bag and then pocket the bag', 'take just two gummies and the bag',
-                                'take the whole bag', 'take the entire paper bag with me',
-                                'pick up the bag (item 1)', 'put the bag into my backpack',
-                                'get the bag and return', 'get item 1 and return', 'return after getting the bag',
-                                'take the bag and do not put it back', 'take the bag and put it back into my backpack',
-                                'take the bag and put it back into the shared bag',
-                                'take the bag and place it back in my backpack, then return to the hall',
-                                'take the bag and I carefully place it back in my backpack',
-                                'take the bag and set it down into our pack',
-                                'take the bag and set it back down in our pack, then return to the hall',
-                                'take the bag and place it back in our shared backpack',
-                                'take the bag and put it back inside my backpack, then return to the hall',
-                                'take the bag and put it back in my pouch',
-                                'take the bag and place it back in our saddlebags',
-                                'take the bag and put it back on my shoulder',
-                                'take the bag and put it on my shoulder',
-                                'take the bag and place it in my pouch',
-                                'take the bag and drop it into our pack',
-                                'take the bag and drop the dagger and the spear',
-                                'take the bag and drop the dagger and the bag into our pack',
-                                'take the bag and carry it with me, then put the dagger down on the table',
-                                'take the bag and carry the dagger with me, then put it down on the table',
-                                'take the bag and place it back under my arm',
-                                'put the bag over my shoulder', 'put the bag back in my hand',
-                                'place the bag in my leather satchel', 'put the bag in our haversack',
-                                'put the bag inside my backpack', 'place the bag within our pack',
-                                'take the bag and put back the dagger and the bag in my backpack',
-                                'take the bag and place back the bag in my backpack',
-                                'place the bag in my backpack', 'set the bag in our pack',
-                                'set the bag back down into our pack',
-                                'take the bag then get the dagger and put it back',
-                                'take the bag and the dagger, then put it back on the table',
-                                'take the bag, the spear, and the dagger then put it back',
-                                'take the bag, then get the dagger and the spear and put them back',
-                                'take the bag and the dagger, then put them back in our pack',
-                                'take the bag and set the dagger down, then leave it behind',
-                                'take the bag and place the dagger on the table, then put it back',
-                                'take the bag, place the dagger back into my backpack, then leave it behind',
-                                'take the bag, put it back, then get the bag again'):
-                with self.subTest(record=record, declaration=declaration):
-                    result = treasure.resolve([dict(record, pickupIntent=whole(declaration))],
-                                              items, prior, {7}, {5: 'shar'},
-                                              texts={5: f'I go back to Area 2 to {declaration}.'})
-                    self.assertEqual(result[-1]['key'], 'taken')
-            for declaration in ('I not only take the bag but also grab the dagger.',
-                                'I do not just take the bag but also grab the dagger.',
-                                'I take the bag. I promise not to put it back.',
-                                'I take the bag. I promise not ever to put it back.',
-                                'I take the bag. Instead of putting it back, I bring it with me.',
-                                'I take the bag. Rather than placing it back, I carry it with me.',
-                                'I take the bag. I put it back on the table if the others object.',
-                                'I take the bag. I put back the bag on the table, unless the others agree.',
-                                'I take the bag and do not put it back or leave it behind.',
-                                'I take the bag and neither put it back nor leave it behind.',
-                                'I take the bag and do not put it back on the table or leave it behind.',
-                                'I take the bag. I might put it back later.',
-                                'I take the bag. I may put it back later.',
-                                'I take the bag. I could put it back.',
-                                'I take the bag. Maybe I set it down.',
-                                'I take the bag. I consider putting it back.',
-                                'I take the bag. I might put it back or leave it behind.',
-                                'I take the bag. I might put it back and leave it behind.'):
-                result = treasure.resolve([dict(record, pickupIntent=whole('take the bag'))],
-                                          items, prior, {7}, {5: 'shar'}, texts={5: declaration})
-                self.assertEqual(result[-1]['key'], 'taken')
-
     def test_same_character_can_identify_items_during_successive_rests_in_one_beat(self):
         save_id, player = self.focused_save(MODULE, {'rooms': [
             {'roomNumber': 2, 'treasure': ['Pick and Pocket', 'Blackthorn Spear']},
@@ -874,12 +682,290 @@ There is space to rest here.
                          len([m for m in started['messages'] if m['kind'] == 'ai']))
 
 
-if __name__ == '__main__':
-    unittest.main()
-
-
 GUMMIES = item('gummies', 4, 'Paper bag of gummies', 'Sticky sweets in a crumpled paper bag.', 'Gummies of Mending',
                'Eat one to regain 2d4 hit points.', consumable=True, rarity='uncommon')
+
+
+class PickupIntentTest(unittest.TestCase):
+    """Exercise the same evidence through both routes to party possession."""
+
+    def setUp(self):
+        items = {'gummies': {**GUMMIES, 'catalogId': 'gummies'}}
+        seen = treasure.resolve([reveal('gummies', 'seen')], items, [], {2}, {})
+        self.assertEqual(seen[0]['number'], 1)
+        history = [{'kind': treasure.EVENT, 'body': json.dumps({'reveals': seen})}]
+        handled = treasure.resolve([action('gummies', 'handled', 4)], items, history, {2}, {4: 'shar'})
+        handled_history = history + [{'kind': treasure.EVENT, 'body': json.dumps({'reveals': handled})}]
+        self.items = items
+        self.records = ((action('gummies', 'handled', 5, taken=True, roomNumber=2), history),
+                        (action('gummies', 'taken', 5, roomNumber=2), handled_history))
+
+    def check_pickup(self, declaration, quote, expected):
+        for record, prior in self.records:
+            with self.subTest(stage=record['stage'], declaration=declaration, quote=quote):
+                refused = []
+                result = treasure.resolve([dict(record, pickupIntent=whole(quote))], self.items, prior,
+                                          {7}, {5: 'shar'}, rejected=refused, texts={5: declaration})
+                if expected:
+                    self.assertEqual(refused, [])
+                    self.assertEqual(result[-1]['key'], 'taken')
+                else:
+                    self.assertEqual(result, [])
+                    self.assertEqual(len(refused), 1)
+
+    def test_intermediate_room_requires_valid_whole_item_intent(self):
+        for record, prior in self.records:
+            partial = dict(record, pickupIntent={'scope': 'contentsOnly', 'quote': 'take two gummies'})
+            self.assertEqual(treasure.resolve([partial], self.items, prior, {2}, {5: 'shar'},
+                                              texts={5: 'I take two gummies.'}), [])
+            for intent in (None, [], {}, {'scope': 'wholeItem'}, whole(42), whole(''),
+                           whole('grab the bag'), whole('the bag'), {'scope': 'contentsOnly', 'quote': 'take the bag'},
+                           {'scope': 'other', 'quote': 'take the bag'}):
+                with self.subTest(intent=intent, record=record):
+                    invalid = dict(record, pickupIntent=intent) if intent is not None else record
+                    self.assertEqual(treasure.resolve([invalid], self.items, prior, {7}, {5: 'shar'},
+                                                      texts={5: 'I take the bag.'}), [])
+
+    def test_intermediate_room_conditional_scope(self):
+        self.check_pickup('If the others agree, I take the dagger, but I definitely take the bag.',
+                          'take the bag', True)
+        self.check_pickup('If the others agree, I take the dagger and the bag.',
+                          'take the dagger and the bag', False)
+        self.check_pickup('I take the bag and put it back if the others object.',
+                          'take the bag', True)
+        self.check_pickup('I take the bag, but if the others object I put it back.',
+                          'take the bag', True)
+
+    def test_intermediate_room_reacquisition_requires_the_later_evidence(self):
+        self.check_pickup('I take the bag, put it back, then get the bag again.', 'get the bag again', True)
+        declaration = 'I take the bag. I put it back, then take the bag.'
+        self.check_pickup(declaration, 'I take the bag.', False)
+        self.check_pickup(declaration, 'then take the bag', True)
+
+    def test_intermediate_room_original_reports(self):
+        self.check_pickup('I go back to get the bag and return', 'get the bag', True)
+        self.check_pickup('I take the bag and put it back', 'take the bag', False)
+        self.check_pickup('I do not ever take the bag', 'take the bag', False)
+
+    def test_intermediate_room_object_lists_stop_at_new_actions(self):
+        self.check_pickup('I take the bag and return. I put it back.', 'take the bag', False)
+        self.check_pickup('I take two gummies and pick the bag up and put it back.', 'pick the bag up', False)
+        self.check_pickup('I take the bag, drop the dagger into my pack, then put it back.', 'take the bag', True)
+        declaration = 'I take two gummies and inspect the dagger and the bag.'
+        self.check_pickup(declaration, declaration, False)
+
+    def test_intermediate_room_declined_or_released(self):
+        for declaration in (
+            "don't take the bag",
+            'take the bag straps',
+            'take the bagel',
+            "I won't take the bag",
+            'Can I take the bag?',
+            'If I take the bag, will they notice?',
+            'take the bag (item 2)',
+            'I do not ever take the bag.',
+            "I don't actually take the bag.",
+            'I do not intend to take the bag.',
+            "I'm not going to take the bag.",
+            'I promise not to take the bag.',
+            'I might take the bag.',
+            'I could take the bag.',
+            'Maybe I take the bag.',
+            'If the others agree, I take the bag.',
+            'I take the bag, if the others agree.',
+            'I take the bag if the others agree.',
+            'I take the bag and put it back.',
+            'I take the bag and put it back on the table.',
+            'I take the bag and put back the bag, then head back.',
+            'I take the bag then set the bag down.',
+            'I take the bag and leave it behind.',
+            'I take the bag (item 1), then take the bag and put it back.',
+            'I take the bag, put the dagger in the chest and put the bag back.',
+            'I take the bag and put the dagger and the bag back.',
+            'I take the bag, put it back on the table and put the dagger in my pack.',
+            'I take the bag and set it back down on the table.',
+            'I take the bag, set the dagger down, then leave the bag behind.',
+            'I take the bag and put back the dagger and the bag.',
+            'I take the bag and put back the dagger, the spear, and the bag.',
+            'I take the bag and put the dagger, the spear, and the bag back.',
+            'I take the bag and put it in my backpack then leave it behind.',
+            'I take the bag and put it in my backpack and leave it behind.',
+            'I take the bag and put back the bag in my backpack, then leave it behind.',
+            'I take the bag and set down the bag in our pack, then leave it behind.',
+            'I take the bag and place it back in my backpack, then leave it behind.',
+            'I take the bag and set it back into our pack, then leave it behind.',
+            'I take the bag and I carefully put it back.',
+            'I take the bag and carefully place it back on the table.',
+            'I take the bag and I set it back down in our pack, then I leave it behind.',
+            'Instead of taking the bag, I leave it behind.',
+            'I take the bag, do not put it back, but leave it behind.',
+            'I take the bag and put it back inside our shared bag, then leave it behind.',
+            'I take the bag and put it back in my pouch, then leave it behind.',
+            'I take the bag and put it back in the pouch on the table.',
+            'I take the bag and put it back on my shoulder, then leave it behind.',
+            'I take the bag and set it down on my table.',
+            'I take the bag and put it on the table, then return to the hall.',
+            'I take the bag and place it in the chest.',
+            'I take the bag and leave it in Area 2.',
+            'I take the bag and drop it.',
+            'I take the bag and drop it on the floor.',
+            'I take the bag and drop the dagger and the bag.',
+            'I take the bag and drop the spear, the dagger, and the bag.',
+            'I take the bag and carry it with me, then put it down on the table.',
+            'I take the bag and bring it back, then leave it behind.',
+            'I take the bag and carry it along with me, then set it down.',
+            'I take the bag and bring it back again, then drop it.',
+            'I take the bag. I will put it back.',
+            'I take the bag, might put it back, then leave it behind.',
+            'I take the bag, put it back, then get the bag again.',
+        ):
+            self.check_pickup(declaration, 'take the bag', False)
+
+    def test_intermediate_room_coordinated_rejections(self):
+        for declaration, quote in (
+            ('I do not ever get the bag.', 'get the bag'),
+            ('I do not take the bag or get the bag back.', 'get the bag back'),
+            ('I might take the dagger or get the bag.', 'get the bag'),
+            ('I take two gummies and the bag, if the others agree.', 'take two gummies and the bag'),
+            ('I take the bag and the dagger, if the others agree.', 'take the bag and the dagger'),
+            ('I take the dagger and the bag, then put it back on the table.', 'take the dagger and the bag'),
+            ('I take the bag and the dagger, then put them back.', 'take the bag and the dagger'),
+            ('I take the dagger and the bag, then put both back.', 'take the dagger and the bag'),
+            ('I take the bag, the dagger, and the spear, then leave all of them behind.', 'take the bag, the dagger, and the spear'),
+        ):
+            self.check_pickup(declaration, quote, False)
+
+    def test_intermediate_room_independent_pickup(self):
+        for declaration in (
+            'I do not take the bag or grab the dagger, but get the bag.',
+            'I do not take the dagger, but smile and get the bag.',
+            'I do not take the dagger, then look around and get the bag.',
+            'I might take the dagger, however I smile and get the bag.',
+        ):
+            self.check_pickup(declaration, 'get the bag', True)
+
+    def test_intermediate_room_partial_contents(self):
+        for declaration in (
+            'take a dozen gummies',
+            'take the gummies',
+            'take two of the gummies',
+            'take 2 gummies',
+            'grab some of the gummies',
+            'take two of the gummies in the bag',
+            'take two gummies, then pocket item 2',
+            'take two gummies and leave the bag',
+            'take two gummies and the bag stays behind',
+            'grab two gummies before leaving the bag',
+            'return after taking two gummies',
+            "take two gummies and don't take the bag",
+            'take two gummies and do not pocket the bag',
+            'take two gummies and don’t take the bag',
+            'take two gummies without taking the bag',
+            'take two gummies but leave the bag',
+            'take only two gummies',
+            'take just two gummies',
+            'take a gummy',
+            'take the dagger and two gummies',
+            'take two from the bag',
+            'take a handful out of item 1',
+            'take two gummies and put the bag back',
+            'take two gummies and put the bag in the chest',
+            'take two gummies and leave the dagger and the bag',
+            'take the paper bag (item 2)',
+        ):
+            self.check_pickup(f'I go back to Area 2 to {declaration}.', declaration, False)
+
+    def test_intermediate_room_whole_item_and_storage(self):
+        for declaration in (
+            'pick up the bag of gummies',
+            'take two gummies and then pocket the bag',
+            'take two gummies, then pick the bag up and return',
+            'take two gummies, then scoop the bag up',
+            'take two gummies, then pocket item 1',
+            'take two gummies and the bag, then return',
+            'take two gummies and item 1',
+            'take two gummies and the dagger and the paper bag',
+            'take two gummies, the dagger, and the bag',
+            'take two gummies before picking up the bag',
+            'take two gummies before picking the bag up',
+            'take two gummies before pocketing item 1',
+            'take two gummies before carrying the bag back',
+            'take two gummies then retrieved the paper bag',
+            'take a bag of gummies',
+            'take two from the bag and then pocket the bag',
+            'take just two gummies and the bag',
+            'take the whole bag',
+            'take the entire paper bag with me',
+            'pick up the bag (item 1)',
+            'put the bag into my backpack',
+            'get the bag and return',
+            'get item 1 and return',
+            'return after getting the bag',
+            'take the bag and do not put it back',
+            'take the bag and put it back into my backpack',
+            'take the bag and put it back into the shared bag',
+            'take the bag and place it back in my backpack, then return to the hall',
+            'take the bag and I carefully place it back in my backpack',
+            'take the bag and set it down into our pack',
+            'take the bag and set it back down in our pack, then return to the hall',
+            'take the bag and place it back in our shared backpack',
+            'take the bag and put it back inside my backpack, then return to the hall',
+            'take the bag and put it back in my pouch',
+            'take the bag and place it back in our saddlebags',
+            'take the bag and put it back on my shoulder',
+            'take the bag and put it on my shoulder',
+            'take the bag and place it in my pouch',
+            'take the bag and drop it into our pack',
+            'take the bag and drop the dagger and the spear',
+            'take the bag and drop the dagger and the bag into our pack',
+            'take the bag and carry it with me, then put the dagger down on the table',
+            'take the bag and carry the dagger with me, then put it down on the table',
+            'take the bag and place it back under my arm',
+            'put the bag over my shoulder',
+            'put the bag back in my hand',
+            'place the bag in my leather satchel',
+            'put the bag in our haversack',
+            'put the bag inside my backpack',
+            'place the bag within our pack',
+            'take the bag and put back the dagger and the bag in my backpack',
+            'take the bag and place back the bag in my backpack',
+            'place the bag in my backpack',
+            'set the bag in our pack',
+            'set the bag back down into our pack',
+            'take the bag then get the dagger and put it back',
+            'take the bag and the dagger, then put it back on the table',
+            'take the bag, the spear, and the dagger then put it back',
+            'take the bag, then get the dagger and the spear and put them back',
+            'take the bag and the dagger, then put them back in our pack',
+            'take the bag and set the dagger down, then leave it behind',
+            'take the bag and place the dagger on the table, then put it back',
+            'take the bag, place the dagger back into my backpack, then leave it behind',
+            'take the bag, put it back, then get the bag again',
+        ):
+            self.check_pickup(f'I go back to Area 2 to {declaration}.', declaration, True)
+
+    def test_intermediate_room_unconfirmed_releases(self):
+        for declaration in (
+            'I not only take the bag but also grab the dagger.',
+            'I do not just take the bag but also grab the dagger.',
+            'I take the bag. I promise not to put it back.',
+            'I take the bag. I promise not ever to put it back.',
+            'I take the bag. Instead of putting it back, I bring it with me.',
+            'I take the bag. Rather than placing it back, I carry it with me.',
+            'I take the bag. I put it back on the table if the others object.',
+            'I take the bag. I put back the bag on the table, unless the others agree.',
+            'I take the bag and do not put it back or leave it behind.',
+            'I take the bag and neither put it back nor leave it behind.',
+            'I take the bag and do not put it back on the table or leave it behind.',
+            'I take the bag. I might put it back later.',
+            'I take the bag. I may put it back later.',
+            'I take the bag. I could put it back.',
+            'I take the bag. Maybe I set it down.',
+            'I take the bag. I consider putting it back.',
+            'I take the bag. I might put it back or leave it behind.',
+            'I take the bag. I might put it back and leave it behind.',
+        ):
+            self.check_pickup(declaration, 'take the bag', True)
 
 
 class LootCorrectionTest(unittest.TestCase):
@@ -1007,3 +1093,7 @@ class CorrectionJournalTest(unittest.TestCase):
         dropped = held + [loot(('dropped', {'room': 2})), corrected('corrected', 'carried')]
         self.assertEqual(status(dropped), 'Identified')
         self.assertEqual(treasure.recorded(dropped)[0], {})
+
+
+if __name__ == '__main__':
+    unittest.main()
