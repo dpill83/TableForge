@@ -365,6 +365,90 @@ class TreasureFlowTest(unittest.TestCase):
                                    items, history, {2}, {2: 'player'})
         self.assertEqual([r['key'] for r in results], ['secret-curse'])
 
+    def test_round_trip_pickup_publishes_before_short_rest_in_return_area(self):
+        module = """# A round trip
+## Areas
+### Area 1: Bread Tables *(entrance)*
+A bag of fish-shaped gummies sits on the table.
+### Area 7: Pillared Hall
+There is space to rest here.
+"""
+        gummies = item('gummies', 0, 'Bag of fish-shaped gummies', 'A small cloth bag.', 'Swimming Sweets',
+                       'Eating one gives you a swimming speed for 1 hour.', roomNumber=1)
+        run_data = {'rooms': [
+            {'roomNumber': 1, 'beat': 'entrance', 'connectsTo': [7], 'treasure': ['Swimming Sweets']},
+            {'roomNumber': 7, 'connectsTo': [1]},
+        ], 'treasureItems': [gummies]}
+        cartridge = self.cartridge_zip({
+            'manifest.json': json.dumps({'format': 'tableforge-adventure', 'formatVersion': 1,
+                                         'title': 'A round trip', 'resources': {}}),
+            'module.md': module, 'run-data.json': json.dumps(run_data),
+        })
+        save = self.api('/api/saves', {'cartridgeId': cartridge['id'], 'players': [
+            {'name': 'Dani', 'character': 'Sharghruuk'}, {'name': 'Dan', 'character': 'Caravaggio'},
+        ]})
+        path = f"/api/saves/{save['save']['id']}"
+        shar, cara = [player['id'] for player in save['players']]
+
+        def send(player, text):
+            return self.api(path + '/messages', {'playerId': player, 'text': text})['messages'][-1]['id']
+
+        def advance(records, prose):
+            for player in (shar, cara):
+                state = self.api(path + '/ready', {'playerId': player, 'ready': True})
+            with patch('ai.current_provider', return_value=test_flow.FakeProvider(marker(records, prose, 7))):
+                return self.api(path + '/advance', {'beat': state['save']['beat']})
+
+        with patch('ai.current_provider', return_value=test_flow.FakeProvider(marker(
+                [reveal('gummies', 'seen')], 'The bag of fish-shaped gummies sits on the table.', 1))):
+            self.api(path + '/start', {'playerId': shar})
+        examine = send(shar, 'I examine the bag and take two of the gummies, then head to the pillared hall.')
+        moved = advance([action('gummies', 'handled', examine)],
+                        'Sharghruuk takes two gummies and leaves the bag on the table. Both enter the hall.')
+        self.assertEqual(moved['save']['location'], 7)
+        self.assertEqual(moved['lootJournal'][0]['status'], 'Handled')
+        self.assertNotIn('gummies', treasure.recorded(moved['events'])[3])
+
+        message = send(shar, 'I go back to Area 1 to pick up the bag of gummies, then return to the hall.')
+        returned = advance([action('gummies', 'taken', message, roomNumber=1)],
+                           'Sharghruuk retrieves the bag and returns to Caravaggio in the pillared hall.')
+        self.assertEqual(returned['save']['location'], 7)
+        self.assertIn('Carried by the party', returned['messages'][-1]['body'])
+        takes = [r for r, _ in treasure.history(returned['events']) if r['key'] == 'taken']
+        self.assertEqual([(r['itemId'], r['by']) for r in takes], [('gummies', shar)])
+
+        rest = send(cara, 'I take the bag from Sharghruuk and study the gummies during a Short Rest.')
+        identified = advance([action('gummies', 'identified', rest, method='shortRest', attempt=attempt(60))],
+                             'An hour passes as Caravaggio studies the sweets.')
+        self.assertEqual(identified['save']['location'], 7)
+        self.assertEqual(identified['lootJournal'][0]['status'], 'Identified')
+        self.assertEqual(identified['lootJournal'][0]['identifiedName'], 'Swimming Sweets')
+        self.assertIn('swimming speed for 1 hour', identified['messages'][-1]['body'])
+        self.assertIn((cara, rest), treasure.recorded(identified['events'])[1])
+        self.assertEqual(identified['lootJournal'], self.api(path)['lootJournal'])
+
+    def test_intermediate_room_number_only_authorizes_a_pickup_at_the_items_location(self):
+        items = {'dagger': DAGGER}
+        seen = treasure.resolve([reveal('dagger', 'seen')], items, [], {2}, {})
+        history = [{'kind': treasure.EVENT, 'body': json.dumps({'reveals': seen})}]
+        said = {5: 'I go back to Area 2, grab the brass dagger, and come back.'}
+        for record, texts in (
+            (action('dagger', 'handled', 5, taken=True), said),
+            (action('dagger', 'handled', 5, taken=True, roomNumber=3), said),
+            (action('dagger', 'handled', 6, taken=True, roomNumber=2), said),
+            (action('dagger', 'handled', 5, roomNumber=2), said),
+            (action('dagger', 'handled', 5, taken=True, roomNumber=2), {5: 'I head back to the hall.'}),
+        ):
+            with self.subTest(record=record, texts=texts):
+                refused = []
+                self.assertEqual(treasure.resolve([record], items, history, {7}, {5: 'shar'},
+                                                  rejected=refused, texts=texts), [])
+                self.assertEqual(len(refused), 1)
+
+        pickup = action('dagger', 'handled', 5, taken=True, roomNumber=2)
+        result = treasure.resolve([pickup], items, history, {7}, {5: 'shar'}, texts=said)
+        self.assertEqual([entry['key'] for entry in result], ['handled', 'taken'])
+
     def test_same_character_can_identify_items_during_successive_rests_in_one_beat(self):
         save_id, player = self.focused_save(MODULE, {'rooms': [
             {'roomNumber': 2, 'treasure': ['Pick and Pocket', 'Blackthorn Spear']},

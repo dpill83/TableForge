@@ -171,8 +171,11 @@ may look familiar, but describe it only as resembling the identified one until i
 recorded item numbers to distinguish otherwise identical items. Never use a consumed item again.
 
 Resolve actual declared actions from the current IC contributions. For handling include sourceMessageId for the
-acting character and accessible:true. When a character picks an item up or stows it in the shared bag, add
-taken:true to that handled record, or send stage "taken" for an item already handled. The party can use a taken item
+acting character and accessible:true. Use taken:true on a handled record (or stage "taken" for an item already
+handled) only when the character takes the tracked item with them. Examining it or taking only some of a
+container's contents does not take the container. If the pickup happens in an area the party passes through
+during the beat, include roomNumber for where the character reached and picked up the item. Keep the final
+Location marker at the party's ending area. The party can use a taken item
 anywhere; any other item can be used only in the area where it was found. When the party sets a carried item down and
 leaves it, send stage "dropped" with roomNumber for the area; it can then be used only there until taken again. When
 it leaves the party for good (given away, sold, destroyed, lost), send stage "parted". An accessible item in the shared
@@ -1114,7 +1117,13 @@ def resolve(records, items, events, locations, contributions, combat_outcome=Fal
             if not (actor or human_outcome):
                 refuse(record, 'it cites no current IC contribution or accepted combat report')
                 continue
-            if not (present or carried):
+            pickup = stage == 'taken' or (stage == 'handled' and record.get('taken') is True)
+            pickup_room = record.get('roomNumber')
+            # A pickup away from the party's areas also needs a cited declaration that names the item.
+            reached_for_pickup = (actor and pickup and type(pickup_room) is int and pickup_room == room
+                                  and refers_to(texts.get(message_id, ''), item, numbers.get(item_id),
+                                                content_words(item['visibleName'])))
+            if not (present or carried or reached_for_pickup):
                 refuse(record, 'the item was left in another area and the party has not taken it')
                 continue
         number = numbers.get(item_id)
