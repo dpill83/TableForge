@@ -450,15 +450,16 @@ There is space to rest here.
         self.assertEqual([entry['key'] for entry in result], ['handled', 'taken'])
 
     def test_intermediate_room_pickup_cannot_take_container_when_only_contents_are_declared(self):
-        items = {'gummies': GUMMIES}
+        items = {'gummies': {**GUMMIES, 'catalogId': 'gummies'}}
         seen = treasure.resolve([reveal('gummies', 'seen')], items, [], {2}, {})
+        self.assertEqual(seen[0]['number'], 1)
         history = [{'kind': treasure.EVENT, 'body': json.dumps({'reveals': seen})}]
         handled = treasure.resolve([action('gummies', 'handled', 4)], items, history, {2}, {4: 'shar'})
         handled_history = history + [{'kind': treasure.EVENT, 'body': json.dumps({'reveals': handled})}]
         for record, prior in ((action('gummies', 'handled', 5, taken=True, roomNumber=2), history),
                               (action('gummies', 'taken', 5, roomNumber=2), handled_history)):
             for declaration in ('take two of the gummies', 'take 2 gummies', 'grab some of the gummies',
-                                'take two of the gummies in the bag'):
+                                'take two of the gummies in the bag', 'take two gummies, then pocket item 2'):
                 with self.subTest(record=record, declaration=declaration):
                     refused = []
                     result = treasure.resolve([record], items, prior, {7}, {5: 'shar'},
@@ -467,7 +468,7 @@ There is space to rest here.
                     self.assertEqual(len(refused), 1)
             for declaration in ('pick up the bag of gummies', 'take two gummies and then pocket the bag',
                                 'take two gummies, then pick the bag up and return',
-                                'take two gummies, then scoop the bag up'):
+                                'take two gummies, then scoop the bag up', 'take two gummies, then pocket item 1'):
                 with self.subTest(record=record, declaration=declaration):
                     result = treasure.resolve([record], items, prior, {7}, {5: 'shar'},
                                               texts={5: f'I go back to Area 2 to {declaration}.'})

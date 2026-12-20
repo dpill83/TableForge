@@ -868,14 +868,14 @@ PORTION = re.compile(r'^\s*(?:\d+|one|two|three|four|five|six|seven|eight|nine|t
                      r'a few|a handful|a couple|a single|several)\b', re.IGNORECASE)
 
 
-def takes_only_contents(said, item):
+def takes_only_contents(said, item, number):
     """An explicit portion of a named container is not a pickup of the container itself."""
     container = CONTAINER_CONTENTS.search(item['visibleName'])
     if not container:
         return False
     container_word, contents = content_words(container[1]), content_words(container[2])
     targets = [target['direct'] or target['split'] for target in PICKUP_TARGET.finditer(said)]
-    if any(container_word & content_words(target) for target in targets):
+    if any(refers_to(target, item, number, container_word) for target in targets):
         return False
     return any(PORTION.match(target) and contents & content_words(target) for target in targets)
 
@@ -1218,7 +1218,7 @@ def resolve(records, items, events, locations, contributions, combat_outcome=Fal
             reached_for_pickup = (actor and pickup and type(pickup_room) is int and pickup_room == room
                                   and refers_to(texts.get(message_id, ''), item, numbers.get(item_id),
                                                 content_words(item['visibleName']))
-                                  and not takes_only_contents(texts.get(message_id, ''), item))
+                                  and not takes_only_contents(texts.get(message_id, ''), item, numbers.get(item_id)))
             if not (present or carried or reached_for_pickup):
                 refuse(record, 'the item was left in another area and the party has not taken it')
                 continue
