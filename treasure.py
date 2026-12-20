@@ -881,7 +881,10 @@ def takes_only_contents(said, item, number):
     if not container:
         return False
     container_word, contents = content_words(container[1]), content_words(container[2])
-    pickups = list(PICKUP_TARGET.finditer(said))
+    # A negated instruction is not evidence that the container was picked up.
+    pickups = [match for match in PICKUP_TARGET.finditer(said)
+               if not re.search(r"\b(?:not|never|don't|dont|cannot|can't|cant)\s+$",
+                                said[:match.start()], re.IGNORECASE)]
     targets = [target['direct'] or target['split'] for target in pickups]
     if any(refers_to(target, item, number, container_word) for target in targets):
         return False

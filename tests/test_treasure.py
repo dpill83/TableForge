@@ -461,7 +461,8 @@ There is space to rest here.
             for declaration in ('take two of the gummies', 'take 2 gummies', 'grab some of the gummies',
                                 'take two of the gummies in the bag', 'take two gummies, then pocket item 2',
                                 'take two gummies and leave the bag', 'take two gummies and the bag stays behind',
-                                'grab two gummies before leaving the bag', 'return after taking two gummies'):
+                                'grab two gummies before leaving the bag', 'return after taking two gummies',
+                                "take two gummies and don't take the bag", 'take two gummies and do not pocket the bag'):
                 with self.subTest(record=record, declaration=declaration):
                     refused = []
                     result = treasure.resolve([record], items, prior, {7}, {5: 'shar'},
