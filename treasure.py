@@ -879,22 +879,25 @@ PLACEMENT_VERB = r'(?:put(?:s|ting)?|set(?:s|ting)?|plac(?:e|es|ed|ing))'
 PLACEMENT_PARTICLE = r'(?:back(?:\s+down)?|down(?:\s+back)?)'
 PARTY_STORAGE = (r"(?:my|our|the shared|the party(?:['’]s)?)\s+(?:[\w-]+\s+){0,2}"
                  r'(?:pack|backpack|inventory|pocket|satchel|bag)\b')
-STORAGE_DESTINATION = re.compile(rf'\s*\b(?:in|into)\s+{PARTY_STORAGE}', re.IGNORECASE)
+CONTAINMENT = r'(?:in|into|inside(?:\s+of)?|within)'
+STORAGE_DESTINATION = re.compile(rf'\s*\b{CONTAINMENT}\s+{PARTY_STORAGE}', re.IGNORECASE)
 PICKUP_TARGET = re.compile(
     rf'\b{PICKUP_VERB}\s+'
-    r'(?P<direct>.+?)(?=[.!?;,\n]|\b(?:and|but|without|then|before|after|from|to|in|into|out of|if|unless|provided)\b|$)'
+    r'(?P<direct>.+?)(?=[.!?;,\n]|\b(?:and|or|nor|but|without|then|before|after|from|to|in|into|inside|within|out of|if|unless|provided)\b|$)'
     rf'|\b{PICKUP_UP}\s+(?P<split>[^.!?;,\n]+?)\s+up\b'
     rf'|\b{PLACEMENT_VERB}\s+(?:{PLACEMENT_PARTICLE}\s+)?'
-    r'(?P<stored>(?:(?!\b(?:and|but|then|before|after|without|if|unless)\b)[^.!?;,\n])+?)'
-    rf'\s+(?:{PLACEMENT_PARTICLE}\s+)?(?:in|into)\s+{PARTY_STORAGE}', re.IGNORECASE)
+    r'(?P<stored>(?:(?!\b(?:and|or|nor|but|then|before|after|without|if|unless)\b)[^.!?;,\n])+?)'
+    rf'\s+(?:{PLACEMENT_PARTICLE}\s+)?{CONTAINMENT}\s+{PARTY_STORAGE}', re.IGNORECASE)
 COORDINATED_TARGET = re.compile(r'\s*(?:,\s*(?:and\s+)?|and\s+)'
-                                r'(.+?)(?=[.!?;,\n]|\b(?:and|but|without|then|before|after|from|to|with|on|onto|in|into|out of|if|unless|provided)\b|$)', re.IGNORECASE)
+                                r'(.+?)(?=[.!?;,\n]|\b(?:and|or|nor|but|without|then|before|after|from|to|with|on|onto|in|into|inside|within|out of|if|unless|provided)\b|$)', re.IGNORECASE)
 NEGATED_PICKUP = re.compile(
-    r"\b(?:not|never|without|cannot|[a-z]+n['’]t|dont|cant|wont|instead\s+of|rather\s+than)"
+    r"\b(?:not|never|without|cannot|neither|nor|[a-z]+n['’]t|dont|cant|wont|instead\s+of|rather\s+than)"
     # "Not only" and "not just" affirm the action rather than declining it.
     r'(?:\s+(?:ever|even|yet|really|(?!only\b)\w+ly))*'
     r'(?:\s+(?:(?:want|intend|plan|mean|choose|decide|try|attempt|need|going|about)\s+)?to'
     r'(?:\s+(?:ever|even|yet|really|(?!only\b)\w+ly))*)?\s+$', re.IGNORECASE)
+NEGATED_COORDINATION = re.compile(r'[^.!?;\n]*\b(?:or|nor)\s+(?:(?:ever|even|also|\w+ly)\s+)*$',
+                                  re.IGNORECASE)
 CONDITIONAL_PICKUP = re.compile(
     r'\b(?:if|unless|suppose|whether|what happens when)\b[^,;.!?\n]*$'
     r'|(?:^|[;.!?\n]|\b(?:and|then)\b)\s*(?:if|unless|provided(?:\s+that)?)\b[^;.!?\n]*$',
@@ -906,12 +909,12 @@ RELEASE_PARTICLE = rf'(?:{PLACEMENT_PARTICLE}|behind)'
 CLAUSE_START = (r'\s*(?:(?:I|we|you|he|she|they|it)\s+)?(?:(?:also|just|then|\w+ly)\s+)*'
                 rf'(?:{PICKUP_VERB}|{PUT_DOWN}|drop|keep|return|ignore|examine|inspect|'
                 r'hand|give|look|check|open|close|hide|use|do|don[’\']?t|not|'
-                r'then|before|after|if|unless|provided|without|but|instead|rather)\b')
+                r'then|before|after|if|unless|provided|without|but|or|nor|instead|rather)\b')
 NEW_CLAUSE = re.compile(CLAUSE_START, re.IGNORECASE)
-RELEASE_BOUNDARY = (r'\b(?:then|but|before|after|if|unless|provided|without|instead|rather)\b'
+RELEASE_BOUNDARY = (r'\b(?:then|or|nor|but|before|after|if|unless|provided|without|instead|rather)\b'
                     rf'|(?:\band\s+|,\s*(?:and\s+)?){CLAUSE_START}')
 RELEASE_TARGET = re.compile(
-    rf'\b{PUT_DOWN}\s+{RELEASE_PARTICLE}\s+(?P<split>.+?)(?=[.!?;,\n]|\b(?:and|then|before|after|on|in|into|to)\b|$)'
+    rf'\b{PUT_DOWN}\s+{RELEASE_PARTICLE}\s+(?P<split>.+?)(?=[.!?;,\n]|\b(?:and|or|nor|then|before|after|on|in|into|inside|within|to)\b|$)'
     rf'|\b{PUT_DOWN}\s+(?P<direct>(?:(?!{RELEASE_BOUNDARY})[^.!?;\n])+?)\s+{RELEASE_PARTICLE}\b',
     re.IGNORECASE)
 RELEASE_DESTINATION = re.compile(
@@ -958,8 +961,23 @@ def confirms_pickup(intent, said, item, number):
         remaining = iter(authored)
         return all(word in remaining for word in target)
 
+    pickup_matches = list(PICKUP_TARGET.finditer(said))
+    release_matches = [release for verb in RELEASE_VERB.finditer(said)
+                       if (release := RELEASE_TARGET.match(said, verb.start()))]
+    # A verb following "or" or "nor" can share the previous verb's negation.
+    # A single placement can match both patterns, so retain its longest match.
+    actions = {action.start(): action for action in sorted(pickup_matches + release_matches, key=lambda m: m.end())}
+    negated = set()
+    previous = None
+    for action in sorted(actions.values(), key=lambda m: m.start()):
+        if (NEGATED_PICKUP.search(said, 0, action.start())
+                or previous and previous.start() in negated
+                and NEGATED_COORDINATION.fullmatch(said[previous.end():action.start()])):
+            negated.add(action.start())
+        previous = action
+
     def affirmative(action):
-        return not (NEGATED_PICKUP.search(said, 0, action.start())
+        return not (action.start() in negated
                     or CONDITIONAL_PICKUP.search(said, 0, action.start())
                     or TRAILING_CONDITION.match(said, action.end())
                     or re.match(r'[^.!?;\n]*\?', said[action.end():]))
@@ -973,7 +991,7 @@ def confirms_pickup(intent, said, item, number):
         return targets
 
     pickups, references = [], []
-    for pickup in PICKUP_TARGET.finditer(said):
+    for pickup in pickup_matches:
         # Only direct pickup targets can share the verb across a following list.
         targets = (coordinated_targets(pickup['direct'], pickup.end()) if pickup['direct']
                    else [(pickup['split'] or pickup['stored'], pickup.end())])
@@ -981,10 +999,7 @@ def confirms_pickup(intent, said, item, number):
         if affirmative(pickup) and not TRAILING_CONDITION.match(said, targets[-1][1]):
             pickups.extend((pickup.start(), end, target) for target, end in targets)
 
-    for verb in RELEASE_VERB.finditer(said):
-        release = RELEASE_TARGET.match(said, verb.start())
-        if not release:
-            continue
+    for release in release_matches:
         if release['split']:
             targets = coordinated_targets(release['split'], release.end())
         elif whole_target(release['direct']):

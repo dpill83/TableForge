@@ -505,11 +505,14 @@ There is space to rest here.
                                 'I take the bag and carefully place it back on the table.',
                                 'I take the bag and I set it back down in our pack, then I leave it behind.',
                                 'Instead of taking the bag, I leave it behind.',
+                                'I take the bag, do not put it back, but leave it behind.',
+                                'I take the bag and put it back inside our shared bag, then leave it behind.',
                                 'I take the bag, put it back, then get the bag again.'):
                 self.assertEqual(treasure.resolve([dict(record, pickupIntent=whole('take the bag'))],
                                                   items, prior, {7}, {5: 'shar'}, texts={5: declaration}), [])
             for declaration, quote in (
                 ('I do not ever get the bag.', 'get the bag'),
+                ('I do not take the bag or get the bag back.', 'get the bag back'),
                 ('I take two gummies and the bag, if the others agree.', 'take two gummies and the bag'),
                 ('I take the bag and the dagger, if the others agree.', 'take the bag and the dagger'),
                 ('I take the dagger and the bag, then put it back on the table.', 'take the dagger and the bag'),
@@ -519,6 +522,10 @@ There is space to rest here.
             result = treasure.resolve([dict(record, pickupIntent=whole('get the bag again'))],
                                       items, prior, {7}, {5: 'shar'},
                                       texts={5: 'I take the bag, put it back, then get the bag again.'})
+            self.assertEqual(result[-1]['key'], 'taken')
+            result = treasure.resolve([dict(record, pickupIntent=whole('get the bag'))],
+                                      items, prior, {7}, {5: 'shar'},
+                                      texts={5: 'I do not take the bag or grab the dagger, but get the bag.'})
             self.assertEqual(result[-1]['key'], 'taken')
             for declaration in ('take a dozen gummies', 'take the gummies', 'take two of the gummies', 'take 2 gummies', 'grab some of the gummies',
                                 'take two of the gummies in the bag', 'take two gummies, then pocket item 2',
@@ -561,6 +568,8 @@ There is space to rest here.
                                 'take the bag and set it down into our pack',
                                 'take the bag and set it back down in our pack, then return to the hall',
                                 'take the bag and place it back in our shared backpack',
+                                'take the bag and put it back inside my backpack, then return to the hall',
+                                'put the bag inside my backpack', 'place the bag within our pack',
                                 'take the bag and put back the dagger and the bag in my backpack',
                                 'take the bag and place back the bag in my backpack',
                                 'place the bag in my backpack', 'set the bag in our pack',
@@ -583,7 +592,10 @@ There is space to rest here.
                                 'I take the bag. Instead of putting it back, I bring it with me.',
                                 'I take the bag. Rather than placing it back, I carry it with me.',
                                 'I take the bag. I put it back on the table if the others object.',
-                                'I take the bag. I put back the bag on the table, unless the others agree.'):
+                                'I take the bag. I put back the bag on the table, unless the others agree.',
+                                'I take the bag and do not put it back or leave it behind.',
+                                'I take the bag and neither put it back nor leave it behind.',
+                                'I take the bag and do not put it back on the table or leave it behind.'):
                 result = treasure.resolve([dict(record, pickupIntent=whole('take the bag'))],
                                           items, prior, {7}, {5: 'shar'}, texts={5: declaration})
                 self.assertEqual(result[-1]['key'], 'taken')
