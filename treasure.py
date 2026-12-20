@@ -876,6 +876,7 @@ PICKUP_VERB = (rf'(?:{PICKUP_UP}\s+up|tak(?:e|es|en|ing)|took|grab(?:s|bed|bing)
                r'retriev(?:e|es|ed|ing)|pocket(?:s|ed|ing)?|stow(?:s|ed|ing)?|bring(?:s|ing)?|brought|'
                r'carr(?:y|ies|ied|ying)|get(?:s|ting)?|got(?:ten)?)')
 PLACEMENT_VERB = r'(?:put(?:s|ting)?|set(?:s|ting)?|plac(?:e|es|ed|ing))'
+PLACEMENT_PARTICLE = r'(?:back(?:\s+down)?|down(?:\s+back)?)'
 PARTY_STORAGE = (r"(?:my|our|the shared|the party(?:['’]s)?)\s+(?:[\w-]+\s+){0,2}"
                  r'(?:pack|backpack|inventory|pocket|satchel|bag)\b')
 STORAGE_DESTINATION = re.compile(rf'\s*\b(?:in|into)\s+{PARTY_STORAGE}', re.IGNORECASE)
@@ -884,14 +885,15 @@ PICKUP_TARGET = re.compile(
     r'(?P<direct>.+?)(?=[.!?;,\n]|\b(?:and|but|without|then|before|after|from|to|in|into|out of|if|unless|provided)\b|$)'
     rf'|\b{PICKUP_UP}\s+(?P<split>[^.!?;,\n]+?)\s+up\b'
     rf'|\b{PLACEMENT_VERB}\s+(?P<stored>(?:(?!\b(?:and|but|then|before|after|without|if|unless)\b)[^.!?;,\n])+?)'
-    rf'\s+(?:back\s+)?(?:in|into)\s+{PARTY_STORAGE}', re.IGNORECASE)
+    rf'\s+(?:{PLACEMENT_PARTICLE}\s+)?(?:in|into)\s+{PARTY_STORAGE}', re.IGNORECASE)
 COORDINATED_TARGET = re.compile(r'\s*(?:,\s*(?:and\s+)?|and\s+)'
                                 r'(.+?)(?=[.!?;,\n]|\b(?:and|but|without|then|before|after|from|to|with|in|out of|if|unless|provided)\b|$)', re.IGNORECASE)
 NEGATED_PICKUP = re.compile(
     r"\b(?:not|never|without|cannot|[a-z]+n['’]t|dont|cant|wont)"
-    r'(?:\s+(?:ever|even|yet|really|just|\w+ly))*'
+    # "Not only" and "not just" affirm the action rather than declining it.
+    r'(?:\s+(?:ever|even|yet|really|(?!only\b)\w+ly))*'
     r'(?:\s+(?:want|intend|plan|mean|choose|decide|try|attempt|need|going|about)\s+to'
-    r'(?:\s+(?:ever|even|yet|really|just|\w+ly))*)?\s+$', re.IGNORECASE)
+    r'(?:\s+(?:ever|even|yet|really|(?!only\b)\w+ly))*)?\s+$', re.IGNORECASE)
 CONDITIONAL_PICKUP = re.compile(
     r'\b(?:if|unless|suppose|whether|what happens when)\b[^,;.!?\n]*$'
     r'|(?:^|[;.!?\n]|\b(?:and|then)\b)\s*(?:if|unless|provided(?:\s+that)?)\b[^;.!?\n]*$',
@@ -899,9 +901,10 @@ CONDITIONAL_PICKUP = re.compile(
 TRAILING_CONDITION = re.compile(r'\s*,?\s*(?:if|unless|provided(?:\s+that)?)\b', re.IGNORECASE)
 PUT_DOWN = rf'(?:{PLACEMENT_VERB}|leav(?:e|es|ing)|left)'
 RELEASE_VERB = re.compile(rf'\b{PUT_DOWN}\b', re.IGNORECASE)
+RELEASE_PARTICLE = rf'(?:{PLACEMENT_PARTICLE}|behind)'
 RELEASE_TARGET = re.compile(
-    rf'\b{PUT_DOWN}\s+(?:back|down|behind)\s+(?P<split>.+?)(?=[.!?;,\n]|\b(?:and|then|before|after|on|in|into|to)\b|$)'
-    rf'|\b{PUT_DOWN}\s+(?P<direct>[^.!?;,\n]+?)\s+(?:back|down|behind)\b',
+    rf'\b{PUT_DOWN}\s+{RELEASE_PARTICLE}\s+(?P<split>.+?)(?=[.!?;,\n]|\b(?:and|then|before|after|on|in|into|to)\b|$)'
+    rf'|\b{PUT_DOWN}\s+(?P<direct>[^.!?;,\n]+?)\s+{RELEASE_PARTICLE}\b',
     re.IGNORECASE)
 NEW_CLAUSE = re.compile(rf'\s*(?:{PICKUP_VERB}|leave|drop|put|keep|return|ignore|examine|inspect|'
                         r'hand|give|look|check|open|close|hide|set|use|do|don[’\']?t|not|'
