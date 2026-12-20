@@ -860,10 +860,15 @@ def refers_to(text, item, number, references):
 CONTAINER_CONTENTS = re.compile(r'\b(bag|sack|pouch|box|chest|bottle|vial|jar|flask|basket|case|packet|'
                                 r'crate|barrel|cask|tin|container|quiver|jug|bundle|pack)\s+of\s+(.+)',
                                 re.IGNORECASE)
+# Accept the same pickup verbs in ordinary present, past, and progressive forms.
+PICKUP_UP = r'(?:pick|scoop)(?:s|ed|ing)?'
+PICKUP_VERB = (rf'(?:{PICKUP_UP}\s+up|tak(?:e|es|en|ing)|took|grab(?:s|bed|bing)?|collect(?:s|ed|ing)?|'
+               r'retriev(?:e|es|ed|ing)|pocket(?:s|ed|ing)?|stow(?:s|ed|ing)?|bring(?:s|ing)?|brought|'
+               r'carr(?:y|ies|ied|ying)|put(?:s|ting)?)')
 PICKUP_TARGET = re.compile(
-    r'\b(?:pick up|take|grab|collect|retrieve|pocket|stow|scoop up|bring|carry|put)\s+'
+    rf'\b{PICKUP_VERB}\s+'
     r'(?P<direct>.+?)(?=[.!?;,\n]|\b(?:and|then|before|after|from|to|in|into|out of)\b|$)'
-    r'|\b(?:pick|scoop)\s+(?P<split>[^.!?;,\n]+?)\s+up\b', re.IGNORECASE)
+    rf'|\b{PICKUP_UP}\s+(?P<split>[^.!?;,\n]+?)\s+up\b', re.IGNORECASE)
 COORDINATED_TARGET = re.compile(r'\s*(?:,\s*(?:and\s+)?|and\s+)(?:(?:the|a|an|this|that|my|our)\s+)?'
                                 r'(.+?)(?=[.!?;,\n]|\b(?:and|then|before|after|to|with)\b|$)', re.IGNORECASE)
 PORTION = re.compile(r'^\s*(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|some|half|'

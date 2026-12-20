@@ -460,7 +460,8 @@ There is space to rest here.
                               (action('gummies', 'taken', 5, roomNumber=2), handled_history)):
             for declaration in ('take two of the gummies', 'take 2 gummies', 'grab some of the gummies',
                                 'take two of the gummies in the bag', 'take two gummies, then pocket item 2',
-                                'take two gummies and leave the bag', 'take two gummies and the bag stays behind'):
+                                'take two gummies and leave the bag', 'take two gummies and the bag stays behind',
+                                'grab two gummies before leaving the bag', 'return after taking two gummies'):
                 with self.subTest(record=record, declaration=declaration):
                     refused = []
                     result = treasure.resolve([record], items, prior, {7}, {5: 'shar'},
@@ -472,7 +473,12 @@ There is space to rest here.
                                 'take two gummies, then scoop the bag up', 'take two gummies, then pocket item 1',
                                 'take two gummies and the bag, then return', 'take two gummies and item 1',
                                 'take two gummies and the dagger and the paper bag',
-                                'take two gummies, the dagger, and the bag'):
+                                'take two gummies, the dagger, and the bag',
+                                'take two gummies before picking up the bag',
+                                'take two gummies before picking the bag up',
+                                'take two gummies before pocketing item 1',
+                                'take two gummies before carrying the bag back',
+                                'take two gummies then retrieved the paper bag'):
                 with self.subTest(record=record, declaration=declaration):
                     result = treasure.resolve([record], items, prior, {7}, {5: 'shar'},
                                               texts={5: f'I go back to Area 2 to {declaration}.'})
