@@ -900,10 +900,11 @@ ACTION = re.compile(rf'\b(?:(?P<take>{PICKUP_VERB})|(?P<split>{PICKUP_UP})|'
                     rf'(?P<place>{PLACEMENT_VERB})|drop(?:s|ped|ping)?|leav(?:e|es|ing)|left)\b', re.I)
 DESTINATION = re.compile(r'\b(?:on|onto|over|around|across|against|in|into|at|to|under|beside|by|near|'
                          r'inside|outside|within|where|from|out of)\b', re.I)
-# Stop an object list at a new action. For instance, "and return" is not
-# another object, and "inspect the dagger and the bag" isn't a pickup.
+# Stop before the next action's subject or modifier so "and carefully inspect it"
+# never becomes a second object that displaces the referent of a later "it".
 SEQUENCE = re.compile(r'\b(?:then|before|after|without|instead|rather|or|nor)\b'
-                      r'|(?:,|\band\b)\s*(?:return|inspect|examine|look|check|ignore|open|close|use|give|hide)\b', re.I)
+                      r'|(?:,|\band\b)\s*(?:(?:I|we)\s+)?(?:\w+ly\s+)?'
+                      r'(?:return|inspect|examine|look|check|ignore|open|close|use|give|hide)\b', re.I)
 LIST_BREAK = re.compile(r',\s*(?:and\s+)?|\band\b|$', re.I)
 PARTICLE = re.compile(rf'^(?:{PLACEMENT_PARTICLE}|behind)\s+|\s+(?:{PLACEMENT_PARTICLE}|behind)$', re.I)
 

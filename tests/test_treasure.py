@@ -748,6 +748,8 @@ class PickupIntentTest(unittest.TestCase):
         self.check_pickup('I do not ever take the bag', 'take the bag', False)
 
     def test_intermediate_room_object_lists_stop_at_new_actions(self):
+        self.check_pickup('I take the bag and carefully inspect it, then put it back.', 'take the bag', False)
+        self.check_pickup('I take the bag and I examine it, then put it back.', 'take the bag', False)
         self.check_pickup('I take the bag and return. I put it back.', 'take the bag', False)
         self.check_pickup('I take two gummies and pick the bag up and put it back.', 'pick the bag up', False)
         self.check_pickup('I take the bag, drop the dagger into my pack, then put it back.', 'take the bag', True)
