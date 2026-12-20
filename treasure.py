@@ -864,6 +864,8 @@ PICKUP_TARGET = re.compile(
     r'\b(?:pick up|take|grab|collect|retrieve|pocket|stow|scoop up|bring|carry|put)\s+'
     r'(?P<direct>.+?)(?=[.!?;,\n]|\b(?:and|then|before|after|from|to|in|into|out of)\b|$)'
     r'|\b(?:pick|scoop)\s+(?P<split>[^.!?;,\n]+?)\s+up\b', re.IGNORECASE)
+COORDINATED_TARGET = re.compile(r'\s*(?:,\s*(?:and\s+)?|and\s+)(?:(?:the|a|an|this|that|my|our)\s+)?'
+                                r'(.+?)(?=[.!?;,\n]|\b(?:and|then|before|after|to|with)\b|$)', re.IGNORECASE)
 PORTION = re.compile(r'^\s*(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|some|half|'
                      r'a few|a handful|a couple|a single|several)\b', re.IGNORECASE)
 
@@ -874,9 +876,22 @@ def takes_only_contents(said, item, number):
     if not container:
         return False
     container_word, contents = content_words(container[1]), content_words(container[2])
-    targets = [target['direct'] or target['split'] for target in PICKUP_TARGET.finditer(said)]
+    pickups = list(PICKUP_TARGET.finditer(said))
+    targets = [target['direct'] or target['split'] for target in pickups]
     if any(refers_to(target, item, number, container_word) for target in targets):
         return False
+    # Coordinated objects can share the pickup verb. Match the actual container name or number,
+    # rather than treating a later clause such as "and leave the bag" as a second pickup.
+    whole_names = {words(container[1]), words(container[0]), words(item['visibleName']),
+                   words(re.split(r'\s+of\s+', item['visibleName'], maxsplit=1, flags=re.IGNORECASE)[0])}
+    if number is not None:
+        whole_names.add(words(f'item {number}'))
+    for pickup in pickups:
+        coordinated = COORDINATED_TARGET.match(said, pickup.end())
+        while coordinated:
+            if words(coordinated[1]) in whole_names:
+                return False
+            coordinated = COORDINATED_TARGET.match(said, coordinated.end())
     return any(PORTION.match(target) and contents & content_words(target) for target in targets)
 
 
