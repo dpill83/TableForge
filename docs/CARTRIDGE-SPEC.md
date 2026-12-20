@@ -250,9 +250,24 @@ TableForge refuses every later record for it. Dropping or parting with an item e
 its attunement; it can be attuned again after it is taken back. A revealed gated
 section stays revealed. For a pickup in an intermediate room, include that
 room's `roomNumber` on the pickup record. It must match the item's last known
-room, and the record must cite a current player contribution that names the
-item. The party's
-saved location still follows the final Location marker. TableForge tracks one
+room. Both `taken` and `handled` with `taken:true` require a current IC
+`sourceMessageId`, `accessible:true`, and structured pickup intent. For example:
+
+```json
+{"itemId":"sweets","stage":"taken","sourceMessageId":42,"accessible":true,
+ "roomNumber":2,"pickupIntent":{"scope":"wholeItem","quote":"pick up the bag of gummies"}}
+```
+
+The quote must be a verbatim excerpt of that contribution including the pickup
+verb and target. TableForge checks the original wording for an affirmative pickup
+of the tracked item, its container, or its published item number. Missing or
+invalid evidence leaves the item in place. Taking contents alone never transfers
+the container. In an occupied area, handling without a transfer may include
+`{"scope":"contentsOnly","quote":"take two gummies"}` as `pickupIntent`.
+Ordinary local pickups and combat reports may omit intent. The intent is
+request evidence, not a new save or cartridge field.
+
+The party's saved location still follows the final Location marker. TableForge tracks one
 party location and refuses other operations on items out of reach.
 
 When the record is wrong about where a discovered item is, a player with Pilot Mode

@@ -51,6 +51,10 @@ def reveal(item_id, stage, **extra):
     return {'itemId': item_id, 'stage': stage, **extra}
 
 
+def whole(quote):
+    return {'scope': 'wholeItem', 'quote': quote}
+
+
 def action(item_id, stage, message, **extra):
     return reveal(item_id, stage, sourceMessageId=message, accessible=True, **extra)
 
@@ -403,14 +407,16 @@ There is space to rest here.
                 [reveal('gummies', 'seen')], 'The bag of fish-shaped gummies sits on the table.', 1))):
             self.api(path + '/start', {'playerId': shar})
         examine = send(shar, 'I examine the bag and take two of the gummies, then head to the pillared hall.')
-        moved = advance([action('gummies', 'handled', examine)],
+        moved = advance([action('gummies', 'handled', examine, pickupIntent={
+            'scope': 'contentsOnly', 'quote': 'take two of the gummies'})],
                         'Sharghruuk takes two gummies and leaves the bag on the table. Both enter the hall.')
         self.assertEqual(moved['save']['location'], 7)
         self.assertEqual(moved['lootJournal'][0]['status'], 'Handled')
         self.assertNotIn('gummies', treasure.recorded(moved['events'])[3])
 
         message = send(shar, 'I go back to Area 1 to pick up the bag of gummies, then return to the hall.')
-        returned = advance([action('gummies', 'taken', message, roomNumber=1)],
+        returned = advance([action('gummies', 'taken', message, roomNumber=1,
+                                   pickupIntent=whole('pick up the bag of gummies'))],
                            'Sharghruuk retrieves the bag and returns to Caravaggio in the pillared hall.')
         self.assertEqual(returned['save']['location'], 7)
         self.assertIn('Carried by the party', returned['messages'][-1]['body'])
@@ -431,13 +437,14 @@ There is space to rest here.
         items = {'dagger': DAGGER}
         seen = treasure.resolve([reveal('dagger', 'seen')], items, [], {2}, {})
         history = [{'kind': treasure.EVENT, 'body': json.dumps({'reveals': seen})}]
+        intent = whole('grab the brass dagger')
         said = {5: 'I go back to Area 2, grab the brass dagger, and come back.'}
         for record, texts in (
-            (action('dagger', 'handled', 5, taken=True), said),
-            (action('dagger', 'handled', 5, taken=True, roomNumber=3), said),
-            (action('dagger', 'handled', 6, taken=True, roomNumber=2), said),
-            (action('dagger', 'handled', 5, roomNumber=2), said),
-            (action('dagger', 'handled', 5, taken=True, roomNumber=2), {5: 'I head back to the hall.'}),
+            (action('dagger', 'handled', 5, pickupIntent=intent, taken=True), said),
+            (action('dagger', 'handled', 5, pickupIntent=intent, taken=True, roomNumber=3), said),
+            (action('dagger', 'handled', 6, pickupIntent=intent, taken=True, roomNumber=2), said),
+            (action('dagger', 'handled', 5, pickupIntent=intent, roomNumber=2), said),
+            (action('dagger', 'handled', 5, pickupIntent=intent, taken=True, roomNumber=2), {5: 'I head back to the hall.'}),
         ):
             with self.subTest(record=record, texts=texts):
                 refused = []
@@ -445,7 +452,7 @@ There is space to rest here.
                                                   rejected=refused, texts=texts), [])
                 self.assertEqual(len(refused), 1)
 
-        pickup = action('dagger', 'handled', 5, taken=True, roomNumber=2)
+        pickup = action('dagger', 'handled', 5, pickupIntent=intent, taken=True, roomNumber=2)
         result = treasure.resolve([pickup], items, history, {7}, {5: 'shar'}, texts=said)
         self.assertEqual([entry['key'] for entry in result], ['handled', 'taken'])
 
@@ -458,7 +465,20 @@ There is space to rest here.
         handled_history = history + [{'kind': treasure.EVENT, 'body': json.dumps({'reveals': handled})}]
         for record, prior in ((action('gummies', 'handled', 5, taken=True, roomNumber=2), history),
                               (action('gummies', 'taken', 5, roomNumber=2), handled_history)):
-            for declaration in ('take two of the gummies', 'take 2 gummies', 'grab some of the gummies',
+            partial = dict(record, pickupIntent={'scope': 'contentsOnly', 'quote': 'take two gummies'})
+            self.assertEqual(treasure.resolve([partial], items, prior, {2}, {5: 'shar'},
+                                              texts={5: 'I take two gummies.'}), [])
+            for intent in (None, [], {}, {'scope': 'wholeItem'}, whole(42), whole(''),
+                           whole('grab the bag'), whole('the bag'), {'scope': 'contentsOnly', 'quote': 'take the bag'},
+                           {'scope': 'other', 'quote': 'take the bag'}):
+                with self.subTest(intent=intent, record=record):
+                    invalid = dict(record, pickupIntent=intent) if intent is not None else record
+                    self.assertEqual(treasure.resolve([invalid], items, prior, {7}, {5: 'shar'},
+                                                      texts={5: 'I take the bag.'}), [])
+            for declaration in ("don't take the bag", 'take the bag straps', 'take the bagel'):
+                self.assertEqual(treasure.resolve([dict(record, pickupIntent=whole('take the bag'))],
+                                                  items, prior, {7}, {5: 'shar'}, texts={5: declaration}), [])
+            for declaration in ('take a dozen gummies', 'take the gummies', 'take two of the gummies', 'take 2 gummies', 'grab some of the gummies',
                                 'take two of the gummies in the bag', 'take two gummies, then pocket item 2',
                                 'take two gummies and leave the bag', 'take two gummies and the bag stays behind',
                                 'grab two gummies before leaving the bag', 'return after taking two gummies',
@@ -469,7 +489,8 @@ There is space to rest here.
                                 'take a handful out of item 1'):
                 with self.subTest(record=record, declaration=declaration):
                     refused = []
-                    result = treasure.resolve([record], items, prior, {7}, {5: 'shar'},
+                    result = treasure.resolve([dict(record, pickupIntent=whole(declaration))],
+                                              items, prior, {7}, {5: 'shar'},
                                               rejected=refused, texts={5: f'I go back to Area 2 to {declaration}.'})
                     self.assertEqual(result, [])
                     self.assertEqual(len(refused), 1)
@@ -486,7 +507,8 @@ There is space to rest here.
                                 'take two gummies then retrieved the paper bag', 'take a bag of gummies',
                                 'take two from the bag and then pocket the bag', 'take just two gummies and the bag'):
                 with self.subTest(record=record, declaration=declaration):
-                    result = treasure.resolve([record], items, prior, {7}, {5: 'shar'},
+                    result = treasure.resolve([dict(record, pickupIntent=whole(declaration))],
+                                              items, prior, {7}, {5: 'shar'},
                                               texts={5: f'I go back to Area 2 to {declaration}.'})
                     self.assertEqual(result[-1]['key'], 'taken')
 

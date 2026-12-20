@@ -176,7 +176,15 @@ Resolve actual declared actions from the current IC contributions. For handling 
 acting character and accessible:true. Use taken:true on a handled record (or stage "taken" for an item already
 handled) only when the character takes the tracked item with them. Examining it or taking only some of a
 container's contents does not take the container. If the pickup happens in an area the party passes through
-during the beat, include roomNumber for where the character reached and picked up the item. Keep the final
+during the beat, include roomNumber for where the character reached and picked up the item.
+For these intermediate-room pickups, both "taken" and "handled" with taken:true REQUIRE pickupIntent.
+Example: {"itemId":"sweets","stage":"taken","accessible":true,"sourceMessageId":42,"roomNumber":2,
+"pickupIntent":{"scope":"wholeItem","quote":"pick up the bag of gummies"}}.
+Copy the exact pickup clause from that IC message, including the verb and its whole target (container name
+or item number, not just the contents). Never paraphrase or omit negation. Taking some contents is
+scope "contentsOnly": never report taken for it. If handling actually occurs in an occupied area, report
+"handled" without taken and with pickupIntent {"scope":"contentsOnly","quote":"take two gummies"}.
+If a whole pickup is unclear, leave possession unchanged. Keep the final
 Location marker at the party's ending area. The party can use a taken item
 anywhere; any other item can be used only in the area where it was found. When the party sets a carried item down and
 leaves it, send stage "dropped" with roomNumber for the area; it can then be used only there until taken again. When
@@ -871,45 +879,54 @@ PICKUP_TARGET = re.compile(
     rf'|\b{PICKUP_UP}\s+(?P<split>[^.!?;,\n]+?)\s+up\b', re.IGNORECASE)
 COORDINATED_TARGET = re.compile(r'\s*(?:,\s*(?:and\s+)?|and\s+)'
                                 r'(.+?)(?=[.!?;,\n]|\b(?:and|but|without|then|before|after|from|to|with|in|out of)\b|$)', re.IGNORECASE)
-PORTION = re.compile(r'^\s*(?:(?:only|just)\s+)?(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|some|half|'
-                     r'a few|a handful|a couple|a single|several|an?)\b', re.IGNORECASE)
 NEGATED_PICKUP = re.compile(r"\b(?:not|never|without|don['’]?t|cannot|can['’]?t)\s+$", re.IGNORECASE)
 
 
-def takes_only_contents(said, item, number):
-    """An explicit portion of a named container is not a pickup of the container itself."""
-    container = CONTAINER_CONTENTS.search(item['visibleName'])
-    if not container:
+def confirms_pickup(intent, said, item, number):
+    """Verify affirmative evidence in the original IC text, not just the model's excerpt."""
+    if not isinstance(intent, dict) or intent.get('scope') != 'wholeItem':
         return False
-    container_word, contents = content_words(container[1]), content_words(container[2])
-    # A negated instruction is not evidence that the container was picked up.
-    pickups = [match for match in PICKUP_TARGET.finditer(said)
-               if not NEGATED_PICKUP.search(said, 0, match.start())]
-    targets = [target['direct'] or target['split'] for target in pickups]
-    if any(refers_to(target, item, number, container_word) for target in targets):
+    quote = intent.get('quote')
+    if not isinstance(quote, str) or not quote.strip() or quote not in said:
         return False
-    # Coordinated objects can share the pickup verb. Match the actual container name or number,
-    # rather than treating a later clause such as "and leave the bag" as a second pickup.
-    whole_names = {words(container[1]), words(container[0]), words(item['visibleName']),
-                   words(re.split(r'\s+of\s+', item['visibleName'], maxsplit=1, flags=re.IGNORECASE)[0])}
+
+    visible = item['visibleName']
+    container = CONTAINER_CONTENTS.search(visible)
+    names = {words(visible)}
+    if container:
+        names.update((words(container[1]), words(container[0]), words(visible[:container.end(1)])))
     if number is not None:
-        whole_names.add(words(f'item {number}'))
-    for pickup in pickups:
-        coordinated = COORDINATED_TARGET.match(said, pickup.end())
-        while coordinated:
-            name = re.sub(r'^(?:the|a|an|this|that|my|our)\s+', '', coordinated[1], flags=re.IGNORECASE)
-            if words(name) in whole_names:
-                return False
-            targets.append(coordinated[1])
-            coordinated = COORDINATED_TARGET.match(said, coordinated.end())
-    # "Take two from the bag" names the source instead of repeating its contents.
-    for pickup in pickups:
-        if pickup['direct'] and PORTION.fullmatch(pickup['direct'].strip()):
-            source = re.match(r'(?:from|out of)\s+([^.!?;,\n]+?)(?=\b(?:and|but|then|before|after)\b|[.!?;,\n]|$)',
-                              said[pickup.end():], re.IGNORECASE)
-            if source and refers_to(source[1], item, number, container_word):
+        names.add(words(f'item {number}'))
+
+    def whole_target(target):
+        name = re.sub(r'^(?:the|a|an|this|that|my|our)\s+', '', target.strip(), flags=re.IGNORECASE)
+        name = re.sub(r'\s+(?:back|along|away)$', '', name, flags=re.IGNORECASE)
+        if words(name) in names:
+            return True
+        # Allow omitted descriptors ("bag of gummies" for "bag of fish-shaped gummies"),
+        # but require the container itself and keep the remaining words in order.
+        target = words(name).split()
+        authored = words(visible).split()
+        if not target or not authored or target[-1] != authored[-1]:
+            return False
+        if container and container[1].casefold() not in target:
+            return False
+        remaining = iter(authored)
+        return all(word in remaining for word in target)
+
+    # Match in the full message so a quote cannot trim "don't" or a target's suffix.
+    for pickup in PICKUP_TARGET.finditer(said):
+        if NEGATED_PICKUP.search(said, 0, pickup.start()):
+            continue
+        target, end = pickup['direct'] or pickup['split'], pickup.end()
+        while True:
+            if whole_target(target) and said[pickup.start():end].rstrip() in quote:
                 return True
-    return any(PORTION.match(target) and contents & content_words(target) for target in targets)
+            coordinated = COORDINATED_TARGET.match(said, end)
+            if not coordinated:
+                break
+            target, end = coordinated[1], coordinated.end()
+    return False
 
 
 def describes_other(text, match, references):
@@ -1245,15 +1262,18 @@ def resolve(records, items, events, locations, contributions, combat_outcome=Fal
                 refuse(record, 'it cites no current IC contribution or accepted combat report')
                 continue
             pickup = stage == 'taken' or (stage == 'handled' and record.get('taken') is True)
-            pickup_room = record.get('roomNumber')
-            # A pickup away from the party's areas also needs a cited declaration that names the item.
-            reached_for_pickup = (actor and pickup and type(pickup_room) is int and pickup_room == room
-                                  and refers_to(texts.get(message_id, ''), item, numbers.get(item_id),
-                                                content_words(item['visibleName']))
-                                  and not takes_only_contents(texts.get(message_id, ''), item, numbers.get(item_id)))
-            if not (present or carried or reached_for_pickup):
+            remote = not (present or carried)
+            if remote and not (actor and pickup and type(record.get('roomNumber')) is int
+                               and record['roomNumber'] == room):
                 refuse(record, 'the item was left in another area and the party has not taken it')
                 continue
+            # Local and combat records may omit intent. A supplied intent must never
+            # contradict a transfer, even when the party is already in the room.
+            if pickup and (remote or 'pickupIntent' in record):
+                if not actor or not confirms_pickup(record.get('pickupIntent'), texts.get(message_id, ''),
+                                                    item, numbers.get(item_id)):
+                    refuse(record, 'pickup requires wholeItem pickupIntent with a quoted IC pickup of this item')
+                    continue
         number = numbers.get(item_id)
         if stage == 'seen' and 'seen' not in previous and 'catalogId' in item and number is None:
             number = numbers[item_id] = next_number
