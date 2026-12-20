@@ -1862,7 +1862,7 @@ def illustration_references(state, files, source, pilot):
         name = scene_images.suggest_name(asset['path'], names)
         in_scene = name in named
         if pilot or in_scene:
-            offered.append({**asset, 'name': name, 'inScene': in_scene})
+            offered.append({**asset, 'name': name, 'inScene': in_scene, 'isCastMember': name in names})
     return offered
 
 
@@ -3299,7 +3299,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError('Party view keeps player characters off-camera. Choose another camera to include them.')
             if camera in ('shoulder', 'wide') and not character_ids:
                 raise ValueError('Choose at least one player character for this camera.')
-            references, characters = [], []
+            references, characters, npcs = [], [], []
             for character_id in character_ids:
                 character = require_player(state, character_id)
                 portrait = conn.execute('''SELECT COALESCE(source_mime,mime) AS mime,
@@ -3325,6 +3325,8 @@ class Handler(BaseHTTPRequestHandler):
                     # Pilot Mode may correct a guessed name; other players use the cast name.
                     label = ref['name'].strip() if pilot else asset['name']
                     references.append({'label': label, 'mime': asset['mediaType'], 'data': files[asset['path']]})
+                    if asset['isCastMember']:
+                        npcs.append(label)
             if sum(len(ref['data']) for ref in references) > scene_images.MAX_REFERENCE_BYTES:
                 raise ValueError('Selected reference images exceed 20 MB. Choose fewer images.')
             # Omitted: the tracked room's arrival view, if any. 'none': narration only. Else a Pilot's pick.
@@ -3338,7 +3340,7 @@ class Handler(BaseHTTPRequestHandler):
             prompt = scene_images.prompt_for(source['body'], direction.strip(), references, characters,
                                             [member['character'] for member in state['players']],
                                             scene_images.recent_setting(state['messages'], source['id']),
-                                            scene_location(state, source), camera, base)
+                                            scene_location(state, source), camera, base, npcs=npcs)
             conn.execute('''INSERT INTO scene_images
                 (id,save_id,session_id,player_id,source_message_id,direction,prompt,model,quality,size,status,created_at)
                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?)''',

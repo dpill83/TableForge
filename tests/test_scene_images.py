@@ -193,7 +193,7 @@ class SceneImageFlowTest(unittest.TestCase):
                          (self.player, self.save_id, JPEG))
         image, provider = self.generate()
         prompt, model, references = provider.call_args.args
-        self.assertIn('Show only these player characters: ["George"]', prompt)
+        self.assertIn('Include these selected player characters: ["George"]', prompt)
         self.assertEqual(references, [{'label': 'George', 'mime': 'image/jpeg', 'data': JPEG}])
         self.assertNotIn('secret dragon', prompt)
         with server.db() as conn:
@@ -310,6 +310,8 @@ class SceneImageFlowTest(unittest.TestCase):
             self.payload.update(playerId=self.other, pilot=False, npcReferences=refs)
             _, provider = self.generate()
             self.assertEqual([r['label'] for r in provider.call_args.args[2]], ['Celesta Yalonda'])
+            self.assertIn('Include every selected NPC visibly in the scene as a separate character: ["Celesta Yalonda"]',
+                          provider.call_args.args[0])
             self.payload.update(requestId=str(uuid.uuid4()), npcReferences=[{'assetId': faith['id'], 'name': 'Faith'}])
             with patch.object(scene_images, 'generate') as unused:
                 self.api_error(self.image_path, self.payload)
@@ -356,6 +358,54 @@ class SceneImageFlowTest(unittest.TestCase):
     def references(self, pilot):
         return self.api(f'/api/saves/{self.save_id}/image-references?playerId={self.player}'
                         f'&sourceMessageId={self.payload["sourceMessageId"]}' + ('&pilot=true' if pilot else ''))
+
+    def test_selected_npcs_are_visible_even_with_an_empty_authored_room(self):
+        self.prepare()
+        files = self.bind_scenes(1)
+        document = json.loads(files['scenes.json'])
+        document['scenes'][0]['reveal1']['prompt'] = 'An empty volcanic hall. No people or figures anywhere.'
+        files['scenes.json'] = json.dumps(document).encode()
+        names = ['Jerrilyn Roede', 'Garnet Elka', 'Gruumsh', 'Hidden Villain']
+        files.update({'cast.json': json.dumps({'cast': [{'name': name} for name in names]}).encode(),
+                      'npc/jerrilyn-roede.jpg': JPEG, 'npc/jerrilyn-roede-2.jpg': JPEG,
+                      'npc/garnet-elka.jpg': JPEG, 'npc/gruumsh.jpg': JPEG,
+                      'npc/hidden-villain.jpg': JPEG, 'maps/volcanic-hall.jpg': JPEG})
+        narration = 'George asks Jerrilyn about Garnet. Jerrilyn replies that Gruumsh values strength.'
+        with server.db() as conn:
+            conn.execute('UPDATE messages SET body=? WHERE id=?', (narration, self.payload['sourceMessageId']))
+            bindings = json.loads(conn.execute('SELECT resource_bindings FROM saves WHERE id=?',
+                                               (self.save_id,)).fetchone()[0])
+            conn.execute('UPDATE saves SET resource_bindings=? WHERE id=?',
+                         (json.dumps({**bindings, 'cast.json': 'cast.json'}), self.save_id))
+            for player_id in (self.player, self.other):
+                conn.execute("INSERT INTO player_portraits (player_id,save_id,mime,image,updated_at) "
+                             "VALUES (?,?,'image/jpeg',?,'today')", (player_id, self.save_id, JPEG))
+        with patch.object(server, 'stored_cartridge_files', return_value=files):
+            assets = self.references(True)['assets']
+            selected = [asset for asset in assets if asset['inScene'] or asset['path'].startswith('maps/')]
+            npc_names = list(dict.fromkeys(asset['name'] for asset in selected if asset['inScene']))
+            self.payload['npcReferences'] = [{'assetId': asset['id'], 'name': asset['name']} for asset in selected]
+            for camera in ('pov', 'shoulder', 'wide'):
+                with self.subTest(camera=camera):
+                    party = [] if camera == 'pov' else [self.player, self.other]
+                    self.payload.update(camera=camera, characterIds=party, requestId=str(uuid.uuid4()))
+                    _, provider = self.generate()
+                    prompt, _, references = provider.call_args.args
+                    self.assertIn('Include every selected NPC visibly in the scene as a separate character: '
+                                  + json.dumps(npc_names), prompt)
+                    self.assertEqual(set(npc_names), {'Jerrilyn Roede', 'Garnet Elka', 'Gruumsh'})
+                    self.assertIn('Multiple images labeled with the same name depict the same character', prompt)
+                    self.assertIn('An empty volcanic hall', prompt)
+                    self.assertIn('only to the reference moment and must not exclude the current cast', prompt)
+                    self.assertNotIn('Hidden Villain', prompt)
+                    reference_labels = [ref['label'] for ref in references]
+                    self.assertEqual(reference_labels.count('Jerrilyn Roede'), 2)
+                    self.assertIn('Volcanic Hall', reference_labels)
+                    if party:
+                        self.assertIn('Include these selected player characters: ["George", "Ethereal"]', prompt)
+                    else:
+                        self.assertNotIn('George', prompt)
+                        self.assertNotIn('Ethereal', prompt)
 
     def test_authored_room_view_is_the_default_base_for_everyone(self):
         self.prepare()
