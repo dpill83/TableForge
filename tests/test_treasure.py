@@ -462,7 +462,11 @@ There is space to rest here.
                                 'take two of the gummies in the bag', 'take two gummies, then pocket item 2',
                                 'take two gummies and leave the bag', 'take two gummies and the bag stays behind',
                                 'grab two gummies before leaving the bag', 'return after taking two gummies',
-                                "take two gummies and don't take the bag", 'take two gummies and do not pocket the bag'):
+                                "take two gummies and don't take the bag", 'take two gummies and do not pocket the bag',
+                                'take two gummies and don’t take the bag', 'take two gummies without taking the bag',
+                                'take two gummies but leave the bag', 'take only two gummies', 'take just two gummies',
+                                'take a gummy', 'take the dagger and two gummies', 'take two from the bag',
+                                'take a handful out of item 1'):
                 with self.subTest(record=record, declaration=declaration):
                     refused = []
                     result = treasure.resolve([record], items, prior, {7}, {5: 'shar'},
@@ -479,7 +483,8 @@ There is space to rest here.
                                 'take two gummies before picking the bag up',
                                 'take two gummies before pocketing item 1',
                                 'take two gummies before carrying the bag back',
-                                'take two gummies then retrieved the paper bag'):
+                                'take two gummies then retrieved the paper bag', 'take a bag of gummies',
+                                'take two from the bag and then pocket the bag', 'take just two gummies and the bag'):
                 with self.subTest(record=record, declaration=declaration):
                     result = treasure.resolve([record], items, prior, {7}, {5: 'shar'},
                                               texts={5: f'I go back to Area 2 to {declaration}.'})

@@ -867,12 +867,13 @@ PICKUP_VERB = (rf'(?:{PICKUP_UP}\s+up|tak(?:e|es|en|ing)|took|grab(?:s|bed|bing)
                r'carr(?:y|ies|ied|ying)|put(?:s|ting)?)')
 PICKUP_TARGET = re.compile(
     rf'\b{PICKUP_VERB}\s+'
-    r'(?P<direct>.+?)(?=[.!?;,\n]|\b(?:and|then|before|after|from|to|in|into|out of)\b|$)'
+    r'(?P<direct>.+?)(?=[.!?;,\n]|\b(?:and|but|without|then|before|after|from|to|in|into|out of)\b|$)'
     rf'|\b{PICKUP_UP}\s+(?P<split>[^.!?;,\n]+?)\s+up\b', re.IGNORECASE)
-COORDINATED_TARGET = re.compile(r'\s*(?:,\s*(?:and\s+)?|and\s+)(?:(?:the|a|an|this|that|my|our)\s+)?'
-                                r'(.+?)(?=[.!?;,\n]|\b(?:and|then|before|after|to|with)\b|$)', re.IGNORECASE)
-PORTION = re.compile(r'^\s*(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|some|half|'
-                     r'a few|a handful|a couple|a single|several)\b', re.IGNORECASE)
+COORDINATED_TARGET = re.compile(r'\s*(?:,\s*(?:and\s+)?|and\s+)'
+                                r'(.+?)(?=[.!?;,\n]|\b(?:and|but|without|then|before|after|from|to|with|in|out of)\b|$)', re.IGNORECASE)
+PORTION = re.compile(r'^\s*(?:(?:only|just)\s+)?(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|some|half|'
+                     r'a few|a handful|a couple|a single|several|an?)\b', re.IGNORECASE)
+NEGATED_PICKUP = re.compile(r"\b(?:not|never|without|don['’]?t|cannot|can['’]?t)\s+$", re.IGNORECASE)
 
 
 def takes_only_contents(said, item, number):
@@ -883,8 +884,7 @@ def takes_only_contents(said, item, number):
     container_word, contents = content_words(container[1]), content_words(container[2])
     # A negated instruction is not evidence that the container was picked up.
     pickups = [match for match in PICKUP_TARGET.finditer(said)
-               if not re.search(r"\b(?:not|never|don't|dont|cannot|can't|cant)\s+$",
-                                said[:match.start()], re.IGNORECASE)]
+               if not NEGATED_PICKUP.search(said, 0, match.start())]
     targets = [target['direct'] or target['split'] for target in pickups]
     if any(refers_to(target, item, number, container_word) for target in targets):
         return False
@@ -897,9 +897,18 @@ def takes_only_contents(said, item, number):
     for pickup in pickups:
         coordinated = COORDINATED_TARGET.match(said, pickup.end())
         while coordinated:
-            if words(coordinated[1]) in whole_names:
+            name = re.sub(r'^(?:the|a|an|this|that|my|our)\s+', '', coordinated[1], flags=re.IGNORECASE)
+            if words(name) in whole_names:
                 return False
+            targets.append(coordinated[1])
             coordinated = COORDINATED_TARGET.match(said, coordinated.end())
+    # "Take two from the bag" names the source instead of repeating its contents.
+    for pickup in pickups:
+        if pickup['direct'] and PORTION.fullmatch(pickup['direct'].strip()):
+            source = re.match(r'(?:from|out of)\s+([^.!?;,\n]+?)(?=\b(?:and|but|then|before|after)\b|[.!?;,\n]|$)',
+                              said[pickup.end():], re.IGNORECASE)
+            if source and refers_to(source[1], item, number, container_word):
+                return True
     return any(PORTION.match(target) and contents & content_words(target) for target in targets)
 
 
