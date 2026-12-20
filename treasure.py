@@ -889,7 +889,7 @@ PICKUP_TARGET = re.compile(
 COORDINATED_TARGET = re.compile(r'\s*(?:,\s*(?:and\s+)?|and\s+)'
                                 r'(.+?)(?=[.!?;,\n]|\b(?:and|but|without|then|before|after|from|to|with|in|out of|if|unless|provided)\b|$)', re.IGNORECASE)
 NEGATED_PICKUP = re.compile(
-    r"\b(?:not|never|without|cannot|[a-z]+n['’]t|dont|cant|wont)"
+    r"\b(?:not|never|without|cannot|[a-z]+n['’]t|dont|cant|wont|instead\s+of|rather\s+than)"
     # "Not only" and "not just" affirm the action rather than declining it.
     r'(?:\s+(?:ever|even|yet|really|(?!only\b)\w+ly))*'
     r'(?:\s+(?:(?:want|intend|plan|mean|choose|decide|try|attempt|need|going|about)\s+)?to'
@@ -906,9 +906,10 @@ RELEASE_TARGET = re.compile(
     rf'\b{PUT_DOWN}\s+{RELEASE_PARTICLE}\s+(?P<split>.+?)(?=[.!?;,\n]|\b(?:and|then|before|after|on|in|into|to)\b|$)'
     rf'|\b{PUT_DOWN}\s+(?P<direct>[^.!?;,\n]+?)\s+{RELEASE_PARTICLE}\b',
     re.IGNORECASE)
-NEW_CLAUSE = re.compile(rf'\s*(?:{PICKUP_VERB}|leave|drop|put|keep|return|ignore|examine|inspect|'
-                        r'hand|give|look|check|open|close|hide|set|use|do|don[’\']?t|not|'
-                        r'then|before|after|if|unless|provided|without|but)\b', re.IGNORECASE)
+NEW_CLAUSE = re.compile(r'\s*(?:(?:I|we|you|he|she|they|it)\s+)?(?:(?:also|just|then|\w+ly)\s+)*'
+                        rf'(?:{PICKUP_VERB}|{PUT_DOWN}|drop|keep|return|ignore|examine|inspect|'
+                        r'hand|give|look|check|open|close|hide|use|do|don[’\']?t|not|'
+                        r'then|before|after|if|unless|provided|without|but|instead|rather)\b', re.IGNORECASE)
 
 
 def confirms_pickup(intent, said, item, number):
