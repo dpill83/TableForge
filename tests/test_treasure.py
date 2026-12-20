@@ -475,7 +475,9 @@ There is space to rest here.
                     invalid = dict(record, pickupIntent=intent) if intent is not None else record
                     self.assertEqual(treasure.resolve([invalid], items, prior, {7}, {5: 'shar'},
                                                       texts={5: 'I take the bag.'}), [])
-            for declaration in ("don't take the bag", 'take the bag straps', 'take the bagel'):
+            for declaration in ("don't take the bag", 'take the bag straps', 'take the bagel',
+                                "I won't take the bag", 'Can I take the bag?',
+                                'If I take the bag, will they notice?', 'take the bag (item 2)'):
                 self.assertEqual(treasure.resolve([dict(record, pickupIntent=whole('take the bag'))],
                                                   items, prior, {7}, {5: 'shar'}, texts={5: declaration}), [])
             for declaration in ('take a dozen gummies', 'take the gummies', 'take two of the gummies', 'take 2 gummies', 'grab some of the gummies',
@@ -486,7 +488,10 @@ There is space to rest here.
                                 'take two gummies and don’t take the bag', 'take two gummies without taking the bag',
                                 'take two gummies but leave the bag', 'take only two gummies', 'take just two gummies',
                                 'take a gummy', 'take the dagger and two gummies', 'take two from the bag',
-                                'take a handful out of item 1'):
+                                'take a handful out of item 1', 'take two gummies and put the bag back',
+                                'take two gummies and put the bag in the chest',
+                                'take two gummies and leave the dagger and the bag',
+                                'take the paper bag (item 2)'):
                 with self.subTest(record=record, declaration=declaration):
                     refused = []
                     result = treasure.resolve([dict(record, pickupIntent=whole(declaration))],
@@ -505,7 +510,9 @@ There is space to rest here.
                                 'take two gummies before pocketing item 1',
                                 'take two gummies before carrying the bag back',
                                 'take two gummies then retrieved the paper bag', 'take a bag of gummies',
-                                'take two from the bag and then pocket the bag', 'take just two gummies and the bag'):
+                                'take two from the bag and then pocket the bag', 'take just two gummies and the bag',
+                                'take the whole bag', 'take the entire paper bag with me',
+                                'pick up the bag (item 1)', 'put the bag into my backpack'):
                 with self.subTest(record=record, declaration=declaration):
                     result = treasure.resolve([dict(record, pickupIntent=whole(declaration))],
                                               items, prior, {7}, {5: 'shar'},
