@@ -15,6 +15,10 @@ REQUESTS = {
     'ask': 'Private Pilot Ask',
     'summary': 'Campaign summary',
     'wrapup': 'Adventure wrap-up',
+    'campaign-handoff': 'Campaign handoff',
+}
+DEFAULT_REQUESTS = {
+    'campaign-handoff': {'mode': 'fixed', 'model': 'gpt-6.2-sol', 'effort': 'high'},
 }
 EFFORTS = ('none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max')
 MODEL_ID = re.compile(r'[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,199}')

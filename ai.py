@@ -28,6 +28,7 @@ import routing_settings
 import runtime_prompts
 import travel_offer
 import adventure_end
+import campaign_handoff
 
 ASK_PROMPT = (
     'You are the AI-DM for TableForge in an operational Pilot console. '
@@ -705,6 +706,8 @@ def character_reference(context):
 
 
 def chat_messages(context):
+    if context.get('purpose') == campaign_handoff.PURPOSE:
+        return campaign_handoff.chat_messages(context)
     if context.get('adventureRecords'):
         return [{'role': 'system', 'content': adventure_records.INSTRUCTIONS},
                 {'role': 'user', 'content': json.dumps({key: context[key] for key in ('evidence', 'records')},
@@ -1008,6 +1011,7 @@ def routing_description(context):
         'ooc': 'Answer a public rules or action question or make a DM ruling on observable conditions without advancing play.',
         'summary': 'Update the cumulative campaign summary from earlier play, retaining facts and open threads.',
         'wrapup': 'Write the end-of-adventure wrap-up: epilogue, XP and treasure tally, loose threads.',
+        campaign_handoff.PURPOSE: 'Reconcile adventure records and final outcomes into a concise editable campaign continuity patch.',
     }
     task = tasks.get(purpose, tasks['advance'])
     if purpose == 'advance' and context.get('opening'):
@@ -1050,6 +1054,10 @@ class MockProvider:
             on_request(json.dumps({'model': runtime_status()['model'], 'messages': chat_messages(context)}))
         if context.get('adventureRecords'):
             return '{"observations": []}'
+        if context.get('purpose') == campaign_handoff.PURPOSE:
+            source = context['source']
+            return json.dumps({'log': {key: source['log'][key] for key in ('summary', 'endedAt', 'whoDidWhat')},
+                               'changes': []})
         if context.get('purpose') == 'wrapup':
             names = [member['character'] for member in context['party']]
             return ('## Epilogue\n\nMock epilogue: the patron counts out your reward.\n\n## Rewards (OOC)\n\n'
@@ -1110,7 +1118,7 @@ def routing_state(enabled):
 def request_type(context):
     """Classify the request from its server-side purpose and current play state."""
     purpose = context.get('purpose', 'advance')
-    if purpose in ('summary', 'ooc', 'ask', 'wrapup'):
+    if purpose in ('summary', 'ooc', 'ask', 'wrapup', campaign_handoff.PURPOSE):
         return purpose
     if context.get('combatResume'):
         return 'aftermath'
@@ -1124,7 +1132,7 @@ def table_play_route(purpose):
         return 'gpt-6-luna', 'medium'
     if purpose == 'ooc':
         return TABLE_PLAY_MODEL, 'low'
-    if purpose in ('aftermath', 'opening'):
+    if purpose in ('aftermath', 'opening', campaign_handoff.PURPOSE):
         return TABLE_PLAY_MODEL, 'high'
     return TABLE_PLAY_MODEL, 'medium'
 
@@ -1262,10 +1270,14 @@ class OpenAIProvider:
     def select_model(self, context):
         purpose = request_type(context)
         override = self.request_overrides.get(purpose)
+        inherited_default = not override and not self.table_play_routing and purpose in routing_settings.DEFAULT_REQUESTS
+        if inherited_default:
+            override = routing_settings.DEFAULT_REQUESTS[purpose]
         if override and override['mode'] == 'fixed':
             return override['model'], {**routing_state(False), 'policy': 'custom', 'requestMode': 'fixed',
                                       'requestRoute': routing_settings.REQUESTS[purpose],
-                                      'effortOverride': override['effort'], 'effortSource': 'request settings'}
+                                      'effortOverride': override['effort'],
+                                      'effortSource': 'request default' if inherited_default else 'request settings'}
         if self.table_play_routing and not override:
             model, effort = table_play_route(purpose)
             return model, {**routing_state(True), 'policy': 'table-play', 'model': model,
@@ -1411,7 +1423,7 @@ class OpenAIProvider:
             headers={'Authorization': 'Bearer ' + self.key, 'Content-Type': 'application/json'},
         )
         try:
-            timeout = OPENAI_TIMEOUT
+            timeout = 180 if context.get('purpose') == campaign_handoff.PURPOSE else OPENAI_TIMEOUT
             if on_text is not None:
                 now = time.monotonic()
                 deadline = now + NARRATION_STREAM_SECONDS

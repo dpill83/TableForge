@@ -2,6 +2,7 @@ import json
 import unittest
 
 import adventure_end
+import ai
 import campaign_handoff
 
 
@@ -55,3 +56,31 @@ class CampaignHandoffTest(unittest.TestCase):
         draft = campaign_handoff.draft(state, {})
         self.assertIn('main goal: unconfirmed', json.dumps(draft))
         self.assertEqual(draft['log']['summary'], 'obsolete')
+
+    def test_consolidation_uses_public_evidence_and_preserves_metadata(self):
+        context = campaign_handoff.consolidation_context(silver(), {
+            'openThread': {'summary': 'Uphill drain', 'seedForNext': 'Trace the channel', 'secret': 'unplayed'}})
+        messages = ai.chat_messages(context)
+        self.assertEqual(ai.request_type(context), campaign_handoff.PURPOSE)
+        self.assertIn('final outcomes', messages[0]['content'])
+        self.assertIn('Trace the channel', messages[1]['content'])
+        for absent in ('obsolete', 'private', 'unplayed'):
+            self.assertNotIn(absent, messages[1]['content'])
+        result = campaign_handoff.consolidate(json.dumps({
+            'log': {'summary': 'The party returned with 20 gp still owed.', 'endedAt': 'City', 'whoDidWhat': ''},
+            'changes': [{'op': 'add', 'section': 'recurringNPCs', 'entry': {'name': 'Helga', 'notes': 'Friendly'}}]
+        }), context['source'])
+        self.assertEqual(result['campaignStatePatch'], 1)
+        self.assertEqual(result['adventure'], 'Silver in the Drain')
+        self.assertEqual(result['log']['date'], '2026-12-13')
+        self.assertEqual(result['log']['endedAt'], 'City')
+        self.assertEqual(len(result['changes']), 2)
+        self.assertIn('main goal: met', result['changes'][0]['entry']['fact'])
+
+    def test_consolidation_rejects_invalid_patch(self):
+        source = example()
+        log = {'summary': 'Returned.', 'endedAt': '', 'whoDidWhat': ''}
+        for output in ('not JSON', json.dumps({'log': log, 'changes': [{'op': 'delete', 'section': 'worldFacts',
+                      'entry': {'fact': 'Remove history'}}]}), json.dumps({'log': log, 'changes': [None]})):
+            with self.subTest(output=output), self.assertRaises(ValueError):
+                campaign_handoff.consolidate(output, source)

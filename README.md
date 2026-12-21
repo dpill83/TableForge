@@ -710,15 +710,20 @@ not `TableForge v2`.
 
 ## Campaign handoff
 
-After **Wrap up adventure**, TableForge prepares a draft and offers **Review now**, **Review later**
+After **Wrap up adventure**, TableForge offers **Review now**, **Review later**
 or **Skip**. Reopen **Pilot Mode → Campaign handoff** with the cartridge attached at any time.
 **Mark reviewed and download** records review on this browser for that wrap-up. Keep the downloaded
 file with your edits. Reopening creates a fresh draft from the save. A new wrap-up starts a new review.
 AdventureForge cannot see this browser decision or tell whether you have imported a patch.
-Review the latest wrap-up, fact ledger, records, loot journal and rewards. Confirm the final
-location and any failed objectives. An unmarked main goal means unconfirmed. Check for duplicate
-or outdated entries, especially after corrections. Hooks can include unpublished cartridge leads.
-Keep them separate from discoveries. The download uses no AI and changes no save or campaign.
+When you review, TableForge uses one AI request on the independently configurable **Campaign handoff** route
+(default `gpt-6.2-sol` / high) to consolidate the latest wrap-up, fact ledger, records, loot journal and rewards.
+It merges duplicate entries, reconciles final outcomes, and removes incidental observations and ordinary character
+inventory. It preserves named recurring NPCs, consequential relationships, active narrative conditions, items
+relevant to future adventures, and unresolved threads for human review.
+Confirm the final location, rewards, consequential decisions, relationships, and unresolved hooks. An unmarked
+main goal means unconfirmed. Hooks can include unpublished cartridge leads. Check and edit the draft before
+downloading it. If generation fails, retry from the review dialog. Preparing and downloading the draft
+does not modify adventure history or the campaign.
 
 In AdventureForge's Campaign State Editor select the destination campaign, open **Session patch**,
 paste the downloaded JSON, choose **Review patch**, check matches, then apply and save.

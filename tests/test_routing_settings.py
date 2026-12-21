@@ -32,7 +32,7 @@ class RoutingSettingsTest(unittest.TestCase):
 
     def test_terminal_search_validates_selection_and_saves_for_next_request(self):
         initial_provider = ai.current_provider(self.data)
-        inputs = ['2', '6.2', '1', '6', '11', '1']
+        inputs = ['2', '6.2', '1', '6', '12', '1']
         with patch('builtins.input', side_effect=inputs), patch('builtins.print'), \
                 patch.object(editor, 'openai_json', side_effect=[
                     {'data': [{'id': 'gpt-6.2-sol'}, {'id': 'gpt-4o-mini'}]}, {'choices': [{}]},
@@ -86,12 +86,40 @@ class RoutingSettingsTest(unittest.TestCase):
             'mode': 'fixed', 'model': 'gpt-6-astra', 'effort': 'xhigh',
         }}}
         routing_settings.save(self.data, original)
-        with patch('builtins.input', side_effect=['5', '', 'embed', '1', '1', '11', '1', '12']), \
+        with patch('builtins.input', side_effect=['5', '', 'embed', '1', '1', '12', '1', '13']), \
                 patch('builtins.print'), patch.object(editor, 'openai_json', side_effect=[
                     {'data': [{'id': 'text-embedding-3-large'}]}, ValueError('OpenAI returned HTTP 400.'),
                 ]):
             editor.run(self.data)
         self.assertEqual(routing_settings.load(self.data), original)
+
+    def test_campaign_handoff_has_independent_model_and_effort(self):
+        settings = {'tiers': {}, 'requests': {
+            'summary': {'mode': 'fixed', 'model': 'gpt-6-luna', 'effort': 'medium'},
+            'campaign-handoff': {'mode': 'fixed', 'model': 'gpt-6.2-sol', 'effort': 'high'},
+        }}
+        routing_settings.save(self.data, settings)
+        provider = ai.current_provider(self.data)
+        context = {'purpose': 'campaign-handoff', 'source': {}, 'authoredLead': None, 'corrections': []}
+        with patch('ai.urllib.request.urlopen', return_value=response({'choices': [{'message': {'content': '{}'}}]})) as opened:
+            result = provider.generate(context)
+        opened.assert_called_once()
+        payload = json.loads(opened.call_args.args[0].data)
+        self.assertEqual((payload['model'], payload['reasoning_effort']), ('gpt-6.2-sol', 'high'))
+        self.assertEqual(result.routing['requestRoute'], 'Campaign handoff')
+        self.assertEqual(provider.select_model({'purpose': 'summary'})[0], 'gpt-6-luna')
+
+    def test_campaign_handoff_defaults_to_sol_high_even_with_laya_enabled(self):
+        provider = ai.current_provider(self.data)
+        context = {'purpose': 'campaign-handoff', 'source': {}, 'authoredLead': None, 'corrections': []}
+        with patch('ai.urllib.request.urlopen', return_value=response({'choices': [{'message': {'content': '{}'}}]})) as opened:
+            result = provider.generate(context)
+        opened.assert_called_once()
+        payload = json.loads(opened.call_args.args[0].data)
+        self.assertEqual((payload['model'], payload['reasoning_effort']), ('gpt-6.2-sol', 'high'))
+        self.assertEqual(opened.call_args.kwargs['timeout'], 180)
+        self.assertEqual(result.routing['effortSource'], 'request default')
+        self.assertIn('gpt-6.2-sol', editor.describe('requests', 'campaign-handoff', {}, False, True))
 
     def test_second_editor_cannot_overwrite_changes_from_its_old_snapshot(self):
         before = routing_settings.load(self.data)

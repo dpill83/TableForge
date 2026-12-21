@@ -88,6 +88,8 @@ class RoutingTest(unittest.TestCase):
             ({'purpose': 'summary', 'previousSummary': ''}, 'gpt-6-luna', 'medium', 'Campaign summary'),
             ({'purpose': 'wrapup', 'party': [], 'records': [], 'allOutcomes': []},
              'gpt-6.2-sol', 'medium', 'Adventure wrap-up'),
+            ({'purpose': 'campaign-handoff', 'source': {}, 'authoredLead': None, 'corrections': []},
+             'gpt-6.2-sol', 'high', 'Campaign handoff'),
         ]
         for fields, model, effort, reason in requests:
             with self.subTest(fields=fields):

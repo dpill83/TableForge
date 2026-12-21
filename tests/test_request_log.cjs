@@ -147,6 +147,11 @@ test('legacy records do not fabricate routes or reported models', () => {
   assert.match(html, /Full payload unavailable/);
 });
 
+test('campaign handoff is labeled independently of campaign summary', () => {
+  const html = render({...entry, purpose: 'campaign-handoff'});
+  assert.match(html, /<strong>Campaign handoff<\/strong>/);
+});
+
 test('untrusted routing, provider and payload strings are escaped', () => {
   const unsafe = '<img src=x onerror=alert(1)>';
   const html = render({...entry, id: unsafe, reportedModel: unsafe, error: unsafe, payload: unsafe,

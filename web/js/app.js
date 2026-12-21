@@ -221,7 +221,7 @@
   const request = async (path, body) => {
     const controller=new AbortController();
     const zip=typeof Blob!=='undefined'&&body instanceof Blob;
-    const generating=body!==undefined&&/\/(images|advance|start|ask|summary-draft|combat-outcome|combat-retry|combat-correction)$/.test(path);
+    const generating=body!==undefined&&/\/(images|advance|start|ask|summary-draft|campaign-handoff|combat-outcome|combat-retry|combat-correction)$/.test(path);
     const bulky=!!body?.image||!!body?.images?.length;
     const timer=setTimeout(()=>controller.abort(),zip?300000:generating?210000:bulky?120000:15000);
     try{
@@ -4585,20 +4585,33 @@
       render();
     };
     try{
-      const draft=await request('saves/'+s.save.id+'/campaign-handoff',{playerId,pilot:true});
       if(!current())return;
-      if(!offer)return review();
-      modal('<h3>Review campaign history together?</h3><p>Your session patch is ready. Check decisions, rewards and loose threads while the group is here, or return to Pilot Mode → Campaign handoff before the next adventure.</p>'+
+      if(!offer)return await prepare();
+      modal('<h3>Review campaign history together?</h3><p>Prepare a concise campaign patch with AI, then review decisions, rewards and loose threads while the group is here, or return to Pilot Mode → Campaign handoff before the next adventure.</p>'+
         '<p>For a one-shot, you can skip this. Nothing is sent to AdventureForge automatically.</p>'+
         '<div class="actions"><button class="btn primary" id="reviewHandoff">Review now</button><button class="btn" id="laterHandoff">Review later</button><button class="btn" id="skipHandoff">Skip</button></div>');
-      $('reviewHandoff').onclick=()=>{if(current())review();};
+      $('reviewHandoff').onclick=()=>{if(current())prepare();};
       for(const [id,value] of [['laterHandoff','later'],['skipHandoff','skip']]){
         $(id).onclick=()=>{$('modalRoot').replaceChildren();remember(value);};
       }
-      function review(){
-        const records=s.adventureRecords;
+      async function prepare(){
+        if(!current())return;
+        modal('<h3>Preparing campaign handoff</h3><p id="handoffPreparing" role="status">AI is consolidating the final outcomes, rewards, relationships and unresolved hooks…</p><div class="actions"><button class="btn" data-close>Close</button></div>');
+        const pending=$('handoffPreparing');
+        try{
+          const draft=await request('saves/'+s.save.id+'/campaign-handoff',{playerId,pilot:true});
+          if(current()&&$('handoffPreparing')===pending)review(draft);
+        }catch(error){
+          if(!current()||$('handoffPreparing')!==pending)return;
+          modal('<h3>Campaign handoff</h3><p id="handoffError" role="status"></p><div class="actions"><button class="btn" data-close>Close</button><button class="btn primary" id="retryHandoff">Retry</button></div>');
+          $('handoffError').textContent=error.message||'Campaign handoff preparation failed.';
+          $('retryHandoff').onclick=prepare;
+        }
+      }
+      function review(draft){
+        const records=state.save.adventureRecords;
         const warning=records.pending||records.failed?'<p>Some records are pending or failed. Check for missing outcomes before exporting.</p>':'';
-        modal('<h3>Campaign handoff</h3><p>Review the latest wrap-up and shared records. Edit the main goal and any failed objectives, confirm where the party ended, and remove anything you want to leave out. Hooks may include unpublished cartridge material. Keep them unresolved.</p>'+
+        modal('<h3>Campaign handoff</h3><p>Review the AI-consolidated draft. Confirm outcomes, rewards, relationships, unresolved hooks and where the party ended. Edit or remove entries as needed. Hooks may include unpublished cartridge material.</p>'+
           warning+'<div id="handoffReview"></div><p>In AdventureForge, open the campaign editor, choose Session patch, paste the downloaded JSON and select Review patch.</p>'+
           '<div class="actions"><button class="btn" data-close>Cancel</button><button class="btn primary" id="handoffDownload">Mark reviewed and download</button></div><p id="handoffResult" role="status"></p>','wide');
         const root=$('handoffReview');
