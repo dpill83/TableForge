@@ -413,3 +413,51 @@ test('occasional Pilot controls surface on chapter and adventure suggestions whi
   state.events=[{kind:'adventure_end_suggested',body:'{}'}];render(state,false);assert.equal(nodes.wrapUpAdventure.parentElement,panel);
   state.events.push({kind:'adventure_wrapup'});render(state,false);assert.equal(nodes.wrapUpAdventure.parentElement,more);assert.equal(nodes.campaignHandoff.classList.hidden,false);
 });
+
+test('campaign handoff reopens the same in-flight preparation and retains draft edits',async()=>{
+  const source=readFileSync(require.resolve('../web/js/app.js'),'utf8');
+  const start=source.indexOf('  const handoffPreparations=new Map();');
+  const end=source.indexOf("  $('campaignHandoff').onclick",start);
+  const calls=[];
+  const prepare=runInNewContext(source.slice(start,end)+'\npreparedCampaignHandoff',{
+    request:(path,body)=>new Promise((resolve,reject)=>calls.push({path,body,resolve,reject}))
+  });
+  const first=prepare('save',1,'pilot');
+  const reopened=prepare('save',1,'pilot');
+  assert.equal(reopened,first);
+  assert.equal(calls.length,1);
+  const draft={log:{summary:'Original'}};
+  calls[0].resolve(draft);
+  assert.equal(await reopened,draft);
+  draft.log.summary='Reviewed edit';
+  assert.equal((await prepare('save',1,'pilot')).log.summary,'Reviewed edit');
+  assert.equal(calls.length,1);
+
+  const next=prepare('save',2,'pilot');
+  calls[1].reject(new Error('Provider failed'));
+  await assert.rejects(next,/Provider failed/);
+  const retry=prepare('save',2,'pilot');
+  assert.equal(calls.length,3);
+  calls[2].resolve({log:{summary:'New wrap'}});
+  assert.equal((await retry).log.summary,'New wrap');
+});
+
+test('protected modals ignore backdrop clicks and retain explicit close controls',()=>{
+  const source=readFileSync(require.resolve('../web/js/app.js'),'utf8');
+  const start=source.indexOf('  const modal=(html');
+  const end=source.indexOf('  // Editing or deleting',start);
+  let overlay,button,closed=0;
+  const root={set innerHTML(_){overlay={};button={};},querySelector:()=>overlay,
+    querySelectorAll:()=>[button],replaceChildren:()=>{closed++;}};
+  const modal=runInNewContext(source.slice(start,end)+'\nmodal',{$:()=>root,stopTableVoicePreview:()=>{}});
+  const backdrop={target:{classList:{contains:name=>name==='overlay'}}};
+  modal('ordinary');
+  overlay.onclick(backdrop);
+  assert.equal(closed,1);
+  modal('handoff','',{closeOnBackdrop:false});
+  overlay.onclick?.(backdrop);
+  assert.equal(closed,1);
+  button.onclick();
+  assert.equal(closed,2);
+  assert.match(source,/const handoffModal=\(html,size=''\)=>modal\(html,size,\{closeOnBackdrop:false\}\)/);
+});

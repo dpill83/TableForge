@@ -713,7 +713,9 @@ not `TableForge v2`.
 After **Wrap up adventure**, TableForge offers **Review now**, **Review later**
 or **Skip**. Reopen **Pilot Mode → Campaign handoff** with the cartridge attached at any time.
 **Mark reviewed and download** records review on this browser for that wrap-up. Keep the downloaded
-file with your edits. Reopening creates a fresh draft from the save. A new wrap-up starts a new review.
+file with your edits. Clicking outside the handoff dialog leaves it open. If you close it, reopening in the same
+browser tab resumes preparation or restores the editable draft. Reloading the page or writing a new wrap-up
+starts a new review.
 AdventureForge cannot see this browser decision or tell whether you have imported a patch.
 When you review, TableForge uses one AI request on the independently configurable **Campaign handoff** route
 (default `gpt-6.2-sol` / high) to consolidate the latest wrap-up, fact ledger, records, loot journal and rewards.
