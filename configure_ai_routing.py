@@ -215,6 +215,9 @@ def describe(group, name, row, table_play, laya_enabled, *, service_model=None):
     if table_play:
         model, effort = ai.table_play_route(name)
         return f'Inherit Table play / {model} / {effort}'
+    if name in settings.DEFAULT_REQUESTS:
+        default = settings.DEFAULT_REQUESTS[name]
+        return f'Inherit request default / {default["model"]} / {EFFORT_LABELS[default["effort"]]}'
     return 'Inherit Laya' if laya_enabled else f'Inherit server default / {ai.configured_model()}'
 
 

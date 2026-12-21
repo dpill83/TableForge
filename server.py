@@ -1526,7 +1526,8 @@ def generate_summary(save_id, session_id, context, *, purpose='summary', validat
     except Exception:
         with LOCK, db() as conn:
             conn.execute("UPDATE ai_requests SET status='failed',finished_at=?,error=? WHERE id=?",
-                         (utc(), 'Adventure record request failed' if validate else 'Automatic summary failed', audit_id))
+                         (utc(), 'Campaign handoff request failed' if purpose == campaign_handoff.PURPOSE else
+                          'Adventure record request failed' if validate else 'Automatic summary failed', audit_id))
         raise
     invalid = None
     result = text
@@ -2847,7 +2848,13 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError('Wrap up the adventure before creating a campaign handoff')
                     if not state['cartridge']['available']:
                         raise ValueError('Locate the cartridge to include its open thread')
-                    draft = campaign_handoff.draft(state, adventure_for(state).run_data)
+                    context = campaign_handoff.consolidation_context(state, adventure_for(state).run_data)
+                    wrap = next(event for event in reversed(state['events']) if event['kind'] == adventure_end.WRAPUP)
+                try:
+                    draft = generate_summary(parts[2], wrap['session_id'], context, purpose=campaign_handoff.PURPOSE,
+                                             validate=lambda text: campaign_handoff.consolidate(text, context['source']))
+                except Exception as error:
+                    raise ValueError('Could not prepare the campaign handoff. Reopen Campaign handoff to try again.') from error
                 return self.respond(draft)
             if len(parts) == 4 and parts[:2] == ['api', 'saves'] and parts[3] == 'wrap-up':
                 return self.handle_wrapup(parts[2], payload)

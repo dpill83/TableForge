@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 import adventure_end
 import ai
+import campaign_handoff
 import chat_export
 import combat
 import server
@@ -42,10 +43,19 @@ class AdventureEndTest(unittest.TestCase):
         self.assertIn('Wrap up', self.api_error(path, payload)['error'])
         self.advance(save_id, 'The party returns.')
         wrapped = self.wrap_up(save_id, player)
-        draft = self.api(path, payload)
+        answer = {'log': {'summary': 'The party returned. Rewards: 100 XP each.', 'endedAt': '', 'whoDidWhat': ''},
+                  'changes': [{'op': 'add', 'section': 'openThreads', 'entry': {'summary': 'Mock thread.', 'stakes': ''}}]}
+        invalid = test_flow.FakeProvider('not JSON')
+        with patch.object(ai, 'current_provider', return_value=invalid):
+            self.assertIn('try again', self.api_error(path, payload)['error'])
+        fake = test_flow.FakeProvider(json.dumps(answer))
+        with patch.object(ai, 'current_provider', return_value=fake):
+            draft = self.api(path, payload)
         self.assertEqual(draft['campaignStatePatch'], 1)
         self.assertEqual(draft['adventure'], wrapped['cartridge']['title'])
-        self.assertIn('## Rewards', draft['log']['summary'])
+        self.assertEqual(answer['log']['summary'], draft['log']['summary'])
+        self.assertEqual(fake.context['purpose'], campaign_handoff.PURPOSE)
+        self.assertEqual(draft['changes'][1], answer['changes'][0])
         self.assertEqual(wrapped['events'], self.api(f'/api/saves/{save_id}')['events'])
 
     def test_the_ai_dm_calls_the_ending_and_a_pilot_wraps_up(self):
