@@ -102,6 +102,36 @@
     }
   }
 
+  // One in-flight update at a time. Coalesce mouse motion, send a release promptly,
+  // and refresh a stationary held pointer so the server can expire abandoned ones.
+  class PointerSender {
+    constructor({send,now=()=>Date.now(),interval=50,heartbeat=350}){
+      Object.assign(this,{send,now,interval,heartbeat});
+      this.active=null;this.pending=null;this.sending=false;this.lastSent=-Infinity;this.timer=null;
+    }
+    move(value){this.active=value;this.queue(value);}
+    stop(){
+      if(!this.active)return;
+      const release={...this.active,point:null};this.active=null;this.queue(release,true);
+    }
+    tick(){if(this.active&&!this.pending&&this.now()-this.lastSent>=this.heartbeat)this.queue(this.active);}
+    queue(value,immediate=false){
+      this.pending=value;
+      if(this.sending)return;
+      clearTimeout(this.timer);
+      const wait=immediate?0:Math.max(0,this.interval-(this.now()-this.lastSent));
+      if(wait)this.timer=setTimeout(()=>this.flush(),wait);else this.flush();
+    }
+    async flush(){
+      if(this.sending||!this.pending)return;
+      const value=this.pending;this.pending=null;this.sending=true;this.lastSent=this.now();
+      try{await this.send(value);}catch{/* Retry while held; an abandoned pointer expires. */}
+      finally{this.sending=false;if(this.pending)this.queue(this.pending,this.pending.point===null);}
+    }
+  }
+
+  const POINTER_COLORS=['#ff5a5f','#49b6ff','#48dd86','#ffc857','#d88cff','#ff9d5c','#2de0dc','#ff81c4','#d4e56e','#bfbfff'];
+
   // The party token and any markers over a pannable, zoomable image. Mouse and pen
   // drag a token at once; touch selects it first, so panning never grabs a token.
   class TableMapView {
@@ -330,6 +360,6 @@
     if(!command&&(event.key==='Delete'||event.key==='Backspace'))return 'remove';
     return command&&event.key?.toLowerCase()==='z'?'undo':null;
   };
-  const api={keyCommand,CONDITIONS,markWords,markBadges,TableMapView,MapLink,newerMap,COLORS,ICONS,DEFAULT_SCALE,initials,symbolText,markerPixels,fitView,toImage,toStage,zoomAt,pinchView};
+  const api={keyCommand,CONDITIONS,markWords,markBadges,TableMapView,MapLink,PointerSender,POINTER_COLORS,newerMap,COLORS,ICONS,DEFAULT_SCALE,initials,symbolText,markerPixels,fitView,toImage,toStage,zoomAt,pinchView};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.TableForgeMap=api;
 })(typeof window==='undefined'?globalThis:window);

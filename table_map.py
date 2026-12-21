@@ -107,6 +107,86 @@ class Changes:
 CHANGES = Changes()
 
 
+class MapPointers:
+    """Live, expiring pointer positions; never written to the save or its revision."""
+    TTL = 1.5
+
+    def __init__(self, now=time.monotonic):
+        self.now = now
+        self.changes = Changes()
+        self.points = {}
+        self.version = 0
+        self.epoch = CHANGES.epoch
+
+    def _prune(self):
+        if self.epoch != CHANGES.epoch:
+            self.points.clear()
+            self.epoch = CHANGES.epoch
+        now = self.now()
+        for key, (_, deadline) in list(self.points.items()):
+            if deadline <= now:
+                del self.points[key]
+
+    def _snapshot(self, save_id):
+        self._prune()
+        return [data for (sid, _), (data, _) in self.points.items() if sid == save_id]
+
+    def snapshot(self, save_id):
+        with self.changes.condition:
+            return self._snapshot(save_id)
+
+    def update(self, save_id, player_id, asset_id, point, name, color):
+        with self.changes.condition:
+            self._prune()
+            key = (save_id, player_id)
+            if point is None:
+                if key in self.points and self.points[key][0]['assetId'] == asset_id:
+                    del self.points[key]
+            else:
+                self.version += 1
+                self.points[key] = ({'playerId': player_id, 'assetId': asset_id, 'point': point,
+                                     'name': name, 'color': color, 'version': self.version},
+                                    self.now() + self.TTL)
+            self.changes.condition.notify_all()
+
+    def wait(self, save_id, previous, timeout=10):
+        with self.changes.condition:
+            end = self.now() + timeout
+            while True:
+                current = self._snapshot(save_id)
+                if current != previous:
+                    return current
+                now = self.now()
+                remaining = end - now
+                if remaining <= 0:
+                    return previous
+                # Expiration itself must wake a viewer, even if the sender disappeared.
+                deadlines = [deadline - now for (sid, _), (_, deadline) in self.points.items() if sid == save_id]
+                self.changes.condition.wait(min([remaining, *deadlines]))
+
+
+POINTERS = MapPointers()
+
+
+def pointer_update(conn, save_id, payload):
+    players = list(conn.execute('SELECT id,character FROM players WHERE save_id=? ORDER BY rowid', (save_id,)))
+    player_id = payload.get('playerId')
+    color = next((i for i, player in enumerate(players) if player['id'] == player_id), None)
+    if color is None:
+        raise ValueError('Select a player first')
+    asset_id, point = payload.get('assetId'), payload.get('point')
+    if not isinstance(asset_id, str) or not asset_id:
+        raise ValueError('Choose a shared map')
+    if point is not None:
+        save = conn.execute('SELECT table_map_asset_id FROM saves WHERE id=?', (save_id,)).fetchone()
+        if not save or save['table_map_asset_id'] != asset_id or not _revealed(conn, save_id, asset_id):
+            raise ValueError('Choose the current shared map')
+        if (not isinstance(point, dict) or set(point) != {'x', 'y'}
+                or any(type(value) not in (int, float) or not 0 <= value <= 1 for value in point.values())):
+            raise ValueError('Choose a point on the map')
+    POINTERS.update(save_id, player_id, asset_id, point, players[color]['character'], color)
+
+
 def initialize(conn):
     # Removed objects keep their row, so they can be restored.
     conn.execute('''CREATE TABLE IF NOT EXISTS map_objects (

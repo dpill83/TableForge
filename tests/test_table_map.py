@@ -242,6 +242,40 @@ class TableMapTest(unittest.TestCase):
         changed = self.frame(watching)
         self.assertEqual((changed['revision'], changed['tokens'][upper]['x']), (start['revision'] + 1, 0.5))
 
+    def test_live_pointers_are_independent_of_the_map_and_combat(self):
+        save_id, first, second, upper, lower = self.mapped_save()
+        self.reveal(save_id, first, upper)
+        self.api(f'/api/saves/{save_id}/table-map', {'playerId': first, 'assetId': upper, 'op': 'select'})
+        self.api(f'/api/saves/{save_id}/mode', {'playerId': first, 'mode': 'combat'})
+        before = self.api(f'/api/saves/{save_id}')
+        endpoint = f'/api/saves/{save_id}/map-pointer'
+        query = f'/api/saves/{save_id}/map-pointers?playerId={second}'
+        watching = urllib.request.urlopen(f'{self.base}/api/saves/{save_id}/map-pointer-events?playerId={second}', timeout=5)
+        self.addCleanup(watching.close)
+        self.assertEqual(self.frame(watching), [])
+        first_point = {'playerId': first, 'assetId': upper, 'point': {'x': .2, 'y': .8}}
+        self.api(endpoint, first_point)
+        frame = self.frame(watching)
+        self.assertEqual((frame[0]['point'], frame[0]['name'], frame[0]['color']), (first_point['point'], 'George', 0))
+        self.api(endpoint, {**first_point, 'point': {'x': .7, 'y': .3}})
+        self.assertEqual(self.frame(watching)[0]['point'], {'x': .7, 'y': .3})
+        self.api(endpoint, {'playerId': second, 'assetId': upper, 'point': {'x': .1, 'y': .4}})
+        frame = self.frame(watching)
+        self.assertEqual({(p['playerId'], p['color']) for p in frame}, {(first, 0), (second, 1)})
+        self.api(endpoint, {**first_point, 'point': None})
+        self.assertEqual([p['playerId'] for p in self.frame(watching)], [second])
+        # If a player loses the connection without releasing, the stream clears the point.
+        self.assertEqual(self.frame(watching), [])
+        self.assertEqual(self.api(query), [])
+        self.assertIn('current shared map', self.api_error(endpoint, {**first_point, 'assetId': lower})['error'])
+        self.assertIn('point on the map', self.api_error(endpoint, {**first_point, 'point': {'x': 2, 'y': .2}})['error'])
+        self.assertIn('Select a player', self.api_error(endpoint, {**first_point, 'playerId': 'unknown'})['error'])
+        after = self.api(f'/api/saves/{save_id}')
+        self.assertEqual(after['save'], before['save'])
+        self.assertEqual(after['tableMap'], before['tableMap'])
+        self.assertEqual(after['combat'], before['combat'])
+        self.assertEqual(after['messages'], before['messages'])
+
     def test_restore_and_deletion_reach_live_viewers(self):
         save_id, _, upper, move = self.shared()
         backup = backups.create(server.DATA, label='before-move')

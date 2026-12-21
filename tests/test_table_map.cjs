@@ -222,3 +222,64 @@ test('an attached area outline selects its handle and can still be used to pan t
   assert.deepEqual(pans,[{x:15,y:10}]);
   assert.deepEqual(moves,[]);
 });
+
+
+test('map pointer coalesces movement and sends release after an in-flight update', async()=>{
+  const {PointerSender}=require('../web/js/table-map.js');
+  const sent=[];let release;
+  const gate=new Promise(resolve=>release=resolve);
+  const sender=new PointerSender({interval:0,send:async value=>{sent.push(value);if(sent.length===1)await gate;}});
+  const point=x=>({saveId:'save',playerId:'player',assetId:'map',point:{x,y:.5}});
+  sender.move(point(.1));sender.move(point(.2));sender.move(point(.3));sender.stop();
+  assert.equal(sender.active,null);
+  assert.equal(sent.length,1);
+  release();await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(sent,[point(.1),{...point(.3),point:null}]);
+});
+
+test('a stationary held pointer sends heartbeats and stops after release', async()=>{
+  const {PointerSender}=require('../web/js/table-map.js');
+  const sent=[];let now=0;
+  const sender=new PointerSender({now:()=>now,interval:0,heartbeat:350,send:async value=>{sent.push(value);}});
+  const point={saveId:'save',playerId:'player',assetId:'map',point:{x:.25,y:.75}};
+  sender.move(point);await new Promise(resolve=>setImmediate(resolve));
+  now=349;sender.tick();assert.equal(sent.length,1);
+  now=350;sender.tick();await new Promise(resolve=>setImmediate(resolve));assert.deepEqual(sent,[point,point]);
+  sender.stop();await new Promise(resolve=>setImmediate(resolve));
+  now=1000;sender.tick();assert.equal(sent.length,3);assert.equal(sent[2].point,null);
+});
+
+
+test('right-click on the real map handlers points, follows zoom and clears on release',()=>{
+  const fs=require('node:fs'),vm=require('node:vm');
+  const source=fs.readFileSync(require.resolve('../web/js/app.js'),'utf8');
+  const start=source.indexOf('  // Pointer traffic has its own tiny stream');
+  const end=source.indexOf('  // Follow the shared map only while it is on screen:',start);
+  assert.ok(start>=0&&end>start);
+  const stageEvents={},windowEvents={},documentEvents={},overlay={innerHTML:''};
+  const stage={addEventListener:(name,handler)=>stageEvents[name]=handler,setPointerCapture(){}};
+  const view={view:{scale:1,x:10,y:20},size:()=>({w:100,h:100}),ready:()=>true,
+    local:event=>({x:event.clientX,y:event.clientY}),pointAt(point){return toImage(this.view,100,100,point.x,point.y);}};
+  const state={identity:'one',save:{save:{id:'save'},players:[{id:'one',character:'George'},{id:'two',character:'Ethereal'}]}};
+  const sent=[],sender={active:null,move(value){this.active=value;sent.push(value);},stop(){this.active=null;},tick(){}};
+  let link;
+  class FakeLink {constructor(options){this.options=options;link=this;}watch(){}tick(){}}
+  const context=vm.createContext({state,mapUi:{assetShown:'map'},mapView:view,mapOpen:()=>true,
+    pointerUi:{remote:[],received:0,scope:null,pointerId:null},pointerSender:sender,
+    TableForgeMap:{...require('../web/js/table-map.js'),MapLink:FakeLink},request(){},esc:value=>value,
+    $:id=>id==='mapStage'?stage:id==='mapPointers'?overlay:{classList:{contains:()=>true}},
+    window:{addEventListener:(name,handler)=>windowEvents[name]=handler},
+    document:{hidden:false,addEventListener:(name,handler)=>documentEvents[name]=handler},setInterval(){}});
+  vm.runInContext(source.slice(start,end)+'\nthis.paint=paintMapPointers;',context);
+  const event=(x,y,buttons=2,button=2)=>({pointerId:1,button,buttons,clientX:x,clientY:y,preventDefault(){}});
+  stageEvents.pointerdown(event(30,50));
+  assert.equal(sent[0].point.x,.2);assert.equal(sent[0].point.y,.3);
+  assert.match(overlay.innerHTML,/translate\(30 50\)/);assert.match(overlay.innerHTML,/George/);
+  windowEvents.pointermove(event(50,70));assert.equal(sent.at(-1).point.x,.4);
+  view.view={scale:2,x:0,y:0};context.paint();assert.match(overlay.innerHTML,/translate\(80 100\)/);
+  link.options.onState('save|one',[{playerId:'two',assetId:'map',point:{x:.5,y:.5},color:1,name:'Ethereal'}]);
+  assert.match(overlay.innerHTML,/Ethereal/);
+  windowEvents.pointerup(event(50,70,0));assert.equal(sender.active,null);
+  assert.doesNotMatch(overlay.innerHTML,/George/);assert.match(overlay.innerHTML,/Ethereal/);
+  stageEvents.pointerdown(event(25,25,1,0));assert.equal(sender.active,null);
+});

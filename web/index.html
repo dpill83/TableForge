@@ -215,6 +215,7 @@
       <aside id="leftSidebar" class="sidebar left" aria-label="Table sidebar">
         <div class="sidebar-inner">
           <button class="nav-item active" id="showTable" type="button"><span class="nav-symbol">❝</span>Chat</button>
+          <button class="nav-item ref-open" data-ref="map"><span class="nav-symbol">◇</span>Map</button>
           <div id="partyList" class="party-list" aria-label="Party"></div>
 
           <details class="sidebar-section" open>
@@ -232,7 +233,6 @@
             <button class="nav-item hidden" id="showModuleViewer" type="button"><span class="nav-symbol">▤</span>Module Viewer</button>
             <button class="nav-item hidden" id="showSceneViewer" type="button"><span class="nav-symbol">▣</span>Scene Viewer</button>
             <button class="nav-item hidden" id="showMonsters" type="button" title="Open a cartridge monster in StatblockForge"><span class="nav-symbol" aria-hidden="true">☠</span>Monsters</button>
-            <button class="nav-item ref-open" data-ref="map"><span class="nav-symbol">◇</span>Map</button>
             <button class="nav-item" id="showTravelViewer" type="button"><span class="nav-symbol">➤</span>Travel</button>
             <button class="nav-item" id="illustrateScene" type="button" title="Draft a picture of the latest narration"><span class="nav-symbol" aria-hidden="true">✦</span>Illustrate Scene</button>
             <button class="nav-item hidden" id="showMusicViewer" type="button"><span class="nav-symbol" aria-hidden="true">♫</span>Music Viewer</button>
@@ -240,10 +240,6 @@
 
           <div id="pilotPanel" class="pilot-panel hidden">
             <div class="section-title">Pilot Controls</div>
-            <label id="pilotLocationWrap" class="pilot-location hidden">Party location
-              <select id="pilotLocation" title="Where the party is. The AI-DM updates this; correct it if it is wrong."></select>
-            </label>
-            <label class="pilot-toggle" title="Narration opens by briefly retelling what each player did, for anyone listening to read-aloud instead of reading chat."><input id="actionLeadIn" type="checkbox">Narrate player actions</label>
             <button class="btn" id="askAi">Ask AI-DM privately</button>
             <button class="btn" id="reviewContext">Review Context</button>
             <button class="btn warn" id="readyOverride">Ready Override</button>
@@ -252,10 +248,16 @@
             <button class="btn hidden" id="correctCombat">Correct combat outcome</button>
             <div id="chapterSuggestion" class="chapter-suggestion hidden" role="status"></div>
             <button class="btn hidden" id="clearTravelPlan" type="button">Clear travel plan</button>
-            <button class="btn" id="endChapter">End chapter…</button>
-            <button class="btn" id="adventureGoal" type="button" title="Tell the AI-DM the adventure's main goal is won, so it wraps up instead of extending the story">Mark main goal met</button>
-            <button class="btn" id="wrapUpAdventure" type="button" title="Epilogue plus a tally of XP, gold and loot">Wrap up adventure</button>
             <button class="btn hidden" id="campaignHandoff" type="button">Campaign handoff…</button>
+            <details class="sidebar-section" id="pilotMoreControls">
+              <summary class="section-title">More Controls</summary>
+              <label id="pilotLocationWrap" class="pilot-location hidden">Party location
+                <select id="pilotLocation" title="Where the party is. The AI-DM updates this; correct it if it is wrong."></select>
+              </label>
+              <button class="btn" id="endChapter">End chapter…</button>
+              <button class="btn" id="adventureGoal" type="button" title="Tell the AI-DM the adventure's main goal is won, so it wraps up instead of extending the story">Mark main goal met</button>
+              <button class="btn" id="wrapUpAdventure" type="button" title="Epilogue plus a tally of XP, gold and loot">Wrap up adventure</button>
+            </details>
           </div>
         </div>
       </aside>
@@ -346,12 +348,13 @@
           <button class="btn small hidden" id="mapClearShapes" type="button">Clear shapes</button>
           <button class="btn small hidden" id="mapClearFog" type="button">Clear fog</button>
         </div>
-        <div id="mapStage" class="map-stage" tabindex="-1">
+        <div id="mapStage" class="map-stage" tabindex="-1" aria-label="Shared map. Hold right-click to point for everyone.">
           <div id="mapLayer" class="map-layer"><img id="mapImage" alt="Shared table map" draggable="false"></div>
           <svg id="mapOverlay" class="map-overlay" aria-hidden="true"></svg>
           <div id="mapMarkers"></div>
           <button id="mapToken" class="map-token hidden" type="button" aria-label="Party token. Drag, or use the arrow keys, to move it for everyone."><span aria-hidden="true">◆</span></button>
           <svg id="mapRuler" class="map-overlay over-tokens" aria-hidden="true"></svg>
+          <svg id="mapPointers" class="map-overlay map-pointers" aria-hidden="true"></svg>
           <div id="mapEmpty" class="map-empty hidden"></div>
         </div>
         <section id="turnPanel" class="turn-panel hidden" aria-label="Turn order">

@@ -255,8 +255,11 @@ something that contradicts what the party established, it adds one short
 to NPCs or revealing anything undiscovered. When an observable
 condition such as local lighting is unspecified, the AI-DM can rule on it directly
 using the public scene and state its effect on a pending check. Explicit rulings
-carry into later narration with their scope. Questions remain separate from
-player declarations, and OOC replies cannot resolve actions, reveal hidden facts,
+carry into later narration with their scope. Narration also receives public OOC exchanges
+from the current and previous beat and the active combat, including unanswered or failed
+questions. It uses relevant reports of established events and clarifications, while
+keeping hypothetical discussion conditional. The accepted combat outcome takes precedence
+when conflicting claims arise. OOC posts cannot declare actions, reveal hidden facts,
 or invoke narration or combat transitions.
 Private Pilot questions continue through the separate `ask` request.
 

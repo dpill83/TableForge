@@ -391,3 +391,25 @@ test('a growing reply is followed until its first line reaches the top, then hel
   // Short feeds never scroll below zero.
   assert.equal(readingTop({rowTop:5,before:0,scrollHeight:300,clientHeight:500}),0);
 });
+
+
+test('occasional Pilot controls surface on chapter and adventure suggestions while More Controls stays closed',()=>{
+  const source=readFileSync(require.resolve('../web/js/app.js'),'utf8');
+  const html=readFileSync(require.resolve('../web/index.html'),'utf8');
+  assert.match(html,/<details class="sidebar-section" id="pilotMoreControls">/);
+  const names=['pilotPanel','pilotMoreControls','chapterSuggestion','chapterAccept','chapterDismiss','endChapter','adventureGoal','wrapUpAdventure','clearTravelPlan','campaignHandoff'];
+  const nodes=Object.fromEntries(names.map(name=>[name,{dataset:{},classList:{toggle(key,value){this[key]=value;}},insertBefore(child){child.parentElement=this;},append(child){child.parentElement=this;}}]));
+  const more=nodes.pilotMoreControls,panel=nodes.pilotPanel;
+  nodes.endChapter.parentElement=nodes.wrapUpAdventure.parentElement=more;
+  const part=(start,end)=>source.slice(source.indexOf(start),source.indexOf(end,source.indexOf(start)));
+  const render=runInNewContext(part('  const pendingEnding=s=>{','  const wrapUpAdventure=')+part('  const adventureGoalMet=s=>{','  const toggleAdventureGoal=')+part('  function renderChapterControls(s,blocked){','  // Remember only the decision')+'\nrenderChapterControls',{$:name=>nodes[name],state:{identity:'player'},esc:x=>x,chapterName:c=>c.title,handoffStatus:()=>null});
+  const state={save:{id:'s'},messages:[{kind:'ai'}],chapters:[{number:1,title:'Chapter 1'}],events:[]};
+  render(state,false);assert.equal(nodes.endChapter.parentElement,more);assert.equal(nodes.wrapUpAdventure.parentElement,more);
+  state.chapterSuggestion={number:2,title:'Chapter 2'};render(state,false);
+  assert.equal(nodes.endChapter.parentElement,panel);assert.equal(nodes.chapterSuggestion.classList.hidden,false);
+  state.chapterSuggestion=null;render(state,false);assert.equal(nodes.endChapter.parentElement,more);
+  state.events=[{kind:'adventure_goal_met'}];render(state,false);assert.equal(nodes.wrapUpAdventure.parentElement,panel);
+  state.events.push({kind:'adventure_goal_cleared'});render(state,false);assert.equal(nodes.wrapUpAdventure.parentElement,more);
+  state.events=[{kind:'adventure_end_suggested',body:'{}'}];render(state,false);assert.equal(nodes.wrapUpAdventure.parentElement,panel);
+  state.events.push({kind:'adventure_wrapup'});render(state,false);assert.equal(nodes.wrapUpAdventure.parentElement,more);assert.equal(nodes.campaignHandoff.classList.hidden,false);
+});

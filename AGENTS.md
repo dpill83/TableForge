@@ -252,6 +252,7 @@ The play screen has a single left sidebar. It runs the full height below the hea
 
 ```text
 Chat
+Map
 [party rows: portrait, character, player, Ready/combat state]
 
 Reference
@@ -264,11 +265,11 @@ Tools
 - Module Viewer (Pilot only)
 - Scene Viewer  (Pilot only)
 - Monsters      (Pilot only; opens a cartridge .monster file in Statblock Forge)
-- Map
 
 + Add
 
 Pilot Controls  (only while this client's Pilot Mode is on)
+  More Controls (occasional actions, collapsed initially)
 ```
 
 The sidebar itself is **not** Pilot Mode. Party rows are normal shared table information; Pilot Controls appear only when the local client enables Pilot Mode.
@@ -414,7 +415,7 @@ Map objects and turn order never change Ready, beats, or messages, and are not s
 
 While a fight is open, the turn order floats over the map's upper left and folds to one line; party rows stay in the sidebar. Any player may add entries, type numbers, and press Start, Next, or Back. Each fight starts with an empty list. A shared clock counts the current turn and restarts when the turn passes; beside it a fight clock counts from the first turn of the fight. Neither ever advances a turn.
 
-The map appears only in the map view. **Tools → Map** opens it and **Chat** returns to the conversation. A fight starting does not switch the view, so players can read the message that called for initiative; a browser that opts into opening the map at the start of combat does. The map view gives the shared map the main area with chat put away (it can be shown beside the map); the composer, combat status, and outcome controls stay along the bottom. Each browser can switch between map and chat at any time, and the view returns to chat after the aftermath is received. Chat history stays readable. See `docs/MINIMAL-VTT-EXPLORATION.md`.
+The map appears only in the map view. **Map** opens it and **Chat** returns to the conversation. Hold right-click over the map to show a shared player-colored pointer until release; pointer positions are transient and independent of saved map objects. A fight starting does not switch the view, so players can read the message that called for initiative; a browser that opts into opening the map at the start of combat does. The map view gives the shared map the main area with chat put away (it can be shown beside the map); the composer, combat status, and outcome controls stay along the bottom. Each browser can switch between map and chat at any time, and the view returns to chat after the aftermath is received. Chat history stays readable. See `docs/MINIMAL-VTT-EXPLORATION.md`.
 
 During combat, humans resolve the fight in person. IC composing, IC Send/attachments, suggested replies, normal Ready, and auto-ready are paused; chat history remains readable and unsent drafts are preserved. The composer may switch to OOC for public questions, including attachments, without changing combat reporting or resuming play.
 
