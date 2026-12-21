@@ -3145,13 +3145,13 @@
     }
     return active;
   };
-  const modal=(html,size='')=>{
+  const modal=(html,size='',{closeOnBackdrop=true}={})=>{
     const root=$('modalRoot');
     stopTableVoicePreview();
     const close=()=>{stopTableVoicePreview();root.replaceChildren();};
     root.innerHTML=`<div class="overlay"><div class="modal ${size}">${html}</div></div>`;
     root.querySelectorAll('[data-close]').forEach(b=>b.onclick=close);
-    root.querySelector('.overlay').onclick=e=>{if(e.target.classList.contains('overlay'))close();};
+    if(closeOnBackdrop)root.querySelector('.overlay').onclick=e=>{if(e.target.classList.contains('overlay'))close();};
   };
   // Editing or deleting your contribution takes back your Ready, so the table waits for the change.
   const unreadyForChange=async()=>{
@@ -4563,13 +4563,25 @@
     else if(!ending&&wrapButton.parentElement!==more)more.append(wrapButton);
   };
   const latestWrap=s=>s.events.findLast(e=>e.kind==='adventure_wrapup');
-  // Remember only the decision on this device, never the draft or a claim about AdventureForge.
+  // Remember only the decision in local storage, never the draft or a claim about AdventureForge.
   function handoffStatus(s,value){
     const key='tableforge-handoff:'+s.save.id+':'+latestWrap(s).id;
     try{
       if(value)localStorage.setItem(key,value);
       return localStorage.getItem(key);
     }catch{return null;}
+  }
+  const handoffPreparations=new Map();
+  function preparedCampaignHandoff(saveId,wrapId,playerId){
+    const key=JSON.stringify([saveId,wrapId,playerId]);
+    if(!handoffPreparations.has(key)){
+      const pending=request('saves/'+saveId+'/campaign-handoff',{playerId,pilot:true}).catch(error=>{
+        handoffPreparations.delete(key);
+        throw error;
+      });
+      handoffPreparations.set(key,pending);
+    }
+    return handoffPreparations.get(key);
   }
   $('campaignHandoff').onclick=()=>openCampaignHandoff(false);
   async function openCampaignHandoff(offer){
@@ -4584,10 +4596,11 @@
       handoffStatus(s,value);
       render();
     };
+    const handoffModal=(html,size='')=>modal(html,size,{closeOnBackdrop:false});
     try{
       if(!current())return;
       if(!offer)return await prepare();
-      modal('<h3>Review campaign history together?</h3><p>Prepare a concise campaign patch with AI, then review decisions, rewards and loose threads while the group is here, or return to Pilot Mode → Campaign handoff before the next adventure.</p>'+
+      handoffModal('<h3>Review campaign history together?</h3><p>Prepare a concise campaign patch with AI, then review decisions, rewards and loose threads while the group is here, or return to Pilot Mode → Campaign handoff before the next adventure.</p>'+
         '<p>For a one-shot, you can skip this. Nothing is sent to AdventureForge automatically.</p>'+
         '<div class="actions"><button class="btn primary" id="reviewHandoff">Review now</button><button class="btn" id="laterHandoff">Review later</button><button class="btn" id="skipHandoff">Skip</button></div>');
       $('reviewHandoff').onclick=()=>{if(current())prepare();};
@@ -4596,14 +4609,14 @@
       }
       async function prepare(){
         if(!current())return;
-        modal('<h3>Preparing campaign handoff</h3><p id="handoffPreparing" role="status">AI is consolidating the final outcomes, rewards, relationships and unresolved hooks…</p><div class="actions"><button class="btn" data-close>Close</button></div>');
+        handoffModal('<h3>Preparing campaign handoff</h3><p id="handoffPreparing" role="status">AI is consolidating the final outcomes, rewards, relationships and unresolved hooks…</p><p>Preparation continues if you close this dialog. Reopen Campaign handoff to see the draft.</p><div class="actions"><button class="btn" data-close>Close</button></div>');
         const pending=$('handoffPreparing');
         try{
-          const draft=await request('saves/'+s.save.id+'/campaign-handoff',{playerId,pilot:true});
+          const draft=await preparedCampaignHandoff(s.save.id,wrapId,playerId);
           if(current()&&$('handoffPreparing')===pending)review(draft);
         }catch(error){
           if(!current()||$('handoffPreparing')!==pending)return;
-          modal('<h3>Campaign handoff</h3><p id="handoffError" role="status"></p><div class="actions"><button class="btn" data-close>Close</button><button class="btn primary" id="retryHandoff">Retry</button></div>');
+          handoffModal('<h3>Campaign handoff</h3><p id="handoffError" role="status"></p><div class="actions"><button class="btn" data-close>Close</button><button class="btn primary" id="retryHandoff">Retry</button></div>');
           $('handoffError').textContent=error.message||'Campaign handoff preparation failed.';
           $('retryHandoff').onclick=prepare;
         }
@@ -4611,9 +4624,9 @@
       function review(draft){
         const records=state.save.adventureRecords;
         const warning=records.pending||records.failed?'<p>Some records are pending or failed. Check for missing outcomes before exporting.</p>':'';
-        modal('<h3>Campaign handoff</h3><p>Review the AI-consolidated draft. Confirm outcomes, rewards, relationships, unresolved hooks and where the party ended. Edit or remove entries as needed. Hooks may include unpublished cartridge material.</p>'+
+        handoffModal('<h3>Campaign handoff</h3><p>Review the AI-consolidated draft. Confirm outcomes, rewards, relationships, unresolved hooks and where the party ended. Edit or remove entries as needed. Hooks may include unpublished cartridge material.</p>'+
           warning+'<div id="handoffReview"></div><p>In AdventureForge, open the campaign editor, choose Session patch, paste the downloaded JSON and select Review patch.</p>'+
-          '<div class="actions"><button class="btn" data-close>Cancel</button><button class="btn primary" id="handoffDownload">Mark reviewed and download</button></div><p id="handoffResult" role="status"></p>','wide');
+          '<div class="actions"><button class="btn" data-close>Close</button><button class="btn primary" id="handoffDownload">Mark reviewed and download</button></div><p id="handoffResult" role="status"></p>','wide');
         const root=$('handoffReview');
         const field=(parent,obj,key,label,rows=2,required=false)=>{
           const wrap=document.createElement('label'),input=document.createElement('textarea');
