@@ -132,7 +132,7 @@ class PublicQuestionsTest(unittest.TestCase):
             context = ai.build_context(server.snapshot(conn, sid), server.DATA)
         self.assertFalse(any(m['kind'] == 'ooc' for m in context['messages']))
         self.assertEqual(context['publicRulings'][0]['answer'], provider.text)
-        self.assertIn('NEVER actions', ai.chat_messages(context)[0]['content'])
+        self.assertIn('Posting OOC does not perform an action', ai.chat_messages(context)[0]['content'])
 
     def test_visible_condition_ruling_carries_into_pending_check(self):
         sid = self.ready_save('# Hidden trap under the drum')
@@ -245,6 +245,55 @@ class PublicQuestionsTest(unittest.TestCase):
         self.assertEqual(before['players'], after['players'])
         self.assertEqual(after['save']['mode'], 'combat')
         self.assertIn('Combat', self.api_error(f'/api/saves/{sid}/messages', {'playerId': pid, 'text': 'I attack'})['error'])
+
+    def test_narration_exchanges_keep_all_current_reports_and_failed_messages(self):
+        messages = [
+            {'id': i, 'name': 'Ethereal', 'body': f'Report {i}',
+             'ooc': {'beat': 3, 'status': 'complete', 'answer': 'Understood'}}
+            for i in range(25)
+        ]
+        messages.append({'id': 25, 'name': 'Ethereal', 'body': 'Failed answer report',
+                         'ooc': {'beat': 3, 'status': 'failed'}})
+        messages.append({'id': 26, 'name': 'Ethereal', 'body': 'Old unanswered question',
+                         'ooc': {'beat': 1, 'status': 'pending'}})
+        rulings, unanswered = public_questions.narration_exchanges({'messages': messages, 'save': {'beat': 3}})
+        self.assertEqual(len(rulings), 25)
+        self.assertEqual([item['message'] for item in unanswered], ['Failed answer report'])
+        self.assertEqual(unanswered[0]['status'], 'failed')
+
+    def test_combat_aftermath_receives_ooc_reports_even_without_an_answer(self):
+        sid = self.ready_save()
+        pid = self.api(f'/api/saves/{sid}')['players'][0]['id']
+        with patch('ai.current_provider', return_value=test_flow.FakeProvider('A guard draws a sword.')):
+            self.api(f'/api/saves/{sid}/advance', {})
+        combat = self.api(f'/api/saves/{sid}/mode', {'playerId': pid, 'mode': 'combat'})
+        with patch('ai.current_provider', return_value=test_flow.FakeProvider('Understood.')):
+            self.question(sid, pid, 'The guard dropped his sword during the fight.')
+            self.wait(sid)
+        gate = test_flow.GateProvider('Late reply')
+        with patch('ai.current_provider', return_value=gate):
+            self.question(sid, pid, 'The guard also knocked over the lantern.')
+            self.assertTrue(gate.started.wait(2))
+            try:
+                combat = self.api(f'/api/saves/{sid}/combat-report', {
+                    'playerId': pid, 'handoffId': combat['combat']['id'], 'action': 'claim',
+                    'revision': 0, 'editorToken': 'ooc-test'})
+                narration = test_flow.FakeProvider('The guard surrenders.')
+                with patch('ai.current_provider', return_value=narration):
+                    self.api(f'/api/saves/{sid}/combat-outcome', {
+                        'playerId': pid, 'handoffId': combat['combat']['id'],
+                        'revision': combat['combat']['revision'], 'editorToken': 'ooc-test',
+                        'requestId': str(uuid.uuid4()), 'text': 'The guard surrendered.'})
+                system = ai.chat_messages(narration.context)[0]['content']
+                self.assertIn('The guard dropped his sword during the fight.', system)
+                self.assertIn('The guard also knocked over the lantern.', system)
+                self.assertIn('The accepted report takes precedence', system)
+                self.assertIn('The guard surrendered.', system)
+                self.assertEqual(narration.context['publicOocReports'][0]['status'], 'pending')
+                self.assertFalse(any(m['kind'] == 'ooc' for m in narration.context['messages']))
+            finally:
+                gate.release.set()
+            self.wait(sid, 2)
 
     def test_timeout_retry_reuses_exchange_and_rejects_late_worker(self):
         sid = self.ready_save()

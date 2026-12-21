@@ -49,7 +49,8 @@ SUMMARY_PROMPT = (
     'declared actions or rolls not yet resolved, and objects whose condition changed. '
     'Use only facts from the summary and transcript. '
     'Preserve relevant public DM rulings with their scene and conditions. '
-    'Do not turn hypothetical attempts or pending rolls into events. '
+    'Preserve relevant player OOC reports of events that already happened and their clarifications, '
+    'distinguishing them from questions, hypothetical attempts and pending rolls. '
     'Be concise, use plain prose or short bullet lists, and do not narrate a new beat.'
 )
 # The table's "start engine" request, sent when someone presses Start Adventure.
@@ -204,7 +205,7 @@ def recent_history(history, budget):
 
 def unsummarized_chars(messages, summary=None):
     """Size of the table chat a summary does not yet cover, open beat included."""
-    # Public OOC questions never reach narration context, so they do not count.
+    # Public OOC exchanges are supplied separately from the IC transcript budget.
     table = context_messages([m for m in messages if m['kind'] != 'ooc'])
     return sum(message_size(m) for m in unsummarized(table, summary))
 
@@ -402,9 +403,9 @@ def build_context(state, data_dir, purpose='advance', start_notes=None):
     Before the first AI-DM narration, the final request is the Start Adventure
     request plus any optional `start_notes` the table typed on the start card.
     """
-    # Public questions can establish rulings but never declare player actions. Keep
-    # them outside beat detection, retrieval, opening progression, and choices.
-    rulings = public_questions.recent_rulings(state['messages'])
+    # Public OOC can establish rulings and report facts about play. Keep it outside
+    # beat detection, action retrieval, opening progression, and choices.
+    rulings, unanswered_ooc = public_questions.narration_exchanges(state)
     state = {**state, 'messages': [m for m in state['messages'] if m['kind'] != 'ooc']}
     cartridge = state['cartridge']
     summary = effective_summary(state)
@@ -444,6 +445,7 @@ def build_context(state, data_dir, purpose='advance', start_notes=None):
     context = {
         'purpose': purpose,
         'publicRulings': rulings,
+        'publicOocReports': unanswered_ooc,
         'title': cartridge['title'],
         'module': module[:MODULE_CAP],
         'location': location,
@@ -459,7 +461,6 @@ def build_context(state, data_dir, purpose='advance', start_notes=None):
         # Companion artifacts include future continuity and completed outcomes.
         # They are authored references, not the record of the new playthrough.
         'cartridgeResources': {} if opening_stage else adventure.optional_resources,
-        'actionLeadIn': bool(state['save'].get('action_lead_in', 1)),
     }
     if purpose == 'advance':
         identity_focus = module + '\n' + '\n'.join(query for _, query in queries) if opening_stage else None
@@ -664,8 +665,8 @@ def summary_text(context):
 
 
 def wants_action_lead_in(context):
-    """Retell this beat's player actions only when the table enabled it and players acted."""
-    if not context.get('actionLeadIn') or context.get('combatResume') or context.get('startRequest'):
+    """Retell this beat's player actions when players acted during normal play."""
+    if context.get('combatResume') or context.get('startRequest'):
         return False
     return any(item['kind'] == 'player' for item in split_beat(context['messages'])[1])
 
@@ -741,12 +742,18 @@ def chat_messages(context):
     system += summary_text(context)
     system += facts.narration_text(context.get('facts'))
     system += facts.REMINDER_INSTRUCTIONS
-    if context.get('publicRulings'):
-        system += ('\n\nPublic OOC exchanges are NEVER actions or outcomes. Carry forward explicit AI-DM '
-                   'rulings for the character, scene, and conditions they apply to, including when '
-                   'resolving a reported check. Keep hypothetical examples conditional. Do not silently '
-                   'reverse a ruling. If conditions change or a correction is necessary, explain why publicly.\n'
-                   + json.dumps(context['publicRulings'], ensure_ascii=False))
+    if context.get('publicRulings') or context.get('publicOocReports'):
+        system += ('\n\nPublic OOC is table discussion. Posting OOC does not perform an action, '
+                   'roll dice, advance time, or resolve combat. Use relevant player reports of events '
+                   'that already happened, including combat details, corrections, and clarified intentions. '
+                   'Treat questions, suggestions, plans, jokes, and hypothetical examples as conditional; '
+                   'do not invent a result or commit a character to an action. Distinguish player reports '
+                   'from AI-DM answers and never treat an unanswered message as an AI-DM ruling. '
+                   'Carry forward explicit AI-DM rulings for the character, scene, and conditions they apply to, '
+                   'including when resolving a reported check. Do not silently reverse a ruling. '
+                   'If conditions change or a correction is necessary, explain why publicly.\n'
+                   + json.dumps({'answeredExchanges': context.get('publicRulings', []),
+                                 'unansweredMessages': context.get('publicOocReports', [])}, ensure_ascii=False))
     if 'arrival' in context:
         system += '\n\nTracked arrival (unknown means no assumed entry viewpoint):\n' + json.dumps(context['arrival'], ensure_ascii=False)
     if 'runData' in context:
@@ -779,7 +786,10 @@ def chat_messages(context):
                        'victory, defeat, loot, or other combat results. Ask for necessary missing results.')
         else:
             system += ('\nTreat this report as the combat result. Leave unresolved player choices open; '
-                       'do not invent decisions, searches, loot collection, or next actions.\n'
+                       'do not invent decisions, searches, loot collection, or next actions. '
+                       'Use relevant OOC reports from the human-run fight to supplement this outcome with '
+                       'compatible details. The accepted report takes precedence over conflicting OOC claims; '
+                       'ask for clarification if the conflict matters.\n'
                        'Accepted outcome for this combat:\n' + resume['outcome'])
     if context.get('openingStage'):
         system += opening_flow.instructions(context['openingStage'], first=context.get('opening', False),

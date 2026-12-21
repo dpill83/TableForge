@@ -10,6 +10,7 @@ import mimetypes
 import os
 import re
 import queue
+import socket
 import sqlite3
 import threading
 import time
@@ -1847,8 +1848,8 @@ def adventure_for(state):
 def illustration_references(state, files, source, pilot):
     """Cartridge artwork offered as references for illustrating one narration.
 
-    Every player may use artwork of cast members the narration names, since the
-    table has already met them. Only Pilot Mode sees the rest, which may show NPCs
+    Every player may use artwork of cast members named in the selected or preceding
+    public AI-DM narration. Only Pilot Mode sees the rest, which may show NPCs
     and places the party has not found.
     """
     try:
@@ -1856,7 +1857,12 @@ def illustration_references(state, files, source, pilot):
     except ValueError:
         cast = None
     names = scene_images.cast_names(cast)
-    named = scene_images.named_cast(source['body'], names) if source else set()
+    named = set()
+    if source:
+        narration = [line for kind, line in scene_images.recent_scene_lines(state['messages'], source['id'])
+                     if kind == 'ai']
+        narration.append(source['body'])
+        named = scene_images.named_cast('\n'.join(narration), names)
     offered = []
     for asset in scene_reference_assets(files):
         name = scene_images.suggest_name(asset['path'], names)
@@ -2463,6 +2469,40 @@ class Handler(BaseHTTPRequestHandler):
             except OSError:
                 pass
 
+    def map_pointers(self, save_id, stream=False):
+        player_id = parse_qs(urlparse(self.path).query).get('playerId', [None])[0]
+        with LOCK, db() as conn:
+            if not conn.execute('SELECT 1 FROM players WHERE save_id=? AND id=?', (save_id, player_id)).fetchone():
+                return self.respond({'error': 'Join this table to see map pointers.'}, 403)
+        pointers = table_map.POINTERS
+        if not stream:
+            return self.respond(pointers.snapshot(save_id))
+        with pointers.changes.subscribe() as subscribed:
+            if not subscribed:
+                return self.respond({'error': 'Too many live map pointer viewers.'}, 503)
+            self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/event-stream; charset=utf-8')
+            self.send_header('Cache-Control', 'no-store')
+            self.send_header('X-Accel-Buffering', 'no')
+            self.send_header('X-Content-Type-Options', 'nosniff')
+            self.send_header('Connection', 'close')
+            self.end_headers()
+            self.connection.settimeout(5)
+            previous = None
+            try:
+                while True:
+                    current = pointers.wait(save_id, previous)
+                    if current == previous:
+                        frame = b': heartbeat\n\n'
+                    else:
+                        previous = current
+                        frame = f'data: {json.dumps(current)}\n\n'.encode('utf-8')
+                    self.wfile.write(frame)
+                    self.wfile.flush()
+            except OSError:
+                pass
+
     def stream_read_aloud(self, save_id, message_id, player_id, voice=None, full=False):
         port = read_aloud.port()
         if port is None:
@@ -2525,6 +2565,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.get_map(parts[2])
             if len(parts) == 4 and parts[:2] == ['api', 'saves'] and parts[3] == 'map-events':
                 return self.stream_map(parts[2])
+            if len(parts) == 4 and parts[:2] == ['api', 'saves'] and parts[3] in ('map-pointers', 'map-pointer-events'):
+                return self.map_pointers(parts[2], stream=parts[3] == 'map-pointer-events')
             if len(parts) == 5 and parts[:2] == ['api', 'saves'] and parts[3] == 'read-aloud':
                 query = parse_qs(url.query)
                 return self.stream_read_aloud(parts[2], parts[4], query.get('playerId', [None])[0],
@@ -2757,6 +2799,10 @@ class Handler(BaseHTTPRequestHandler):
             payload = self.body()
             path = urlparse(self.path).path
             parts = path.strip('/').split('/')
+            if len(parts) == 4 and parts[:2] == ['api', 'saves'] and parts[3] == 'map-pointer':
+                with LOCK, db() as conn:
+                    table_map.pointer_update(conn, parts[2], payload)
+                return self.respond({'ok': True})
             if len(parts) == 4 and parts[:2] == ['api', 'saves'] and parts[3] == 'delete':
                 return self.handle_delete_save(parts[2], payload)
             if len(parts) == 4 and parts[:2] == ['api', 'saves'] and parts[3] == 'images':
@@ -3062,18 +3108,6 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError('Enable Pilot Mode to manage character voices')
                     character_voices.change(conn, save_id, payload, player['id'])
                     return self.respond(character_voices.roster(conn, save_id))
-                if action == 'action-lead-in':
-                    player = require_player(state, payload.get('playerId'))
-                    enabled = payload.get('enabled')
-                    if type(enabled) is not bool:
-                        raise ValueError('Choose on or off')
-                    stamp = utc()
-                    conn.execute('UPDATE saves SET action_lead_in=?, updated_at=? WHERE id=?',
-                                 (int(enabled), stamp, save_id))
-                    conn.execute('INSERT INTO session_events (save_id,session_id,player_id,kind,body,created_at) '
-                                 'VALUES (?,?,?,?,?,?)', (save_id, session['id'], player['id'], 'action_lead_in',
-                                                         json.dumps({'enabled': enabled}), stamp))
-                    return self.respond(snapshot(conn, save_id))
                 if action == 'summaries':
                     save_summary(conn, save_id, payload)
                     return self.respond(snapshot(conn, save_id))
@@ -3325,7 +3359,12 @@ class Handler(BaseHTTPRequestHandler):
                     # Pilot Mode may correct a guessed name; other players use the cast name.
                     label = ref['name'].strip() if pilot else asset['name']
                     references.append({'label': label, 'mime': asset['mediaType'], 'data': files[asset['path']]})
-                    if asset['isCastMember']:
+                    reference_type = ref.get('referenceType')
+                    if reference_type is not None and reference_type not in ('npc', 'artwork'):
+                        raise ValueError('Choose NPC or artwork reference.')
+                    # A Pilot can explicitly cast any image, including artwork absent from cast.json.
+                    is_npc = reference_type == 'npc' if pilot and reference_type else asset['isCastMember']
+                    if is_npc:
                         npcs.append(label)
             if sum(len(ref['data']) for ref in references) > scene_images.MAX_REFERENCE_BYTES:
                 raise ValueError('Selected reference images exceed 20 MB. Choose fewer images.')

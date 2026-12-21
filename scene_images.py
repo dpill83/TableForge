@@ -157,24 +157,26 @@ def named_cast(text, names):
     return found
 
 
-def recent_setting(messages, source_id):
-    """Public table talk before the chosen narration, oldest first, so the picture keeps the established place.
-
-    A narration often continues a conversation without restating where it happens; without this the
-    image model invents a location. Only in-character AI-DM and player messages are used.
-    """
+def recent_scene_lines(messages, source_id):
+    """Bounded public in-character context before the chosen narration, oldest first."""
     earlier = [m for m in messages if m['id'] < source_id and m['kind'] in ('ai', 'player') and not m.get('ooc')]
     lines, used = [], 0
     for message in reversed(earlier[-SETTING_MESSAGES:]):
         speaker = 'AI-DM' if message['kind'] == 'ai' else (message.get('name') or 'Player')
         line = f'{speaker}: {message["body"].strip()}'
-        if used + len(line) > SETTING_CHARS:
+        size = len(line) + (2 if lines else 0)
+        if used + size > SETTING_CHARS:
             if not lines:
-                lines.append(line[-SETTING_CHARS:])
+                lines.append((message['kind'], line[-SETTING_CHARS:]))
             break
-        lines.append(line)
-        used += len(line)
-    return '\n\n'.join(reversed(lines))
+        lines.append((message['kind'], line))
+        used += size
+    return list(reversed(lines))
+
+
+def recent_setting(messages, source_id):
+    """Earlier conversation establishes the setting and characters still present."""
+    return '\n\n'.join(line for _, line in recent_scene_lines(messages, source_id))
 
 
 def without_party(text, party):
@@ -270,13 +272,17 @@ def prompt_for(narration, direction, references=(), characters=(), party=(), set
                  'AUTHORED SCENE FOR THE CURRENT ROOM:\n'
                  'This cartridge description is authoritative for the room: its size, walls, exits, fixtures, '
                  'lighting, and visual style. Its figures, poses, and camera describe a reference moment. '
-                 'Use the current narration and selected cast for the figures and their actions now.\n\n' + base + '\n\n'
-                 'THIS MOMENT:\nThe public AI-DM narration below says what is happening now. Update the room '
-                 'to reflect this moment, including characters already present or speaking, even if they were '
-                 'absent from the authored reference view. An empty-room instruction in that view applies '
-                 'only to the reference moment and must not exclude the current cast. A character merely '
-                 'mentioned in conversation appears only if selected for the frame.\n\n'
-                 'Public AI-DM narration:\n' + narration + '\n\n')
+                 'Use the recent conversation, current narration and selected cast for the figures and their actions now.\n\n'
+                 + base + '\n\n'
+                 'THIS MOMENT:\nThe selected AI-DM narration below says what is happening now. Use earlier '
+                 'conversation to establish who is still present, who is speaking or being addressed, and '
+                 'where they are standing, even if the selected narration uses pronouns or does not repeat '
+                 'their names. Update the room to reflect this moment. An empty-room instruction in the '
+                 'authored view applies only to the reference moment and must not exclude the current cast. '
+                 'A character merely mentioned in conversation appears only if selected for the frame. '
+                 'Do not show characters who have departed or replay earlier events.\n\n'
+                 'Earlier public table conversation (oldest first):\n' + (setting or 'None.') + '\n\n'
+                 'Public AI-DM narration to illustrate (the moment shown):\n' + narration + '\n\n')
     else:
         scene = ('Show the narrated interaction in its environment, with appropriate atmosphere, lighting, and visible details. '
                  'Illustrate only the supplied scene; do not invent extra creatures, clues, '
@@ -286,7 +292,9 @@ def prompt_for(narration, direction, references=(), characters=(), party=(), set
                  'without restating the setting. Set the image in the place, time of day, and lighting established by '
                  'the tracked location and earlier table conversation below, unless the narration itself moves the party '
                  'somewhere new. Do not invent a different location, such as an outdoor street, when the party is indoors. '
-                 'Earlier conversation is for setting and who is present only; do not depict its past events.\n\n'
+                 'Use earlier conversation to identify who is still present, who is speaking or being addressed, '
+                 'and their established positions, even if the selected narration does not repeat their names. '
+                 'Do not show characters who have departed or replay earlier events.\n\n'
                  + ('Tracked party location: ' + location + '\n\n' if location else '')
                  + 'Earlier public table conversation (oldest first):\n' + (setting or 'None.') + '\n\n'
                  'Public AI-DM narration to illustrate (the moment shown):\n' + narration + '\n\n')

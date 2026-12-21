@@ -868,9 +868,11 @@
     renderTableMap();
     clearTimeout(mapUi.timer);mapUi.timer=setTimeout(sendTokenMoves,150);
   };
+  const pointerUi={remote:[],received:0,scope:null,pointerId:null};
+  const pointerSender=new TableForgeMap.PointerSender({send:({saveId,...payload})=>request(`saves/${saveId}/map-pointer`,payload)});
   const mapView=new TableForgeMap.TableMapView({stage:$('mapStage'),layer:$('mapLayer'),image:$('mapImage'),token:$('mapToken'),markers:$('mapMarkers'),
     onMove:(id,point,before)=>id.endsWith(END)?resizeShape(id.slice(0,-END.length),point):moveToken(id,snappedMove(id,point),before),onSelect:()=>{mapUi.status='';mapUi.opacityPreview=null;renderTableMap();},
-    onPaint:()=>paintOverlay(),onSketch:(sketch,done)=>sketched(sketch,done)});
+    onPaint:()=>{paintOverlay();paintMapPointers();},onSketch:(sketch,done)=>sketched(sketch,done)});
   const mapPieces=()=>{const shared=sharedMap();return (shared.objects?.[shared.assetId]||[]).filter(object=>object.kind==='marker'||object.kind==='character');};
   const mapShapes=()=>{const shared=sharedMap();return (shared.objects?.[shared.assetId]||[]).filter(object=>object.kind==='shape');};
   // Boxes and outlines drawn by hand, fog among them.
@@ -1891,6 +1893,63 @@
     fetchState:saveId=>request(`saves/${saveId}/map`),
     onState:(saveId,map,live)=>{if(state.save?.save.id===saveId&&applyMap(saveId,map,live))syncTableMap();},
     onGone:()=>refreshTable(true)});
+  // Pointer traffic has its own tiny stream, independent of map objects and save polling.
+  const pointerPath=(scope,route)=>{const [saveId,playerId]=scope.split('|');return `saves/${encodeURIComponent(saveId)}/${route}?playerId=${encodeURIComponent(playerId)}`;};
+  const pointerLink=new TableForgeMap.MapLink({
+    openStream:scope=>typeof EventSource==='function'?new EventSource('/api/'+pointerPath(scope,'map-pointer-events')):null,
+    fetchState:scope=>request(pointerPath(scope,'map-pointers')),
+    onState:(scope,points)=>{if(scope===pointerUi.scope){pointerUi.remote=points;pointerUi.received=Date.now();paintMapPointers();}},
+    onGone:()=>{pointerUi.remote=[];paintMapPointers();},retryMs:2000});
+  function paintMapPointers(){
+    const overlay=$('mapPointers');
+    if(!mapView.ready()||!mapOpen()||!mapUi.assetShown){overlay.innerHTML='';return;}
+    const size=mapView.size(),assetId=mapUi.assetShown;
+    const points=Date.now()-pointerUi.received<2200?pointerUi.remote.filter(p=>p.playerId!==state.identity&&p.assetId===assetId):[];
+    const local=pointerSender.active;
+    if(local&&local.saveId===state.save?.save.id&&local.assetId===assetId){
+      const color=state.save.players.findIndex(p=>p.id===local.playerId);
+      points.push({...local,color,name:state.save.players[color]?.character||''});
+    }
+    overlay.innerHTML=points.map(p=>{
+      const {x,y}=TableForgeMap.toStage(mapView.view,size.w,size.h,p.point);
+      const color=TableForgeMap.POINTER_COLORS[p.color%TableForgeMap.POINTER_COLORS.length]||TableForgeMap.POINTER_COLORS[0];
+      return `<g transform="translate(${x} ${y})"><circle class="pointer-halo" r="12" stroke="${color}"/><circle class="pointer-dot" r="6" fill="${color}"/><text y="-17">${esc(p.name)}</text></g>`;
+    }).join('');
+  }
+  const stopMapPointer=()=>{pointerUi.pointerId=null;pointerSender.stop();paintMapPointers();};
+  const syncMapPointers=()=>{
+    const scope=state.save&&state.identity&&mapOpen()&&!document.hidden&&$('play').classList.contains('active')?`${state.save.save.id}|${state.identity}`:null;
+    if(scope!==pointerUi.scope){stopMapPointer();pointerUi.scope=scope;pointerUi.remote=[];pointerLink.watch(scope);paintMapPointers();}
+    if(pointerSender.active&&pointerSender.active.assetId!==mapUi.assetShown)stopMapPointer();
+    pointerSender.tick();pointerLink.tick();
+    if(pointerUi.remote.length&&Date.now()-pointerUi.received>=2200){pointerUi.remote=[];paintMapPointers();}
+  };
+  const pointOnMap=event=>{
+    const point=mapView.pointAt(mapView.local(event));
+    return {x:Math.min(1,Math.max(0,point.x)),y:Math.min(1,Math.max(0,point.y))};
+  };
+  $('mapStage').addEventListener('contextmenu',event=>{if(mapView.ready())event.preventDefault();});
+  $('mapStage').addEventListener('pointerdown',event=>{
+    if(event.button!==2||!mapView.ready()||!mapOpen()||!state.identity||!mapUi.assetShown)return;
+    const point=mapView.pointAt(mapView.local(event));
+    if(point.x<0||point.x>1||point.y<0||point.y>1)return;
+    syncMapPointers();
+    event.preventDefault();pointerUi.pointerId=event.pointerId;
+    try{$('mapStage').setPointerCapture(event.pointerId);}catch{/* Window release handling still applies. */}
+    pointerSender.move({saveId:state.save.save.id,playerId:state.identity,assetId:mapUi.assetShown,point});
+    paintMapPointers();
+  });
+  window.addEventListener('pointermove',event=>{
+    if(pointerUi.pointerId!==event.pointerId)return;
+    if(!(event.buttons&2)||!pointerSender.active||!mapView.ready()){stopMapPointer();return;}
+    event.preventDefault();pointerSender.move({...pointerSender.active,point:pointOnMap(event)});paintMapPointers();
+  });
+  window.addEventListener('pointerup',event=>{if(pointerUi.pointerId===event.pointerId&&!(event.buttons&2))stopMapPointer();});
+  window.addEventListener('pointercancel',event=>{if(pointerUi.pointerId===event.pointerId)stopMapPointer();});
+  $('mapStage').addEventListener('lostpointercapture',event=>{if(pointerUi.pointerId===event.pointerId)stopMapPointer();});
+  window.addEventListener('blur',stopMapPointer);
+  document.addEventListener('visibilitychange',syncMapPointers);
+  setInterval(syncMapPointers,100);
   // Follow the shared map only while it is on screen: browsers limit connections.
   const syncMapLink=()=>mapLink.watch(
     state.save&&state.identity&&mapOpen()&&!document.hidden&&$('play').classList.contains('active')?state.save.save.id:null);
@@ -2525,7 +2584,6 @@
     if($('endSession'))$('endSession').disabled=state.generating||state.updating;
     renderDraft();
     renderLocation();
-    renderActionLeadIn();
     refreshContextFlag();
     fillPilotThread();
     renderActivity();
@@ -3461,7 +3519,7 @@
     const npcReferences=[];
     for(const group of dialog.npcGroups)if(dialog.npcs.has(group.name))for(const asset of group.assets)npcReferences.push({assetId:asset.id,name:group.name});
     for(const row of $('sceneOtherList').querySelectorAll('.scene-other'))
-      if(row.querySelector('input[type="checkbox"]').checked)npcReferences.push({assetId:row.dataset.assetId,name:row.querySelector('input[type="text"]').value.trim()});
+      if(row.querySelector('input[type="checkbox"]').checked)npcReferences.push({assetId:row.dataset.assetId,name:row.querySelector('input[type="text"]').value.trim(),referenceType:row.querySelector('select').value});
     return {characterIds,npcReferences};
   };
   // Chosen direction chips follow whatever the player typed.
@@ -3488,7 +3546,7 @@
     });
     root.querySelectorAll('[data-npc]').forEach(button=>{button.setAttribute('aria-pressed',String(dialog.npcs.has(button.dataset.npc)));button.disabled=locked;});
     root.querySelectorAll('[data-preset]').forEach(button=>{button.setAttribute('aria-pressed',String(dialog.presets.has(button.dataset.preset)));button.disabled=locked;});
-    $('sceneOtherList').querySelectorAll('input').forEach(input=>input.disabled=locked);
+    $('sceneOtherList').querySelectorAll('input, select').forEach(control=>control.disabled=locked);
     $('sceneDirection').disabled=locked;
     $('sceneModel').disabled=locked;$('sceneQuality').disabled=locked;$('sceneAutoShare').disabled=locked;
     $('sceneBase').disabled=locked;
@@ -3674,17 +3732,20 @@
       $('sceneBase').onchange=()=>syncSceneSettings(dialog);
       dialog.hasSceneBase=!!result.sceneBase;
       $('sceneBaseRow').classList.toggle('hidden',!dialog.pilot||!bases.length);
-      // Cast members the narration names, one tile per person however many pictures they have.
+      // Cast members mentioned in the selected or recent narration, one tile per person.
       const groups=new Map();
       for(const asset of result.assets.filter(asset=>asset.inScene)){if(!groups.has(asset.name))groups.set(asset.name,[]);groups.get(asset.name).push(asset);}
       dialog.npcGroups=[...groups].map(([name,assets])=>({name,assets}));
       $('sceneNpcs').innerHTML=dialog.npcGroups.map(group=>sceneTile(`data-npc="${esc(group.name)}"`,{img:group.assets[0].url,name:group.name,sub:plural(group.assets.length,'image')})).join('')
-        ||'<p class="illustrate-hint">No cast artwork for anyone this narration names.</p>';
+        ||'<p class="illustrate-hint">No cast artwork for anyone named in the selected or recent narration.</p>';
       // Pilot Mode also offers the rest of the cartridge's artwork, which may show what the party has not met.
       const others=result.assets.filter(asset=>!asset.inScene);
       $('sceneOther').classList.toggle('hidden',!dialog.pilot||!others.length);
-      $('sceneOther').querySelector('summary').textContent=`Other cartridge NPCs and maps (${others.length})`;
-      $('sceneOtherList').innerHTML=others.map(asset=>`<div class="scene-other" data-asset-id="${esc(asset.id)}"><label><input type="checkbox" aria-label="Use ${esc(asset.path)}"><img src="${esc(asset.url)}" alt="" loading="lazy"></label><input type="text" maxlength="100" value="${esc(asset.name||'')}" placeholder="NPC name" aria-label="Name for ${esc(asset.path)}" title="${esc(asset.path)}"></div>`).join('');
+      $('sceneOther').querySelector('summary').textContent=`Add NPCs or artwork (${others.length})`;
+      $('sceneOtherList').innerHTML=others.map(asset=>{
+        const artwork=!asset.isCastMember&&/(^|[\/_. -])(maps?|scenes?|rooms?|backgrounds?)([\/_. -]|$)/i.test(asset.path);
+        return `<div class="scene-other" data-asset-id="${esc(asset.id)}"><label><input type="checkbox" aria-label="Use ${esc(asset.path)}"><img src="${esc(asset.url)}" alt="" loading="lazy"></label><input type="text" maxlength="100" value="${esc(asset.name||'')}" placeholder="Name" aria-label="Name for ${esc(asset.path)}" title="${esc(asset.path)}"><select aria-label="Use ${esc(asset.path)} as"><option value="npc"${artwork?'':' selected'}>NPC in scene</option><option value="artwork"${artwork?' selected':''}>Artwork reference</option></select></div>`;
+      }).join('');
       syncSceneSettings(dialog);
     }catch(error){if(imageDialogActive(dialog))$('sceneNpcs').innerHTML='<p class="illustrate-hint">Could not load NPC artwork. Reopen this window to retry.</p>';}
   };
@@ -3712,9 +3773,9 @@
             <div class="illustrate-label"><h4 class="illustrate-heading">In the frame</h4><span id="sceneRefCount" class="illustrate-meta"></span></div>
             <span class="illustrate-sub">Party</span>
             <div class="illustrate-tiles">${state.save.players.map(p=>sceneTile(`data-character="${esc(p.id)}"`,{img:p.portraitUrl,name:p.character,sub:p.portraitUrl?'':'No portrait yet'})).join('')}</div>
-            <span class="illustrate-sub">NPCs in this scene</span>
+            <span class="illustrate-sub">NPCs from recent narration</span>
             <div class="illustrate-tiles" id="sceneNpcs"><p class="illustrate-hint">Loading artwork…</p></div>
-            <details id="sceneOther" class="illustrate-more hidden"><summary></summary><p class="illustrate-hint">Pilot Mode only. Pick artwork of NPCs already in view and correct any guessed name. Chosen artwork may appear in the shared picture.</p><div id="sceneOtherList"></div></details>
+            <details id="sceneOther" class="illustrate-more hidden"><summary></summary><p class="illustrate-hint">Pilot Mode only. Select any NPC you want in the picture, even if their name is missing from the narration. Choose Artwork reference for maps or other visual references.</p><div id="sceneOtherList"></div></details>
           </section>
           <section>
             <label for="sceneDirection" class="illustrate-heading">Visual direction <span>(optional)</span></label>
@@ -3770,6 +3831,7 @@
     });
     $('sceneDirection').oninput=()=>syncSceneSettings(dialog);
     $('sceneOtherList').addEventListener('input',()=>syncSceneSettings(dialog));
+    $('sceneOtherList').addEventListener('change',()=>syncSceneSettings(dialog));
     $('sceneQuality').value=SCENE_QUALITIES.some(([id])=>id===scenePreference('quality'))?scenePreference('quality'):'low';
     $('sceneQuality').onchange=()=>{setScenePreference('quality',$('sceneQuality').value);dialog.rendered=null;syncSceneSettings(dialog);};
     $('sceneAutoShare').checked=scenePreference('autoShare')!=='off';
@@ -3893,16 +3955,6 @@
     if(select.dataset.options!==options){select.innerHTML=options;select.dataset.options=options;}
     select.value=String(state.save.save.location??'');
     select.disabled=!state.identity||state.generating||state.updating;
-  };
-  const renderActionLeadIn=()=>{
-    const box=$('actionLeadIn');
-    if(!state.save)return;
-    box.checked=state.save.save.action_lead_in!==0;
-    box.disabled=!state.identity||state.generating||state.updating;
-  };
-  $('actionLeadIn').onchange=async event=>{
-    await update('action-lead-in',{playerId:state.identity,enabled:event.target.checked});
-    renderActionLeadIn();
   };
   $('pilotLocation').onchange=async event=>{
     const value=event.target.value;
@@ -4473,10 +4525,10 @@
   function renderChapterControls(s,blocked){
     const listed=s.chapters||[],open=listed.at(-1),suggestion=s.chapterSuggestion;
     const box=$('chapterSuggestion');
+    const show=!!(suggestion&&open&&suggestion.number===open.number+1);
     const key=JSON.stringify([suggestion,open?.number,blocked]);
     if(box.dataset.key!==key){
       box.dataset.key=key;
-      const show=!!(suggestion&&open&&suggestion.number===open.number+1);
       box.classList.toggle('hidden',!show);
       box.innerHTML=show?`The AI-DM thinks ${esc(chapterName(open))} is complete.<div class="actions"><button class="btn small primary" id="chapterAccept"${blocked?' disabled':''}>Start ${esc(chapterName(suggestion))}</button><button class="btn small" id="chapterDismiss">Not yet</button></div>`:'';
       if(show){
@@ -4501,6 +4553,14 @@
     const goalMet=adventureGoalMet(s);
     $('adventureGoal').textContent=goalMet?'Main goal met ✓ (undo)':'Mark main goal met';
     $('adventureGoal').disabled=blocked||!s.messages.some(m=>m.kind==='ai');
+    // Move the existing buttons so a suggestion is actionable even with More Controls closed.
+    const more=$('pilotMoreControls'),panel=$('pilotPanel');
+    const chapterButton=$('endChapter'),wrapButton=$('wrapUpAdventure');
+    if(show&&chapterButton.parentElement!==panel)panel.insertBefore(chapterButton,$('clearTravelPlan'));
+    else if(!show&&chapterButton.parentElement!==more)more.insertBefore(chapterButton,$('adventureGoal'));
+    const ending=!!pendingEnding(s)||(goalMet&&!wrap);
+    if(ending&&wrapButton.parentElement!==panel)panel.insertBefore(wrapButton,handoff);
+    else if(!ending&&wrapButton.parentElement!==more)more.append(wrapButton);
   };
   const latestWrap=s=>s.events.findLast(e=>e.kind==='adventure_wrapup');
   // Remember only the decision on this device, never the draft or a claim about AdventureForge.

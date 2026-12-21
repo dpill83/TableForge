@@ -38,6 +38,33 @@ def recent_rulings(messages):
     ][-20:]
 
 
+def narration_exchanges(state):
+    """Keep recent rulings and the table's current reports, even without an AI answer."""
+    messages = state['messages']
+    beat = state['save']['beat']
+    handoff = state.get('combat')
+    active_combat = handoff and handoff['phase'] != 'complete'
+
+    def relevant(message):
+        return (message['ooc']['beat'] >= beat - 1
+                or (active_combat and message['created_at'] >= handoff['created_at']))
+
+    completed = [message for message in messages if message.get('ooc', {}).get('status') == 'complete']
+    recent_ids = {message['id'] for message in completed[-20:]}
+    rulings = [
+        {'character': message['name'], 'beat': message['ooc']['beat'],
+         'question': message['body'], 'answer': message['ooc']['answer']}
+        for message in completed if message['id'] in recent_ids or relevant(message)
+    ]
+    unanswered = [
+        {'character': message['name'], 'beat': message['ooc']['beat'],
+         'message': message['body'], 'status': message['ooc']['status']}
+        for message in messages if message.get('ooc', {}).get('status') in ('pending', 'failed')
+        and relevant(message)
+    ]
+    return rulings, unanswered
+
+
 def context(state, question, images=None, *, character):
     # Deliberately never load a cartridge, summary, private thread, or pending IC actions. Open facts are
     # player-safe: they come from shared play and every player already reads them in the Journal.

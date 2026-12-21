@@ -359,6 +359,26 @@ class SceneImageFlowTest(unittest.TestCase):
         return self.api(f'/api/saves/{self.save_id}/image-references?playerId={self.player}'
                         f'&sourceMessageId={self.payload["sourceMessageId"]}' + ('&pilot=true' if pilot else ''))
 
+    def test_pilot_can_explicitly_cast_unlisted_npc_artwork(self):
+        self.prepare()
+        files = {'npc/guide.jpg': JPEG, 'maps/vault.jpg': JPEG}
+        with patch.object(server, 'stored_cartridge_files', return_value=files):
+            assets = {asset['path']: asset for asset in self.references(True)['assets']}
+            guide, vault = assets['npc/guide.jpg'], assets['maps/vault.jpg']
+            self.assertFalse(guide['isCastMember'])
+            self.payload['npcReferences'] = [
+                {'assetId': guide['id'], 'name': 'Our guide', 'referenceType': 'npc'},
+                {'assetId': vault['id'], 'name': 'Vault map', 'referenceType': 'artwork'},
+            ]
+            _, provider = self.generate()
+            prompt, _, references = provider.call_args.args
+            self.assertIn('Include every selected NPC visibly in the scene as a separate character: ["Our guide"]', prompt)
+            self.assertEqual([ref['label'] for ref in references], ['Our guide', 'Vault map'])
+            self.payload.update(requestId=str(uuid.uuid4()), pilot=False)
+            with patch.object(scene_images, 'generate') as unused:
+                self.api_error(self.image_path, self.payload)
+                unused.assert_not_called()
+
     def test_selected_npcs_are_visible_even_with_an_empty_authored_room(self):
         self.prepare()
         files = self.bind_scenes(1)
@@ -407,6 +427,46 @@ class SceneImageFlowTest(unittest.TestCase):
                         self.assertNotIn('George', prompt)
                         self.assertNotIn('Ethereal', prompt)
 
+    def test_authored_room_uses_prior_conversation_and_offers_earlier_npc_artwork(self):
+        self.prepare()
+        files = self.bind_scenes(1)
+        names = ['Celesta Yalonda', 'Secret Villain', 'Future Guide']
+        files.update({'cast.json': json.dumps({'cast': [{'name': name} for name in names]}).encode(),
+                      'npc/celesta-yalonda.jpg': JPEG, 'npc/secret-villain.jpg': JPEG,
+                      'npc/future-guide.jpg': JPEG})
+        with server.db() as conn:
+            bindings = json.loads(conn.execute('SELECT resource_bindings FROM saves WHERE id=?',
+                                               (self.save_id,)).fetchone()[0])
+            conn.execute('UPDATE saves SET resource_bindings=? WHERE id=?',
+                         (json.dumps({**bindings, 'cast.json': 'cast.json'}), self.save_id))
+            conn.execute('UPDATE messages SET body=? WHERE id=?',
+                         ('Celesta Yalonda sits across the table beside the fireplace.', self.payload['sourceMessageId']))
+            session = server.active_session(conn, self.save_id)['id']
+            conn.execute("INSERT INTO messages (save_id,session_id,kind,name,body,created_at) VALUES (?,?,'player','George',?,'today')",
+                         (self.save_id, session, 'I ask her about the Secret Villain.'))
+            source = conn.execute("INSERT INTO messages (save_id,session_id,kind,name,body,created_at) VALUES (?,?,'ai','AI-DM',?,'today')",
+                                  (self.save_id, session, 'She replies softly and lifts her cup.')).lastrowid
+        self.payload.update(sourceMessageId=source, pilot=False)
+        with patch.object(server, 'stored_cartridge_files', return_value=files):
+            assets = self.references(False)['assets']
+            self.assertEqual([asset['name'] for asset in assets], ['Celesta Yalonda'])
+            self.payload['npcReferences'] = [{'assetId': assets[0]['id'], 'name': assets[0]['name']}]
+            _, provider = self.generate()
+            prompt, _, references = provider.call_args.args
+            self.assertIn('Brick vault', prompt)
+            self.assertIn('Celesta Yalonda sits across the table beside the fireplace.', prompt)
+            self.assertIn('I ask her about the Secret Villain.', prompt)
+            self.assertIn('She replies softly and lifts her cup.', prompt)
+            self.assertEqual([ref['label'] for ref in references], ['Celesta Yalonda'])
+            with server.db() as conn:
+                conn.execute("INSERT INTO messages (save_id,session_id,kind,name,body,created_at) VALUES (?,?,'ai','AI-DM',?,'later')",
+                             (self.save_id, session, 'Future Guide arrives.'))
+            self.assertEqual([asset['name'] for asset in self.references(False)['assets']], ['Celesta Yalonda'])
+            self.payload.update(requestId=str(uuid.uuid4()))
+            _, provider = self.generate()
+            self.assertNotIn('Future Guide', provider.call_args.args[0])
+            self.assertIn('Celesta Yalonda sits across the table', provider.call_args.args[0])
+
     def test_authored_room_view_is_the_default_base_for_everyone(self):
         self.prepare()
         files = self.bind_scenes(1)
@@ -421,7 +481,7 @@ class SceneImageFlowTest(unittest.TestCase):
             self.assertIn('Brick vault, locked oak grate north', prompt)
             self.assertNotIn('draw swords', prompt)
             self.assertNotIn('Another room entirely', prompt)
-            self.assertNotIn('Earlier public table conversation', prompt)
+            self.assertIn('Earlier public table conversation', prompt)
             # Without Pilot Mode, later moments and other rooms are refused before the paid request.
             for choice in ('1:reveal2', '2:reveal1'):
                 self.payload.update(requestId=str(uuid.uuid4()), sceneBase=choice)

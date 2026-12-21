@@ -974,6 +974,7 @@ body.sidebar-dragging iframe{pointer-events:none}
 .scene-other input[type="checkbox"]{width:auto;height:auto}
 .scene-other img{width:36px;height:36px;border-radius:6px;object-fit:cover}
 .scene-other input[type="text"]{flex:1;min-width:0;height:36px;font-size:13px}
+.scene-other select{flex:0 1 142px;min-width:0;height:36px;font-size:12px}
 #sceneDirection{height:64px;background:#171c23;border-color:#2a313b;border-radius:8px;font-size:13px;line-height:1.45}
 .illustrate-chips{display:flex;flex-wrap:wrap;gap:6px}
 .illustrate-chips button{height:32px;padding:0 12px;border:1px solid #2f3742;border-radius:999px;background:transparent;color:#c9ced4;font-size:12px;font-weight:500;cursor:pointer}
@@ -1376,6 +1377,10 @@ a.btn{text-decoration:none;display:inline-flex;align-items:center}
 .map-overlay{position:absolute;inset:0;width:100%;height:100%;overflow:hidden;pointer-events:none}
 /* The ruler and the grid box read over the tokens; areas stay under them. */
 .map-overlay.over-tokens{z-index:5}
+.map-pointers{z-index:6}
+.map-pointers .pointer-halo{fill:none;stroke-width:2;opacity:.8;filter:drop-shadow(0 1px 2px #000)}
+.map-pointers .pointer-dot{stroke:#fff;stroke-width:1.5;filter:drop-shadow(0 1px 3px #000)}
+.map-pointers text{font-size:11px}
 .map-overlay .area{stroke-width:2;stroke-linejoin:round}
 .map-overlay .area.sketch{stroke-dasharray:7 5}
 .map-overlay .area.selected{stroke-width:4}
